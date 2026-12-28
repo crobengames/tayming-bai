@@ -19,7 +19,7 @@ import {
   type VisualizerConfig,
   type VisualizerGradientDirection,
 } from "../../src/shared/types.js";
-import { getOutputDimensions } from "../../src/shared/subtitles.js";
+import { getOutputDimensions, resolveExportTrimRange } from "../../src/shared/subtitles.js";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
@@ -362,7 +362,13 @@ export function buildFfmpegArgs(params: {
   const normalizedBg = normalizeBackgroundConfig(background);
   const { width, height } = getOutputDimensions(exportConfig.resolution, exportConfig.aspectRatio);
   const fps = exportConfig.fps || 30;
-  const safeDuration = Math.max(0.5, durationSec);
+  const fullDurationSec = Math.max(0.5, durationSec);
+  const trimRange = resolveExportTrimRange({
+    trimStartSec: exportConfig.trimStartSec,
+    trimEndSec: exportConfig.trimEndSec,
+    totalDurationSec: fullDurationSec,
+  });
+  const safeDuration = Math.max(0.5, trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec);
 
   const hasBgImage = normalizedBg.mode === "image" && Boolean(backgroundImagePath);
   const useVignetteMask =
@@ -448,6 +454,35 @@ export function buildFfmpegArgs(params: {
     currentLabel = "bgloop";
   }
 
+  // 3.5 Optional sample-accurate audio trim (+ optional fade-in/out at trimmed edges)
+  let audioMapArg = "0:a:0";
+  let vizAudioInput = "0:a:0";
+  if (trimRange.isTrimmed) {
+    const audioChain: string[] = [
+      `atrim=start=${trimRange.startSec.toFixed(3)}:end=${trimRange.endSec.toFixed(3)}`,
+      "asetpts=PTS-STARTPTS",
+    ];
+    if (exportConfig.trimFadeEdges) {
+      const fadeDur = Math.min(0.4, safeDuration / 3);
+      if (fadeDur >= 0.05) {
+        if (trimRange.trimStartActive) {
+          audioChain.push(`afade=t=in:st=0:d=${fadeDur.toFixed(3)}`);
+        }
+        if (trimRange.trimEndActive) {
+          const fadeOutStart = Math.max(0, safeDuration - fadeDur);
+          audioChain.push(`afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeDur.toFixed(3)}`);
+        }
+      }
+    }
+    if (hasVisualizer) {
+      filters.push(`[0:a:0]${audioChain.join(",")},asplit=2[aout][aviz]`);
+      vizAudioInput = "aviz";
+    } else {
+      filters.push(`[0:a:0]${audioChain.join(",")}[aout]`);
+    }
+    audioMapArg = "[aout]";
+  }
+
   // 4. Optional Audio Visualizer (underneath lyrics so text stays crisp on top)
   if (hasVisualizer && visualizer) {
     const { vw, vh } = getVisualizerPixelSize(width, height, visualizer);
@@ -457,15 +492,15 @@ export function buildFfmpegArgs(params: {
 
     if (visualizer.style === "wave") {
       filters.push(
-        `[0:a:0]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
+        `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
       );
     } else if (visualizer.style === "line") {
       filters.push(
-        `[0:a:0]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
+        `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
       );
     } else {
       filters.push(
-        `[0:a:0]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizraw]`
+        `[${vizAudioInput}]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizraw]`
       );
     }
 
@@ -531,7 +566,7 @@ export function buildFfmpegArgs(params: {
     "-map",
     "[vout]",
     "-map",
-    "0:a:0",
+    audioMapArg,
     ...metadataArgs,
     "-c:v",
     "libx264",
@@ -568,10 +603,16 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     params.exportConfig.resolution,
     params.exportConfig.aspectRatio
   );
-  const durationSec =
+  const fullDurationSec =
     params.audio.durationSec && params.audio.durationSec > 0
       ? params.audio.durationSec
       : Math.max(5, params.cues.reduce((max, c) => Math.max(max, c.endSec), 0) + 1);
+  const trimRange = resolveExportTrimRange({
+    trimStartSec: params.exportConfig.trimStartSec,
+    trimEndSec: params.exportConfig.trimEndSec,
+    totalDurationSec: fullDurationSec,
+  });
+  const progressDurationSec = trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec;
 
   const useLyricsGradient =
     params.style.textColorMode === "gradient" &&
@@ -586,7 +627,10 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     width,
     height,
     offsetMs: params.exportConfig.offsetMs,
-    maxDurationSec: durationSec,
+    maxDurationSec: fullDurationSec,
+    ...(trimRange.isTrimmed
+      ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+      : {}),
     renderPass: useLyricsGradient ? "gradient-base" : "full",
   });
   writeFileSync(path.join(jobDir, assFileName), assContent, "utf8");
@@ -601,7 +645,10 @@ export function startExportJob(params: ExportJobParams): ExportJob {
       width,
       height,
       offsetMs: params.exportConfig.offsetMs,
-      maxDurationSec: durationSec,
+      maxDurationSec: fullDurationSec,
+      ...(trimRange.isTrimmed
+        ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+        : {}),
       renderPass: "gradient-mask",
     });
     writeFileSync(path.join(jobDir, lyricsGradientMaskAssFileName), maskAssContent, "utf8");
@@ -677,7 +724,7 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     lyricsGradientMaskAssFileName,
     assFileName,
     outputFileName,
-    durationSec,
+    durationSec: fullDurationSec,
     background: normalizedBg,
     logo: params.logo,
     visualizer: params.visualizer,
@@ -715,8 +762,8 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     for (const line of lines) {
       if (line.startsWith("out_time_us=")) {
         const us = Number.parseInt(line.split("=")[1] ?? "", 10);
-        if (Number.isFinite(us) && us >= 0 && durationSec > 0) {
-          const pct = Math.min(99, Math.round((us / 1_000_000 / durationSec) * 100));
+        if (Number.isFinite(us) && us >= 0 && progressDurationSec > 0) {
+          const pct = Math.min(99, Math.round((us / 1_000_000 / progressDurationSec) * 100));
           job.progress = pct;
           job.message = `Rendering video... ${pct}%`;
           job.emitter.emit("progress", {

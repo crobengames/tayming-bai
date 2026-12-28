@@ -19,7 +19,12 @@ import {
   type ExportConfig,
   type VideoResolution,
 } from "../shared/types";
-import { getOutputDimensions } from "../shared/subtitles";
+import {
+  formatTimestamp,
+  getOutputDimensions,
+  resolveExportTrimRange,
+} from "../shared/subtitles";
+import { ExportRangeSlider } from "./ExportRangeSlider";
 
 export interface ExportState {
   status: "idle" | "running" | "done" | "error" | "cancelled";
@@ -46,9 +51,13 @@ interface ExportPanelProps {
   pendingOverwrite: PendingOverwritePrompt | null;
   cueCount: number;
   hasAudio: boolean;
+  duration: number;
+  currentTime: number;
+  isPreviewingClip: boolean;
   ffmpegAvailable: boolean;
   exportState: ExportState;
   onChangeExport: (patch: Partial<ExportConfig>) => void;
+  onTogglePreviewClip: () => void;
   onChangeExportDir: (dir: string) => void;
   onBrowseExportDir: () => void;
   onResetExportDir: () => void;
@@ -70,9 +79,13 @@ export function ExportPanel({
   pendingOverwrite,
   cueCount,
   hasAudio,
+  duration,
+  currentTime,
+  isPreviewingClip,
   ffmpegAvailable,
   exportState,
   onChangeExport,
+  onTogglePreviewClip,
   onChangeExportDir,
   onBrowseExportDir,
   onResetExportDir,
@@ -90,6 +103,11 @@ export function ExportPanel({
   }, [exportDir]);
 
   const { width, height } = getOutputDimensions(exportConfig.resolution, exportConfig.aspectRatio);
+  const trimRange = resolveExportTrimRange({
+    trimStartSec: exportConfig.trimStartSec,
+    trimEndSec: exportConfig.trimEndSec,
+    totalDurationSec: duration,
+  });
   const isRunning = exportState.status === "running";
   const isCustomDir =
     Boolean(exportDir && defaultExportDir) &&
@@ -157,6 +175,20 @@ export function ExportPanel({
         </div>
       </section>
 
+      {/* Export Length (Start / End trim slider; defaults to full length) */}
+      <ExportRangeSlider
+        totalDurationSec={duration}
+        currentTime={currentTime}
+        trimStartSec={exportConfig.trimStartSec}
+        trimEndSec={exportConfig.trimEndSec}
+        trimFadeEdges={Boolean(exportConfig.trimFadeEdges)}
+        isPreviewingClip={isPreviewingClip}
+        disabled={isRunning || !hasAudio}
+        onChangeRange={(patch) => onChangeExport(patch)}
+        onChangeFadeEdges={(trimFadeEdges) => onChangeExport({ trimFadeEdges })}
+        onTogglePreviewClip={onTogglePreviewClip}
+      />
+
       {/* Summary card */}
       <section className="space-y-2 rounded-lg border border-[#434343] bg-[#262626] p-3">
         <div className="flex items-center justify-between text-[11px]">
@@ -165,6 +197,19 @@ export function ExportPanel({
             {width} × {height}
           </span>
         </div>
+        {duration > 0 && (
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-neutral-400">Export Duration</span>
+            <span className="font-mono text-neutral-200">
+              {formatTimestamp(trimRange.clipDurationSec)}
+              {trimRange.isTrimmed && (
+                <span className="ml-1 text-[#FF6600]">
+                  ({formatTimestamp(trimRange.startSec)}–{formatTimestamp(trimRange.endSec)})
+                </span>
+              )}
+            </span>
+          </div>
+        )}
         <div className="flex items-center justify-between text-[11px]">
           <span className="text-neutral-400">Format &amp; Codec</span>
           <span className="font-mono text-neutral-200">MP4 • H.264 + AAC</span>

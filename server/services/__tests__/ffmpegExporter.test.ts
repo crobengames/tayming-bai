@@ -374,6 +374,52 @@ describe("buildFfmpegArgs", () => {
       expect(res.filterComplex).toContain("[bgefx]");
     }
   });
+
+  it("trims audio with atrim/asetpts, syncs visualizer via asplit, and applies optional edge fades", () => {
+    const trimmedWithViz = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 180,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: DEFAULT_VISUALIZER_CONFIG,
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        trimStartSec: 45,
+        trimEndSec: 75,
+        trimFadeEdges: false,
+      },
+    });
+    expect(trimmedWithViz.filterComplex).toContain("d=30.000");
+    expect(trimmedWithViz.filterComplex).toContain(
+      "[0:a:0]atrim=start=45.000:end=75.000,asetpts=PTS-STARTPTS,asplit=2[aout][aviz]"
+    );
+    expect(trimmedWithViz.filterComplex).toContain("[aviz]aresample=16000,showfreqs=");
+    expect(trimmedWithViz.filterComplex).not.toContain("afade=");
+    expect(trimmedWithViz.args).toContain("[aout]");
+    expect(trimmedWithViz.args).not.toContain("0:a:0");
+
+    const trimmedWithFade = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 180,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        trimStartSec: 45,
+        trimEndSec: 75,
+        trimFadeEdges: true,
+      },
+    });
+    expect(trimmedWithFade.filterComplex).toContain(
+      "[0:a:0]atrim=start=45.000:end=75.000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.400,afade=t=out:st=29.600:d=0.400[aout]"
+    );
+    expect(trimmedWithFade.args).toContain("[aout]");
+  });
 });
 
 describe("generateVignettePgmBuffer & resolveExportTargetPath", () => {

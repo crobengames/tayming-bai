@@ -18,7 +18,7 @@ import {
   type ProjectSummary,
   type VisualizerConfig,
 } from "./shared/types";
-import { parseLrc, parseSrt } from "./shared/subtitles";
+import { parseLrc, parseSrt, resolveExportTrimRange } from "./shared/subtitles";
 import {
   DEFAULT_DRAFT,
   loadInitialDraft,
@@ -165,6 +165,7 @@ export default function App() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const isScrubbingRef = useRef(false);
+  const clipPreviewEndRef = useRef<number | null>(null);
   const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -173,6 +174,7 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isPreviewingClip, setIsPreviewingClip] = useState(false);
   const [volume, setVolume] = useState(0.9);
   const [isMuted, setIsMuted] = useState(false);
   const [isHydratingMedia, setIsHydratingMedia] = useState(
@@ -443,6 +445,15 @@ export default function App() {
     const tick = () => {
       const el = audioRef.current;
       if (el && !isScrubbingRef.current && !el.seeking) {
+        const clipEnd = clipPreviewEndRef.current;
+        if (clipEnd !== null && el.currentTime >= clipEnd) {
+          el.pause();
+          el.currentTime = clipEnd;
+          setCurrentTime(clipEnd);
+          clipPreviewEndRef.current = null;
+          setIsPreviewingClip(false);
+          return;
+        }
         setCurrentTime(el.currentTime);
       }
       rafId = requestAnimationFrame(tick);
@@ -466,13 +477,19 @@ export default function App() {
     setToastError("");
     try {
       const asset = await uploadMediaFile(file, "audio");
+      clipPreviewEndRef.current = null;
+      setIsPreviewingClip(false);
       setAudioAsset(asset);
       setCurrentTime(0);
       setIsPlaying(false);
       if (asset.durationSec) setDuration(asset.durationSec);
       const cleanName = file.name.replace(/\.[^.]+$/, "");
       setExportConfig((prev) =>
-        patchExportConfig(prev, { outputName: cleanName || "tayming-bai-video" })
+        patchExportConfig(prev, {
+          outputName: cleanName || "tayming-bai-video",
+          trimStartSec: undefined,
+          trimEndSec: undefined,
+        })
       );
       setLyricsStatusMessage("Audio loaded. Paste lyrics to time or auto-generate from audio.");
     } catch (err) {
@@ -690,12 +707,42 @@ export default function App() {
   const handleTogglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
+    clipPreviewEndRef.current = null;
+    setIsPreviewingClip(false);
     if (el.paused) {
       ensureAudioAnalyser();
       el.play().catch((err) => setToastError((err as Error).message));
     } else {
       el.pause();
     }
+  };
+
+  const handleTogglePreviewClip = () => {
+    const el = audioRef.current;
+    if (!el || !audioAsset || duration <= 0) return;
+
+    if (isPreviewingClip) {
+      clipPreviewEndRef.current = null;
+      setIsPreviewingClip(false);
+      el.pause();
+      return;
+    }
+
+    const range = resolveExportTrimRange({
+      trimStartSec: exportConfig.trimStartSec,
+      trimEndSec: exportConfig.trimEndSec,
+      totalDurationSec: duration,
+    });
+    ensureAudioAnalyser();
+    el.currentTime = range.startSec;
+    setCurrentTime(range.startSec);
+    clipPreviewEndRef.current = range.endSec;
+    setIsPreviewingClip(true);
+    el.play().catch((err) => {
+      clipPreviewEndRef.current = null;
+      setIsPreviewingClip(false);
+      setToastError((err as Error).message);
+    });
   };
 
   const applyProjectsListResponse = (data: ProjectsListResponse) => {
@@ -973,6 +1020,8 @@ export default function App() {
     const maxDur =
       duration > 0 ? duration : el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
     const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, sec) : sec);
+    clipPreviewEndRef.current = null;
+    setIsPreviewingClip(false);
     setCurrentTime(clamped);
     if (el) {
       el.currentTime = clamped;
@@ -1335,6 +1384,15 @@ export default function App() {
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
           if (!isScrubbingRef.current && !el.seeking) {
+            const clipEnd = clipPreviewEndRef.current;
+            if (clipEnd !== null && el.currentTime >= clipEnd) {
+              el.pause();
+              el.currentTime = clipEnd;
+              setCurrentTime(clipEnd);
+              clipPreviewEndRef.current = null;
+              setIsPreviewingClip(false);
+              return;
+            }
             setCurrentTime(el.currentTime);
           }
         }}
@@ -1344,8 +1402,16 @@ export default function App() {
           }
         }}
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsPlaying(false);
+          clipPreviewEndRef.current = null;
+          setIsPreviewingClip(false);
+        }}
+        onEnded={() => {
+          setIsPlaying(false);
+          clipPreviewEndRef.current = null;
+          setIsPreviewingClip(false);
+        }}
       />
 
       {/* Top Header */}
@@ -1502,6 +1568,8 @@ export default function App() {
           analyserNode={analyserNode}
           cues={cues}
           offsetMs={exportConfig.offsetMs}
+          exportTrimStartSec={exportConfig.trimStartSec}
+          exportTrimEndSec={exportConfig.trimEndSec}
           aspectRatio={exportConfig.aspectRatio}
           currentTime={currentTime}
           duration={duration}
@@ -1581,12 +1649,20 @@ export default function App() {
                 pendingOverwrite={pendingOverwrite}
                 cueCount={cues.length}
                 hasAudio={Boolean(audioAsset)}
+                duration={duration}
+                currentTime={currentTime}
+                isPreviewingClip={isPreviewingClip}
                 ffmpegAvailable={serverConfig.ffmpegAvailable}
                 exportState={exportState}
                 onChangeExport={(patch) => {
                   setPendingOverwrite(null);
+                  if (patch.trimStartSec !== undefined || patch.trimEndSec !== undefined) {
+                    clipPreviewEndRef.current = null;
+                    setIsPreviewingClip(false);
+                  }
                   setExportConfig((prev) => patchExportConfig(prev, patch));
                 }}
+                onTogglePreviewClip={handleTogglePreviewClip}
                 onChangeExportDir={(dir) => void handleChangeExportDir(dir)}
                 onBrowseExportDir={() => void handleBrowseExportDir()}
                 onResetExportDir={() => void handleChangeExportDir(null)}

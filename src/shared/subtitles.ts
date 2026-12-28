@@ -44,6 +44,102 @@ export function getOutputDimensions(
   return is1080 ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
 }
 
+export const MIN_EXPORT_CLIP_SEC = 0.5;
+
+export interface ExportTrimRange {
+  startSec: number;
+  endSec: number;
+  clipDurationSec: number;
+  fullDurationSec: number;
+  isTrimmed: boolean;
+  trimStartActive: boolean;
+  trimEndActive: boolean;
+}
+
+/**
+ * Resolves and clamps optional export start/end trim values against total audio duration.
+ * Defaults cleanly to the full [0, totalDurationSec] length when unset.
+ */
+export function resolveExportTrimRange(params: {
+  trimStartSec?: number;
+  trimEndSec?: number;
+  totalDurationSec: number;
+}): ExportTrimRange {
+  const full =
+    Number.isFinite(params.totalDurationSec) && params.totalDurationSec > 0
+      ? round3(params.totalDurationSec)
+      : 0;
+
+  if (full <= 0) {
+    return {
+      startSec: 0,
+      endSec: 0,
+      clipDurationSec: 0,
+      fullDurationSec: 0,
+      isTrimmed: false,
+      trimStartActive: false,
+      trimEndActive: false,
+    };
+  }
+
+  const minClip = Math.min(MIN_EXPORT_CLIP_SEC, full);
+  const rawStart =
+    typeof params.trimStartSec === "number" && Number.isFinite(params.trimStartSec)
+      ? params.trimStartSec
+      : 0;
+  const rawEnd =
+    typeof params.trimEndSec === "number" && Number.isFinite(params.trimEndSec)
+      ? params.trimEndSec
+      : full;
+
+  const startSec = round3(Math.max(0, Math.min(full - minClip, rawStart)));
+  const endSec = round3(Math.max(startSec + minClip, Math.min(full, rawEnd)));
+  const clipDurationSec = round3(Math.max(minClip, endSec - startSec));
+  const trimStartActive = startSec > 0.01;
+  const trimEndActive = endSec < full - 0.01;
+
+  return {
+    startSec,
+    endSec,
+    clipDurationSec,
+    fullDurationSec: full,
+    isTrimmed: trimStartActive || trimEndActive,
+    trimStartActive,
+    trimEndActive,
+  };
+}
+
+/**
+ * Shifts cues into a trimmed [startSec, endSec] clip window starting at t=0.
+ * Cues overlapping either boundary are clamped cleanly so active lyrics aren't dropped.
+ */
+export function clipCuesToRange(
+  cues: LyricCue[],
+  startSec: number,
+  endSec: number
+): LyricCue[] {
+  const safeStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
+  const safeEnd = Math.max(safeStart, Number.isFinite(endSec) ? endSec : safeStart);
+  const clipDuration = safeEnd - safeStart;
+  if (clipDuration <= 0.05) return [];
+
+  return cues
+    .map((cue) => {
+      if (cue.endSec <= safeStart + 0.05 || cue.startSec >= safeEnd - 0.05) {
+        return null;
+      }
+      const nextStart = round3(Math.max(0, cue.startSec - safeStart));
+      const nextEnd = round3(Math.min(clipDuration, cue.endSec - safeStart));
+      if (nextEnd - nextStart < 0.08) return null;
+      return {
+        ...cue,
+        startSec: nextStart,
+        endSec: nextEnd,
+      };
+    })
+    .filter((cue): cue is LyricCue => cue !== null);
+}
+
 /**
  * Shifts cues by global offsetMs and clamps safely to [0, maxDurationSec].
  */

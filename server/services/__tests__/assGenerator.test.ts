@@ -228,4 +228,28 @@ describe("assGenerator", () => {
     expect(scrollAss).toContain("\\N");
     expect(scrollAss).toContain("\\move(");
   });
+
+  it("shifts and clamps ASS dialogue timestamps when trimStartSec/trimEndSec are provided", () => {
+    const ass = generateAssSubtitle({
+      cues: [
+        { id: "1", startSec: 5, endSec: 8, text: "Excluded early" },
+        { id: "2", startSec: 18, endSec: 23, text: "Overlapping start" },
+        { id: "3", startSec: 25, endSec: 29, text: "Middle line" },
+        { id: "4", startSec: 40, endSec: 45, text: "Excluded late" },
+      ],
+      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "single", transitionEffect: "none" },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      maxDurationSec: 60,
+      trimStartSec: 20,
+      trimEndSec: 32,
+    });
+
+    expect(ass).not.toContain("Excluded early");
+    expect(ass).not.toContain("Excluded late");
+    expect(ass).toContain("0:00:00.00,0:00:03.00");
+    expect(ass).toContain("0:00:05.00,0:00:09.00");
+    expect(ass.match(/^Dialogue:/gm)).toHaveLength(2);
+  });
 });

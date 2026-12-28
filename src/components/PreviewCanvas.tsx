@@ -22,6 +22,7 @@ import {
   findActiveCueIndex,
   findDisplayContextIndex,
   formatTimestamp,
+  resolveExportTrimRange,
 } from "../shared/subtitles";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
@@ -48,6 +49,8 @@ interface PreviewCanvasProps {
   analyserNode: AnalyserNode | null;
   cues: LyricCue[];
   offsetMs: number;
+  exportTrimStartSec?: number;
+  exportTrimEndSec?: number;
   aspectRatio: AspectRatio;
   currentTime: number;
   duration: number;
@@ -114,6 +117,8 @@ export function PreviewCanvas({
   analyserNode,
   cues,
   offsetMs,
+  exportTrimStartSec,
+  exportTrimEndSec,
   aspectRatio,
   currentTime,
   duration,
@@ -660,6 +665,15 @@ export function PreviewCanvas({
 
   const displayTime = isScrubbing ? scrubTime : currentTime;
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
+  const exportTrimRange = resolveExportTrimRange({
+    trimStartSec: exportTrimStartSec,
+    trimEndSec: exportTrimEndSec,
+    totalDurationSec: duration,
+  });
+  const trimStartPct =
+    duration > 0 ? (exportTrimRange.startSec / exportTrimRange.fullDurationSec) * 100 : 0;
+  const trimEndPct =
+    duration > 0 ? (exportTrimRange.endSec / exportTrimRange.fullDurationSec) * 100 : 100;
 
   const computeTimeFromPointer = (clientX: number): number => {
     const rect = seekBarRef.current?.getBoundingClientRect();
@@ -1021,12 +1035,35 @@ export function PreviewCanvas({
               audioAsset ? "cursor-pointer" : "cursor-not-allowed opacity-50"
             }`}
           >
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#3a3a3a] group-hover:h-2">
+            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#3a3a3a] group-hover:h-2">
+              {exportTrimRange.isTrimmed && (
+                <div
+                  className="pointer-events-none absolute top-0 bottom-0 bg-[#3771C8]/55"
+                  style={{
+                    left: `${trimStartPct}%`,
+                    width: `${Math.max(0.5, trimEndPct - trimStartPct)}%`,
+                  }}
+                />
+              )}
               <div
-                className="h-full bg-[#FF6600]"
+                className="relative h-full bg-[#FF6600]"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
+            {audioAsset && exportTrimRange.isTrimmed && (
+              <>
+                <div
+                  className="pointer-events-none absolute top-0.5 bottom-0.5 w-0.5 -translate-x-1/2 rounded-full bg-[#3771C8] shadow"
+                  style={{ left: `${trimStartPct}%` }}
+                  title={`Export Start: ${formatTimestamp(exportTrimRange.startSec)}`}
+                />
+                <div
+                  className="pointer-events-none absolute top-0.5 bottom-0.5 w-0.5 -translate-x-1/2 rounded-full bg-[#3771C8] shadow"
+                  style={{ left: `${trimEndPct}%` }}
+                  title={`Export End: ${formatTimestamp(exportTrimRange.endSec)}`}
+                />
+              </>
+            )}
             {audioAsset && (
               <div
                 className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-[#FF6600] shadow transition-transform ${

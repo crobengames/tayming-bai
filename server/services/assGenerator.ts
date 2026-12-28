@@ -1,5 +1,5 @@
 import type { LyricCue, LyricsStyleConfig, TextAlign } from "../../src/shared/types.js";
-import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
+import { applyOffset, clipCuesToRange, sanitizeCues } from "../../src/shared/subtitles.js";
 import {
   computeMaxCharsPerLine,
   computeNextCenterOffsetUnits,
@@ -105,20 +105,33 @@ export interface AssOptions {
   height: number;
   offsetMs: number;
   maxDurationSec?: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
   renderPass?: AssRenderPass;
 }
 
 /**
  * Generates an Advanced SubStation Alpha (.ass) subtitle file matched to output dimensions,
  * supporting Single / Current+Next / 3-Line visibility modes, Fade / Scroll-Up / None transitions,
- * and dual-pass gradient compositing ("gradient-base" + "gradient-mask").
+ * optional Start/End clip trimming, and dual-pass gradient compositing.
  */
 export function generateAssSubtitle(opts: AssOptions): string {
   const { style, width, height, offsetMs, maxDurationSec } = opts;
   const renderPass: AssRenderPass = opts.renderPass ?? "full";
   const isGradientBase = renderPass === "gradient-base";
   const isGradientMask = renderPass === "gradient-mask";
-  const cues = applyOffset(sanitizeCues(opts.cues, maxDurationSec), offsetMs, maxDurationSec);
+  const fullShifted = applyOffset(sanitizeCues(opts.cues, maxDurationSec), offsetMs, maxDurationSec);
+  const hasTrim =
+    typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
+  const cues = hasTrim
+    ? clipCuesToRange(
+        fullShifted,
+        opts.trimStartSec ?? 0,
+        opts.trimEndSec ??
+          maxDurationSec ??
+          fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
+      )
+    : fullShifted;
 
   const scaleFactor = Math.min(width, height) / 1080;
   const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));

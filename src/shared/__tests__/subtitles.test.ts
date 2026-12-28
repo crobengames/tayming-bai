@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  MIN_EXPORT_CLIP_SEC,
   applyOffset,
+  clipCuesToRange,
   findActiveCueIndex,
   formatLrc,
   formatSrt,
@@ -8,6 +10,7 @@ import {
   parseLrc,
   parseSrt,
   parseTimestamp,
+  resolveExportTrimRange,
   sanitizeCues,
   stripSectionHeaders,
 } from "../subtitles";
@@ -134,5 +137,53 @@ describe("SRT & LRC round trips", () => {
     expect(findActiveCueIndex(cues, 2.5)).toBe(0);
     expect(findActiveCueIndex(cues, 5.5)).toBe(-1);
     expect(findActiveCueIndex(cues, 7.0)).toBe(1);
+  });
+
+  it("resolves export trim ranges defaulting to full length and enforcing minimum clip duration", () => {
+    const full = resolveExportTrimRange({ totalDurationSec: 180 });
+    expect(full).toMatchObject({
+      startSec: 0,
+      endSec: 180,
+      clipDurationSec: 180,
+      isTrimmed: false,
+      trimStartActive: false,
+      trimEndActive: false,
+    });
+
+    const trimmed = resolveExportTrimRange({
+      trimStartSec: 45,
+      trimEndSec: 75,
+      totalDurationSec: 180,
+    });
+    expect(trimmed).toMatchObject({
+      startSec: 45,
+      endSec: 75,
+      clipDurationSec: 30,
+      isTrimmed: true,
+      trimStartActive: true,
+      trimEndActive: true,
+    });
+
+    const crossed = resolveExportTrimRange({
+      trimStartSec: 90,
+      trimEndSec: 80,
+      totalDurationSec: 180,
+    });
+    expect(crossed.endSec - crossed.startSec).toBeCloseTo(MIN_EXPORT_CLIP_SEC, 3);
+  });
+
+  it("clips and shifts lyric cues into a trimmed [startSec, endSec] window", () => {
+    const cues = [
+      { id: "1", startSec: 5, endSec: 9, text: "Before clip" },
+      { id: "2", startSec: 18, endSec: 23, text: "Overlaps start" },
+      { id: "3", startSec: 25, endSec: 30, text: "Inside clip" },
+      { id: "4", startSec: 38, endSec: 44, text: "Overlaps end" },
+      { id: "5", startSec: 50, endSec: 55, text: "After clip" },
+    ];
+    const clipped = clipCuesToRange(cues, 20, 40);
+    expect(clipped.map((c) => c.id)).toEqual(["2", "3", "4"]);
+    expect(clipped[0]).toMatchObject({ startSec: 0, endSec: 3 });
+    expect(clipped[1]).toMatchObject({ startSec: 5, endSec: 10 });
+    expect(clipped[2]).toMatchObject({ startSec: 18, endSec: 20 });
   });
 });

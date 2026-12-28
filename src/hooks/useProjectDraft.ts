@@ -144,6 +144,15 @@ export function loadInitialDraft(): ProjectDraft {
                 ? rawExport.title
                 : defaultTitle,
           year: hasYearField ? rawExport.year : getCurrentYearString(),
+          trimStartSec:
+            typeof rawExport.trimStartSec === "number" && Number.isFinite(rawExport.trimStartSec)
+              ? Math.max(0, rawExport.trimStartSec)
+              : undefined,
+          trimEndSec:
+            typeof rawExport.trimEndSec === "number" && Number.isFinite(rawExport.trimEndSec)
+              ? Math.max(0, rawExport.trimEndSec)
+              : undefined,
+          trimFadeEdges: Boolean(rawExport.trimFadeEdges),
         };
       })(),
       audioAssetId:

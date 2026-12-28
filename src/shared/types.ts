@@ -189,6 +189,9 @@ export interface ExportConfig {
   artist?: string;
   title?: string;
   year?: string;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  trimFadeEdges?: boolean;
 }
 
 export function stripMp4Extension(name: string): string {
