@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  BACKGROUND_EFFECT_OPTIONS,
+  BACKGROUND_MIRROR_OPTIONS,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
 } from "../../../src/shared/types.js";
+import { generateVignettePgmBuffer } from "../backgroundFilters.js";
 import {
   buildFfmpegArgs,
   generateGradientPpmBuffer,
   getLyricsGradientSpan,
   getVisualizerPixelSize,
+  resolveExportTargetPath,
 } from "../ffmpegExporter.js";
 
 describe("buildFfmpegArgs", () => {
@@ -42,10 +46,14 @@ describe("buildFfmpegArgs", () => {
       outputFileName: "output.mp4",
       durationSec: 60,
       background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
         mode: "image",
         color: "#000000",
         fit: "blur-fill",
         dimOpacity: 0.4,
+        overlayMode: "dim",
+        overlayColor: "#000000",
+        overlayOpacity: 0.4,
       },
       logo: {
         enabled: true,
@@ -65,8 +73,8 @@ describe("buildFfmpegArgs", () => {
     });
     expect(res.filterComplex).toContain("scale=720:1280");
     expect(res.filterComplex).toContain("gblur=sigma=28");
-    expect(res.filterComplex).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=black@0.400:t=fill");
-    expect(res.filterComplex).toContain("[logo]overlay=x=W*0.8500-w/2:y=H*0.1500-h/2");
+    expect(res.filterComplex).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=0x000000@0.400:t=fill");
+    expect(res.filterComplex).toContain("[logo]overlay=x=W*(0.8500)-w/2:y=H*(0.1500)-h/2");
     expect(res.filterComplex).toContain("[withlogo]ass=subtitles.ass[vout]");
   });
 
@@ -78,6 +86,7 @@ describe("buildFfmpegArgs", () => {
       outputFileName: "output.mp4",
       durationSec: 30,
       background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
         mode: "image",
         color: "#3771C8",
         fit: "contain",
@@ -162,6 +171,180 @@ describe("buildFfmpegArgs", () => {
     expect(res.filterComplex).toContain("ass=subtitles_mask.ass,format=gray[lyricmask]");
     expect(res.filterComplex).toContain("[lyricgrad][lyricmask]alphamerge[lyricfill]");
     expect(res.filterComplex).toContain("[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]");
+  });
+
+  it("supports negative and overflow logo positions for padded logos", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      logoImagePath: "logo.png",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: {
+        enabled: true,
+        x: -0.25,
+        y: 1.25,
+        widthPct: 0.15,
+        opacity: 1,
+      },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(res.filterComplex).toContain("[logo]overlay=x=W*(-0.2500)-w/2:y=H*(1.2500)-h/2");
+  });
+
+  it("supports colored dim overlay and colored vignette overlay via PGM mask", () => {
+    const coloredDim = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image",
+        overlayMode: "dim",
+        overlayColor: "#3771C8",
+        overlayOpacity: 0.5,
+      },
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(coloredDim.filterComplex).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=0x3771C8@0.500:t=fill");
+
+    const vignette = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      vignetteMaskFileName: "vignette_mask.pgm",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image",
+        overlayMode: "vignette",
+        overlayColor: "#FF6600",
+        overlayOpacity: 0.65,
+        vignetteSoftness: 0.6,
+      },
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(vignette.args).toContain("vignette_mask.pgm");
+    expect(vignette.filterComplex).toContain("color=c=0xFF6600");
+    expect(vignette.filterComplex).toContain("[vigfill][vigmask]alphamerge[vig]");
+    expect(vignette.filterComplex).toContain("[vig]overlay=0:0:shortest=1");
+  });
+
+  it("supports background image scale (25%-500%) and X/Y reposition across fit modes", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      backgroundImageWidth: 1000,
+      backgroundImageHeight: 1000,
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image",
+        fit: "blur-fill",
+        scale: 2.5,
+        offsetX: -0.25,
+        offsetY: 0.15,
+      },
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(res.filterComplex).toContain("gblur=sigma=28");
+    expect(res.filterComplex).toContain("scale=2700:2700");
+    expect(res.filterComplex).toContain("[bgbase][bgfg]overlay=x=-870:y=-648");
+  });
+
+  it("generates valid FFmpeg filter graphs for all 13 background effects and 4 mirror modes", () => {
+    for (const opt of BACKGROUND_EFFECT_OPTIONS) {
+      const res = buildFfmpegArgs({
+        audioPath: "song.mp3",
+        backgroundImagePath: "bg.jpg",
+        assFileName: "subtitles.ass",
+        outputFileName: "output.mp4",
+        durationSec: 15,
+        background: {
+          ...DEFAULT_BACKGROUND_CONFIG,
+          mode: "image",
+          effect: opt.id,
+          effectIntensity: 0.75,
+          effectColor: "#3771c8",
+          effectSecondaryColor: "#ff6600",
+          hueDegrees: 120,
+          mosaicSize: 20,
+          tileCount: 3,
+          posterizeLevels: 4,
+        },
+        logo: DEFAULT_LOGO_CONFIG,
+        visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+        exportConfig: DEFAULT_EXPORT_CONFIG,
+      });
+      expect(res.filterComplex).toContain("ass=subtitles.ass[vout]");
+      if (opt.id !== "original") {
+        expect(res.filterComplex).toContain("[bgefx]");
+      }
+    }
+
+    for (const m of BACKGROUND_MIRROR_OPTIONS) {
+      const res = buildFfmpegArgs({
+        audioPath: "song.mp3",
+        backgroundImagePath: "bg.jpg",
+        assFileName: "subtitles.ass",
+        outputFileName: "output.mp4",
+        durationSec: 15,
+        background: {
+          ...DEFAULT_BACKGROUND_CONFIG,
+          mode: "image",
+          effect: "mirror",
+          mirrorMode: m.id,
+        },
+        logo: DEFAULT_LOGO_CONFIG,
+        visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+        exportConfig: DEFAULT_EXPORT_CONFIG,
+      });
+      expect(res.filterComplex).toContain("[bgefx]");
+    }
+  });
+});
+
+describe("generateVignettePgmBuffer & resolveExportTargetPath", () => {
+  it("generates a valid P5 PGM vignette mask that is transparent at center and opaque at corners", () => {
+    const buf = generateVignettePgmBuffer(20, 10, 0.8, 0.55);
+    const header = "P5\n20 10\n255\n";
+    expect(buf.subarray(0, header.length).toString("ascii")).toBe(header);
+    expect(buf.length).toBe(header.length + 20 * 10);
+
+    const dataOffset = header.length;
+    const cornerVal = buf[dataOffset]; // (0, 0)
+    const centerVal = buf[dataOffset + 5 * 20 + 10]; // center
+    expect(centerVal).toBe(0);
+    expect(cornerVal).toBeGreaterThan(150);
+  });
+
+  it("resolves export destination path cleanly with .mp4 extension", () => {
+    const fromDir = resolveExportTargetPath({
+      exportDir: "D:\\Videos",
+      outputName: "My Song: Live?",
+    });
+    expect(fromDir.fileName).toBe("My Song- Live-.mp4");
+    expect(fromDir.targetPath.endsWith("My Song- Live-.mp4")).toBe(true);
+
+    const fromExplicit = resolveExportTargetPath({
+      exportDir: "D:\\Videos",
+      outputName: "ignored",
+      explicitPath: "D:\\Custom\\final_cut",
+    });
+    expect(fromExplicit.fileName).toBe("final_cut.mp4");
   });
 });
 

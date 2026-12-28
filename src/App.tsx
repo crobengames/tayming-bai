@@ -3,7 +3,9 @@ import { Film, FolderOpen, ListMusic, Loader2, Palette, Save, Settings } from "l
 import {
   type AppServerConfig,
   type BackgroundConfig,
+  type ExportCheckResponse,
   type ExportConfig,
+  type ExportLocationInfo,
   type LoadedProjectResponse,
   type LogoConfig,
   type LyricCue,
@@ -25,7 +27,11 @@ import { MediaPanel } from "./components/MediaPanel";
 import { PreviewCanvas } from "./components/PreviewCanvas";
 import { CueEditor } from "./components/CueEditor";
 import { StylePanel } from "./components/StylePanel";
-import { ExportPanel, type ExportState } from "./components/ExportPanel";
+import {
+  ExportPanel,
+  type ExportState,
+  type PendingOverwritePrompt,
+} from "./components/ExportPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ProjectsModal } from "./components/ProjectsModal";
 
@@ -134,6 +140,11 @@ export default function App() {
     progress: 0,
     message: "",
   });
+  const [exportDir, setExportDir] = useState("");
+  const [defaultExportDir, setDefaultExportDir] = useState("");
+  const [recentExportDirs, setRecentExportDirs] = useState<string[]>([]);
+  const [isBrowsingExportDir, setIsBrowsingExportDir] = useState(false);
+  const [pendingOverwrite, setPendingOverwrite] = useState<PendingOverwritePrompt | null>(null);
 
   // Audio playback + Web Audio analyser state
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -246,6 +257,17 @@ export default function App() {
           setToastError("Cannot reach local backend server on port 3001. Run npm run dev.");
         }
       });
+
+    fetch("/api/export/location")
+      .then((res) => res.json())
+      .then((data: ExportLocationInfo) => {
+        if (!cancelled && data.exportDir) {
+          setExportDir(data.exportDir);
+          setDefaultExportDir(data.defaultExportDir || "");
+          setRecentExportDirs(Array.isArray(data.recentExportDirs) ? data.recentExportDirs : []);
+        }
+      })
+      .catch(() => {});
 
     const restoreMediaAndProject = async () => {
       try {
@@ -949,9 +971,53 @@ export default function App() {
     handleSeek(sec);
   };
 
-  const handleStartExport = async () => {
+  const applyExportLocationInfo = (info: ExportLocationInfo) => {
+    if (info.exportDir) setExportDir(info.exportDir);
+    if (info.defaultExportDir) setDefaultExportDir(info.defaultExportDir);
+    if (Array.isArray(info.recentExportDirs)) setRecentExportDirs(info.recentExportDirs);
+  };
+
+  const handleChangeExportDir = async (dir: string | null) => {
+    setToastError("");
+    setPendingOverwrite(null);
+    try {
+      const res = await fetch("/api/export/location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dir === null ? { reset: true } : { exportDir: dir }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update export folder.");
+      applyExportLocationInfo(data as ExportLocationInfo);
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleBrowseExportDir = async () => {
+    setIsBrowsingExportDir(true);
+    setToastError("");
+    setPendingOverwrite(null);
+    try {
+      const res = await fetch("/api/export/browse-folder", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to open folder picker.");
+      if (data.error) {
+        setToastError(data.error);
+      } else if (!data.cancelled) {
+        applyExportLocationInfo(data as ExportLocationInfo);
+      }
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsBrowsingExportDir(false);
+    }
+  };
+
+  const executeExportJob = async (explicitDestinationPath?: string) => {
     if (!audioAsset) return;
     eventSourceRef.current?.close();
+    setPendingOverwrite(null);
     setRightTab("export");
     setExportState({ status: "running", progress: 0, message: "Preparing FFmpeg job..." });
 
@@ -967,13 +1033,26 @@ export default function App() {
           visualizer,
           exportConfig,
           cues,
+          exportDir: exportDir || undefined,
+          destinationPath: explicitDestinationPath,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to start export.");
 
-      const { jobId, downloadName } = data as { jobId: string; downloadName: string };
-      setExportState({ status: "running", progress: 0, message: "Rendering video...", jobId, downloadName });
+      const { jobId, downloadName, targetPath } = data as {
+        jobId: string;
+        downloadName: string;
+        targetPath?: string;
+      };
+      setExportState({
+        status: "running",
+        progress: 0,
+        message: "Rendering video...",
+        jobId,
+        downloadName,
+        savedPath: targetPath,
+      });
 
       const es = new EventSource(`/api/export/${jobId}/progress`);
       eventSourceRef.current = es;
@@ -984,24 +1063,20 @@ export default function App() {
             status: ExportState["status"];
             progress: number;
             message: string;
+            savedPath?: string;
             error?: string;
           };
           setExportState({
             status: payload.status,
             progress: payload.progress,
             message: payload.message,
+            savedPath: payload.savedPath ?? targetPath,
             error: payload.error,
             jobId,
             downloadName,
           });
           if (payload.status !== "running") {
             es.close();
-            if (payload.status === "done") {
-              const a = document.createElement("a");
-              a.href = `/api/export/${jobId}/download`;
-              a.download = downloadName;
-              a.click();
-            }
           }
         } catch {
           // Ignore malformed event
@@ -1018,6 +1093,82 @@ export default function App() {
         message: "Export failed to start.",
         error: (err as Error).message,
       });
+    }
+  };
+
+  const handleStartExport = async () => {
+    if (!audioAsset) return;
+    setRightTab("export");
+    setToastError("");
+    try {
+      const checkRes = await fetch("/api/export/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          outputName: exportConfig.outputName,
+          exportDir: exportDir || undefined,
+        }),
+      });
+      const checkData = (await checkRes.json()) as ExportCheckResponse & { error?: string };
+      if (!checkRes.ok) {
+        throw new Error(checkData.error || "Failed to check output destination.");
+      }
+      if (checkData.exists) {
+        setPendingOverwrite({
+          targetPath: checkData.targetPath,
+          fileName: checkData.fileName,
+        });
+        return;
+      }
+      await executeExportJob(checkData.targetPath);
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleExportSaveAs = async () => {
+    if (!audioAsset) return;
+    setIsBrowsingExportDir(true);
+    setToastError("");
+    try {
+      const res = await fetch("/api/export/save-as", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          outputName: exportConfig.outputName,
+          initialDir: exportDir || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to open Save As dialog.");
+      if (data.error) {
+        setToastError(data.error);
+        return;
+      }
+      if (data.cancelled || !data.filePath) {
+        return;
+      }
+      applyExportLocationInfo(data as ExportLocationInfo);
+      if (typeof data.outputName === "string" && data.outputName.trim()) {
+        setExportConfig((prev) => ({ ...prev, outputName: data.outputName }));
+      }
+      await executeExportJob(data.filePath as string);
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsBrowsingExportDir(false);
+    }
+  };
+
+  const handleRevealExport = async (filePath: string) => {
+    try {
+      await fetch("/api/export/reveal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filePath }),
+      });
+    } catch {
+      // Ignore explorer open errors
     }
   };
 
@@ -1296,13 +1447,30 @@ export default function App() {
             {rightTab === "export" && (
               <ExportPanel
                 exportConfig={exportConfig}
+                exportDir={exportDir}
+                defaultExportDir={defaultExportDir}
+                recentExportDirs={recentExportDirs}
+                isBrowsingExportDir={isBrowsingExportDir}
+                pendingOverwrite={pendingOverwrite}
                 cueCount={cues.length}
                 hasAudio={Boolean(audioAsset)}
                 ffmpegAvailable={serverConfig.ffmpegAvailable}
                 exportState={exportState}
-                onChangeExport={(patch) => setExportConfig((prev) => ({ ...prev, ...patch }))}
-                onStartExport={handleStartExport}
-                onCancelExport={handleCancelExport}
+                onChangeExport={(patch) => {
+                  setPendingOverwrite(null);
+                  setExportConfig((prev) => ({ ...prev, ...patch }));
+                }}
+                onChangeExportDir={(dir) => void handleChangeExportDir(dir)}
+                onBrowseExportDir={() => void handleBrowseExportDir()}
+                onResetExportDir={() => void handleChangeExportDir(null)}
+                onStartExport={() => void handleStartExport()}
+                onExportSaveAs={() => void handleExportSaveAs()}
+                onConfirmOverwrite={() =>
+                  void executeExportJob(pendingOverwrite?.targetPath)
+                }
+                onCancelOverwrite={() => setPendingOverwrite(null)}
+                onCancelExport={() => void handleCancelExport()}
+                onRevealExport={(fp) => void handleRevealExport(fp)}
               />
             )}
           </div>

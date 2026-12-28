@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  LOGO_POS_MAX,
+  LOGO_POS_MIN,
   MAX_VISUALIZER_GRADIENT_COLORS,
+  normalizeBackgroundConfig,
   type BackgroundConfig,
   type ExportConfig,
   type LogoConfig,
@@ -15,6 +18,10 @@ import {
 } from "../../src/shared/types.js";
 import { getOutputDimensions } from "../../src/shared/subtitles.js";
 import { generateAssSubtitle } from "./assGenerator.js";
+import {
+  buildBackgroundFilterGraph,
+  generateVignettePgmBuffer,
+} from "./backgroundFilters.js";
 import type { StoredAsset } from "./mediaStore.js";
 
 const TMP_JOBS_DIR = path.resolve(process.cwd(), "server", "tmp", "jobs");
@@ -29,6 +36,7 @@ export interface ExportJobParams {
   visualizer?: VisualizerConfig;
   exportConfig: ExportConfig;
   cues: LyricCue[];
+  destinationPath?: string;
 }
 
 export interface ExportJob {
@@ -37,6 +45,7 @@ export interface ExportJob {
   progress: number; // 0..100
   message: string;
   outputPath: string;
+  savedPath?: string;
   downloadName: string;
   error?: string;
   jobDir: string;
@@ -180,12 +189,55 @@ function roundEven(val: number, min = 32): number {
   return rounded % 2 === 0 ? rounded : rounded + 1;
 }
 
-function sanitizeFileName(name: string): string {
+export function sanitizeExportFileName(name: string): string {
   const base = (name || "tayming-bai-video")
     .replace(/\.mp4$/i, "")
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
     .trim();
   return `${base || "tayming-bai-video"}.mp4`;
+}
+
+export function resolveExportTargetPath(params: {
+  exportDir: string;
+  outputName: string;
+  explicitPath?: string;
+}): { targetPath: string; dir: string; fileName: string } {
+  if (params.explicitPath && params.explicitPath.trim()) {
+    const resolved = path.resolve(params.explicitPath.trim());
+    const withExt = /\.mp4$/i.test(resolved) ? resolved : `${resolved}.mp4`;
+    return {
+      targetPath: withExt,
+      dir: path.dirname(withExt),
+      fileName: path.basename(withExt),
+    };
+  }
+  const dir = path.resolve(params.exportDir);
+  const fileName = sanitizeExportFileName(params.outputName);
+  return {
+    targetPath: path.join(dir, fileName),
+    dir,
+    fileName,
+  };
+}
+
+function saveExportFileAtomically(sourcePath: string, destinationPath: string): void {
+  const destDir = path.dirname(destinationPath);
+  mkdirSync(destDir, { recursive: true });
+  const tmpDest = path.join(
+    destDir,
+    `.tayming_export_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.tmp`
+  );
+  try {
+    copyFileSync(sourcePath, tmpDest);
+    renameSync(tmpDest, destinationPath);
+  } catch (err) {
+    try {
+      if (existsSync(tmpDest)) rmSync(tmpDest, { force: true });
+    } catch {
+      // Ignore temp cleanup errors
+    }
+    throw err;
+  }
 }
 
 export function getVisualizerPixelSize(
@@ -211,6 +263,9 @@ export interface FilterGraphResult {
 export function buildFfmpegArgs(params: {
   audioPath: string;
   backgroundImagePath?: string;
+  backgroundImageWidth?: number;
+  backgroundImageHeight?: number;
+  vignetteMaskFileName?: string;
   logoImagePath?: string;
   visualizerGradientFileName?: string;
   lyricsGradientFileName?: string;
@@ -226,6 +281,9 @@ export function buildFfmpegArgs(params: {
   const {
     audioPath,
     backgroundImagePath,
+    backgroundImageWidth,
+    backgroundImageHeight,
+    vignetteMaskFileName,
     logoImagePath,
     visualizerGradientFileName,
     lyricsGradientFileName,
@@ -239,12 +297,17 @@ export function buildFfmpegArgs(params: {
     exportConfig,
   } = params;
 
+  const normalizedBg = normalizeBackgroundConfig(background);
   const { width, height } = getOutputDimensions(exportConfig.resolution, exportConfig.aspectRatio);
   const fps = exportConfig.fps || 30;
   const safeDuration = Math.max(0.5, durationSec);
-  const bgHex = sanitizeHexColor(background.color);
 
-  const hasBgImage = background.mode === "image" && Boolean(backgroundImagePath);
+  const hasBgImage = normalizedBg.mode === "image" && Boolean(backgroundImagePath);
+  const useVignetteMask =
+    hasBgImage &&
+    normalizedBg.overlayMode === "vignette" &&
+    normalizedBg.overlayOpacity > 0 &&
+    Boolean(vignetteMaskFileName);
   const hasLogo = logo.enabled && Boolean(logoImagePath);
   const hasVisualizer = Boolean(visualizer?.enabled);
   const useVizGradient =
@@ -257,6 +320,7 @@ export function buildFfmpegArgs(params: {
   const inputArgs: string[] = ["-y", "-i", audioPath];
   let nextInputIdx = 1;
   let bgInputIdx = -1;
+  let vignetteMaskInputIdx = -1;
   let logoInputIdx = -1;
   let vizGradInputIdx = -1;
   let lyricGradInputIdx = -1;
@@ -264,6 +328,10 @@ export function buildFfmpegArgs(params: {
   if (hasBgImage && backgroundImagePath) {
     bgInputIdx = nextInputIdx++;
     inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", backgroundImagePath);
+  }
+  if (useVignetteMask && vignetteMaskFileName) {
+    vignetteMaskInputIdx = nextInputIdx++;
+    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", vignetteMaskFileName);
   }
   if (hasLogo && logoImagePath) {
     logoInputIdx = nextInputIdx++;
@@ -279,49 +347,33 @@ export function buildFfmpegArgs(params: {
   }
 
   const filters: string[] = [];
-  let currentLabel = "bg";
 
-  // 1. Background layer
-  if (!hasBgImage) {
-    filters.push(
-      `color=c=${bgHex}:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p[bg]`
-    );
-  } else if (background.fit === "contain") {
-    filters.push(
-      `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgHex},setsar=1,trim=duration=${safeDuration.toFixed(3)},format=yuv420p[bg]`
-    );
-  } else if (background.fit === "blur-fill") {
-    filters.push(
-      `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-        `crop=${width}:${height},gblur=sigma=28,setsar=1[bgblur]`,
-      `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,setsar=1[bgfg]`,
-      `[bgblur][bgfg]overlay=(W-w)/2:(H-h)/2,trim=duration=${safeDuration.toFixed(3)},format=yuv420p[bg]`
-    );
-  } else {
-    filters.push(
-      `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-        `crop=${width}:${height},setsar=1,trim=duration=${safeDuration.toFixed(3)},format=yuv420p[bg]`
-    );
-  }
+  // 1 & 2. Background layer, transform, image effects, and dim/vignette overlay
+  const bgGraph = buildBackgroundFilterGraph({
+    hasBgImage,
+    bgInputIdx,
+    vignetteMaskInputIdx,
+    width,
+    height,
+    fps,
+    durationSec: safeDuration,
+    background: normalizedBg,
+    imageWidth: backgroundImageWidth,
+    imageHeight: backgroundImageHeight,
+  });
+  filters.push(...bgGraph.filters);
+  let currentLabel = bgGraph.outputLabel;
 
-  // 2. Optional dim overlay
-  if (hasBgImage && background.dimOpacity > 0) {
-    const dim = Math.max(0, Math.min(0.95, background.dimOpacity)).toFixed(3);
-    filters.push(`[${currentLabel}]drawbox=x=0:y=0:w=iw:h=ih:color=black@${dim}:t=fill[bgdim]`);
-    currentLabel = "bgdim";
-  }
-
-  // 3. Optional logo overlay
+  // 3. Optional logo overlay (supports negative/overflow coordinates for padded logos)
   if (hasLogo) {
     const logoWidth = Math.max(24, Math.round(width * Math.max(0.03, Math.min(0.6, logo.widthPct))));
     const opacity = Math.max(0.05, Math.min(1, logo.opacity)).toFixed(3);
-    const xPct = Math.max(0, Math.min(1, logo.x)).toFixed(4);
-    const yPct = Math.max(0, Math.min(1, logo.y)).toFixed(4);
+    const xPct = Math.max(LOGO_POS_MIN, Math.min(LOGO_POS_MAX, logo.x)).toFixed(4);
+    const yPct = Math.max(LOGO_POS_MIN, Math.min(LOGO_POS_MAX, logo.y)).toFixed(4);
 
     filters.push(
       `[${logoInputIdx}:v]scale=${logoWidth}:-1,format=rgba,colorchannelmixer=aa=${opacity}[logo]`,
-      `[${currentLabel}][logo]overlay=x=W*${xPct}-w/2:y=H*${yPct}-h/2:shortest=1[withlogo]`
+      `[${currentLabel}][logo]overlay=x=W*(${xPct})-w/2:y=H*(${yPct})-h/2:shortest=1[withlogo]`
     );
     currentLabel = "withlogo";
   }
@@ -485,9 +537,30 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     writeFileSync(path.join(jobDir, visualizerGradientFileName), ppmBuf);
   }
 
+  let vignetteMaskFileName: string | undefined;
+  const normalizedBg = normalizeBackgroundConfig(params.background);
+  if (
+    normalizedBg.mode === "image" &&
+    Boolean(params.backgroundImage) &&
+    normalizedBg.overlayMode === "vignette" &&
+    normalizedBg.overlayOpacity > 0
+  ) {
+    vignetteMaskFileName = "vignette_mask.pgm";
+    const vigBuf = generateVignettePgmBuffer(
+      width,
+      height,
+      normalizedBg.overlayOpacity,
+      normalizedBg.vignetteSoftness
+    );
+    writeFileSync(path.join(jobDir, vignetteMaskFileName), vigBuf);
+  }
+
   const { args } = buildFfmpegArgs({
     audioPath: params.audio.filePath,
     backgroundImagePath: params.backgroundImage?.filePath,
+    backgroundImageWidth: params.backgroundImage?.width,
+    backgroundImageHeight: params.backgroundImage?.height,
+    vignetteMaskFileName,
     logoImagePath: params.logoImage?.filePath,
     visualizerGradientFileName,
     lyricsGradientFileName,
@@ -495,7 +568,7 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     assFileName,
     outputFileName,
     durationSec,
-    background: params.background,
+    background: normalizedBg,
     logo: params.logo,
     visualizer: params.visualizer,
     exportConfig: params.exportConfig,
@@ -507,7 +580,9 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     progress: 0,
     message: "Starting FFmpeg render...",
     outputPath,
-    downloadName: sanitizeFileName(params.exportConfig.outputName),
+    downloadName: params.destinationPath
+      ? path.basename(params.destinationPath)
+      : sanitizeExportFileName(params.exportConfig.outputName),
     jobDir,
     emitter: new EventEmitter(),
   };
@@ -570,13 +645,34 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     }
 
     if (code === 0 && existsSync(outputPath)) {
+      if (params.destinationPath) {
+        try {
+          saveExportFileAtomically(outputPath, params.destinationPath);
+          job.savedPath = params.destinationPath;
+          // Clean up temporary render artifacts promptly since final MP4 is safely on disk
+          cleanupJobDir(jobDir);
+        } catch (err) {
+          job.status = "error";
+          job.error = (err as Error).message || "Failed to write exported file to destination.";
+          job.message = "Failed to save exported MP4.";
+          job.emitter.emit("progress", {
+            status: "error",
+            progress: job.progress,
+            message: job.message,
+            error: job.error,
+          });
+          return;
+        }
+      }
+
       job.status = "done";
       job.progress = 100;
-      job.message = "Export complete!";
+      job.message = job.savedPath ? "Export saved!" : "Export complete!";
       job.emitter.emit("progress", {
         status: "done",
         progress: 100,
         message: job.message,
+        savedPath: job.savedPath,
       });
     } else {
       job.status = "error";

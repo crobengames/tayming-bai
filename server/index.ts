@@ -33,8 +33,19 @@ import {
   cancelExportJob,
   cleanupJobDir,
   getExportJob,
+  resolveExportTargetPath,
   startExportJob,
 } from "./services/ffmpegExporter.js";
+import {
+  getExportLocationInfo,
+  getExportRoot,
+  setExportRoot,
+} from "./services/preferencesStore.js";
+import {
+  pickFolderNative as pickNativeFolderDialog,
+  pickSaveFileNative,
+  revealFileInExplorer,
+} from "./services/nativeDialogs.js";
 import {
   deleteProject,
   duplicateProject,
@@ -454,6 +465,129 @@ app.delete("/api/projects/:id", (req, res) => {
   }
 });
 
+app.get("/api/export/location", (_req, res) => {
+  try {
+    res.json(getExportLocationInfo());
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to read export location." });
+  }
+});
+
+app.post("/api/export/location", (req, res) => {
+  try {
+    const { exportDir, reset } = (req.body ?? {}) as { exportDir?: string; reset?: boolean };
+    const info = setExportRoot(reset ? null : (exportDir ?? null));
+    res.json(info);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Invalid export folder." });
+  }
+});
+
+app.post("/api/export/browse-folder", async (_req, res) => {
+  try {
+    const picked = await pickNativeFolderDialog({
+      initialDir: getExportRoot(),
+      title: "Select export folder for MP4 videos",
+    });
+    if (!picked.cancelled && picked.path) {
+      const info = setExportRoot(picked.path);
+      res.json({
+        cancelled: false,
+        supported: picked.supported,
+        ...info,
+      });
+      return;
+    }
+    res.json({
+      cancelled: true,
+      supported: picked.supported,
+      error: picked.error,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to open folder picker." });
+  }
+});
+
+app.post("/api/export/save-as", async (req, res) => {
+  try {
+    const { outputName, initialDir } = (req.body ?? {}) as {
+      outputName?: string;
+      initialDir?: string;
+    };
+    const resolved = resolveExportTargetPath({
+      exportDir: initialDir || getExportRoot(),
+      outputName: outputName || "tayming-bai-video",
+    });
+    const picked = await pickSaveFileNative({
+      initialDir: resolved.dir,
+      defaultFileName: resolved.fileName,
+      title: "Save Exported MP4 Video",
+    });
+    if (!picked.cancelled && picked.filePath) {
+      const target = resolveExportTargetPath({
+        exportDir: resolved.dir,
+        outputName: resolved.fileName,
+        explicitPath: picked.filePath,
+      });
+      const locationInfo = setExportRoot(target.dir);
+      res.json({
+        cancelled: false,
+        supported: picked.supported,
+        filePath: target.targetPath,
+        dir: target.dir,
+        fileName: target.fileName,
+        outputName: target.fileName.replace(/\.mp4$/i, ""),
+        ...locationInfo,
+      });
+      return;
+    }
+    res.json({
+      cancelled: true,
+      supported: picked.supported,
+      error: picked.error,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to open Save As dialog." });
+  }
+});
+
+app.post("/api/export/check", (req, res) => {
+  try {
+    const { outputName, exportDir, destinationPath } = (req.body ?? {}) as {
+      outputName?: string;
+      exportDir?: string;
+      destinationPath?: string;
+    };
+    const resolved = resolveExportTargetPath({
+      exportDir: exportDir || getExportRoot(),
+      outputName: outputName || "tayming-bai-video",
+      explicitPath: destinationPath,
+    });
+    res.json({
+      targetPath: resolved.targetPath,
+      dir: resolved.dir,
+      fileName: resolved.fileName,
+      exists: existsSync(resolved.targetPath),
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Failed to check export destination." });
+  }
+});
+
+app.post("/api/export/reveal", (req, res) => {
+  try {
+    const { filePath } = (req.body ?? {}) as { filePath?: string };
+    if (!filePath || typeof filePath !== "string") {
+      res.status(400).json({ error: "Missing filePath." });
+      return;
+    }
+    const revealed = revealFileInExplorer(filePath);
+    res.json({ revealed });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to open file location." });
+  }
+});
+
 app.post("/api/export", (req, res) => {
   try {
     const {
@@ -464,6 +598,8 @@ app.post("/api/export", (req, res) => {
       visualizer,
       exportConfig,
       cues,
+      destinationPath,
+      exportDir,
     } = req.body as {
       audioAssetId: string;
       background: BackgroundConfig;
@@ -472,6 +608,8 @@ app.post("/api/export", (req, res) => {
       visualizer?: VisualizerConfig;
       exportConfig: ExportConfig;
       cues: LyricCue[];
+      destinationPath?: string;
+      exportDir?: string;
     };
 
     const audio = getAsset(audioAssetId);
@@ -484,6 +622,12 @@ app.post("/api/export", (req, res) => {
       background?.mode === "image" ? getAsset(background.imageAssetId) : undefined;
     const logoImage = logo?.enabled ? getAsset(logo.assetId) : undefined;
 
+    const resolvedTarget = resolveExportTargetPath({
+      exportDir: exportDir || getExportRoot(),
+      outputName: exportConfig?.outputName || "tayming-bai-video",
+      explicitPath: destinationPath,
+    });
+
     const job = startExportJob({
       audio,
       backgroundImage,
@@ -494,9 +638,15 @@ app.post("/api/export", (req, res) => {
       visualizer,
       exportConfig,
       cues: Array.isArray(cues) ? cues : [],
+      destinationPath: resolvedTarget.targetPath,
     });
 
-    res.json({ jobId: job.id, status: job.status, downloadName: job.downloadName });
+    res.json({
+      jobId: job.id,
+      status: job.status,
+      downloadName: job.downloadName,
+      targetPath: resolvedTarget.targetPath,
+    });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message || "Failed to start export." });
   }
@@ -522,6 +672,7 @@ app.get("/api/export/:jobId/progress", (req, res) => {
     status: job.status,
     progress: job.progress,
     message: job.message,
+    savedPath: job.savedPath,
     error: job.error,
   });
 
@@ -551,20 +702,28 @@ app.post("/api/export/:jobId/cancel", (req, res) => {
 
 app.get("/api/export/:jobId/download", (req, res) => {
   const job = getExportJob(req.params.jobId);
-  if (!job || job.status !== "done" || !existsSync(job.outputPath)) {
+  const fileToServe =
+    job?.savedPath && existsSync(job.savedPath)
+      ? job.savedPath
+      : job?.outputPath && existsSync(job.outputPath)
+        ? job.outputPath
+        : null;
+
+  if (!job || job.status !== "done" || !fileToServe) {
     res.status(404).json({ error: "Export file is not ready." });
     return;
   }
 
-  const stat = statSync(job.outputPath);
+  const stat = statSync(fileToServe);
   res.setHeader("Content-Type", "video/mp4");
   res.setHeader("Content-Length", stat.size);
   res.setHeader("Content-Disposition", `attachment; filename="${job.downloadName}"`);
 
-  const stream = createReadStream(job.outputPath);
+  const stream = createReadStream(fileToServe);
   stream.on("close", () => {
-    // Keep job briefly or clean up asynchronously after download completes
-    setTimeout(() => cleanupJobDir(job.jobDir), 60_000).unref();
+    if (!job.savedPath) {
+      setTimeout(() => cleanupJobDir(job.jobDir), 60_000).unref();
+    }
   });
   stream.pipe(res);
 });
