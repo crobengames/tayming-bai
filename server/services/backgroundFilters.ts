@@ -346,11 +346,14 @@ export function buildBackgroundFilterGraph(
   }
 
   // 3. Dim or colored Vignette overlay (image mode)
+  // Uses RGBA overlay compositing instead of YUV drawbox so dark dim overlays preserve rich color.
   if (hasBgImage && bg.overlayMode === "dim" && bg.overlayOpacity > 0) {
     const dim = Math.max(0, Math.min(0.95, bg.overlayOpacity)).toFixed(3);
     const overlayHex = toFfmpegHexColor(bg.overlayColor);
     filters.push(
-      `[${currentLabel}]drawbox=x=0:y=0:w=iw:h=ih:color=${overlayHex}@${dim}:t=fill[bgoverlay]`
+      `[${currentLabel}]format=rgba[dimbase]`,
+      `color=c=${overlayHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=rgba,colorchannelmixer=aa=${dim}[dimfill]`,
+      `[dimbase][dimfill]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]`
     );
     currentLabel = "bgoverlay";
   } else if (

@@ -113,6 +113,26 @@ function wrapTextLines(text: string, maxCharsPerLine: number): string {
   return lines.join("\n");
 }
 
+/**
+ * libass / VSFilter interprets ASS Fontsize as total cell height (WinAscent + WinDescent),
+ * whereas CSS font-size is the em-square height. Multiplying CSS px by each font's
+ * (WinAscent + WinDescent) / UnitsPerEm ratio makes exported lyrics match the browser preview 1:1.
+ */
+const ASS_FONT_METRIC_SCALE: Record<string, number> = {
+  "segoe ui": 1.33,
+  arial: 1.12,
+  "trebuchet ms": 1.16,
+  verdana: 1.22,
+  georgia: 1.14,
+  calibri: 1.22,
+  impact: 1.22,
+  "courier new": 1.13,
+};
+
+export function getAssFontMetricScale(fontFamily: string): number {
+  return ASS_FONT_METRIC_SCALE[(fontFamily || "").trim().toLowerCase()] ?? 1.2;
+}
+
 export type AssRenderPass = "full" | "gradient-base" | "gradient-mask";
 
 export interface AssOptions {
@@ -140,6 +160,9 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const scaleFactor = Math.min(width, height) / 1080;
   const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
   const dimFontSize = Math.max(12, Math.round(activeFontSize * INACTIVE_SCALE));
+  const fontMetricScale = getAssFontMetricScale(style.fontFamily);
+  const assActiveFontSize = Math.max(16, Math.round(activeFontSize * fontMetricScale));
+  const assDimFontSize = Math.max(12, Math.round(dimFontSize * fontMetricScale));
   const outlinePx = Math.max(0, Number((style.outlineWidth * scaleFactor).toFixed(2)));
   const shadowPx = Math.max(0, Number((style.shadowDepth * scaleFactor).toFixed(2)));
   const boxPadding = Math.max(6, Math.round(activeFontSize * 0.28));
@@ -194,9 +217,9 @@ export function generateAssSubtitle(opts: AssOptions): string {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Active,${style.fontFamily},${activeFontSize},${activePrimaryColor},${activePrimaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
-    `Style: ScrollContext,${style.fontFamily},${activeFontSize},${solidPrimaryColor},${solidPrimaryColor},${outlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
-    `Style: Context,${style.fontFamily},${dimFontSize},${dimColor},${dimColor},${dimOutlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${Math.max(0, borderStyle === 3 ? Math.round(boxPadding * 0.7) : Number((outlinePx * 0.75).toFixed(2)))},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: Active,${style.fontFamily},${assActiveFontSize},${activePrimaryColor},${activePrimaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: ScrollContext,${style.fontFamily},${assActiveFontSize},${solidPrimaryColor},${solidPrimaryColor},${outlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: Context,${style.fontFamily},${assDimFontSize},${dimColor},${dimColor},${dimOutlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${Math.max(0, borderStyle === 3 ? Math.round(boxPadding * 0.7) : Number((outlinePx * 0.75).toFixed(2)))},${effectiveShadow},${alignCode},20,20,20,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -254,7 +277,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
             : `\\fscx${scale1}\\fscy${scale1}\\alpha&H${alpha1}&\\t(0,${animMs},\\fscx${scale2}\\fscy${scale2}\\alpha&H${alpha2}&)`;
       }
 
-      const styleName = isActiveTrack ? "Active" : isGradientBase ? "ScrollContext" : "Active";
+      const styleName = isActiveTrack ? "Active" : "ScrollContext";
       events.push(
         `Dialogue: ${layer},${start},${end},${styleName},,0,0,0,,{${fadTag}${moveTag}${transformTag}}${wrapped}`
       );

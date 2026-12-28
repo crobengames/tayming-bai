@@ -101,7 +101,9 @@ describe("buildFfmpegArgs", () => {
     });
     expect(res.filterComplex).toContain("scale=720:1280");
     expect(res.filterComplex).toContain("gblur=sigma=28");
-    expect(res.filterComplex).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=0x000000@0.400:t=fill");
+    expect(res.filterComplex).not.toContain("drawbox");
+    expect(res.filterComplex).toContain("color=c=0x000000:s=720x1280:r=1:d=1,format=rgba,colorchannelmixer=aa=0.400[dimfill]");
+    expect(res.filterComplex).toContain("[dimbase][dimfill]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]");
     expect(res.filterComplex).toContain("[logo]overlay=x=W*(0.8500)-w/2:y=H*(0.1500)-h/2");
     expect(res.filterComplex).toContain("[withlogo]ass=subtitles.ass[vout]");
   });
@@ -240,7 +242,13 @@ describe("buildFfmpegArgs", () => {
       visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
       exportConfig: DEFAULT_EXPORT_CONFIG,
     });
-    expect(coloredDim.filterComplex).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=0x3771C8@0.500:t=fill");
+    expect(coloredDim.filterComplex).not.toContain("drawbox");
+    expect(coloredDim.filterComplex).toContain(
+      "color=c=0x3771C8:s=1920x1080:r=1:d=1,format=rgba,colorchannelmixer=aa=0.500[dimfill]"
+    );
+    expect(coloredDim.filterComplex).toContain(
+      "[dimbase][dimfill]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]"
+    );
 
     const vignette = buildFfmpegArgs({
       audioPath: "song.mp3",

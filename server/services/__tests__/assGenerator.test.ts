@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LYRICS_STYLE } from "../../../src/shared/types.js";
-import { escapeAssText, formatAssTime, generateAssSubtitle, hexToAssColor } from "../assGenerator.js";
+import {
+  escapeAssText,
+  formatAssTime,
+  generateAssSubtitle,
+  getAssFontMetricScale,
+  hexToAssColor,
+} from "../assGenerator.js";
 
 describe("assGenerator", () => {
   it("converts hex colors to ASS &HAABBGGRR format", () => {
@@ -92,6 +98,20 @@ describe("assGenerator", () => {
     expect(ass).toContain("\\move(");
     expect(ass).toContain("\\t(0,300,");
     expect(ass).toContain("\\fscx100\\fscy100");
+    expect(ass).toContain(",ScrollContext,");
+  });
+
+  it("calibrates ASS Fontsize to match CSS font-size across font families", () => {
+    expect(getAssFontMetricScale("Segoe UI")).toBeCloseTo(1.33, 2);
+    const ass = generateAssSubtitle({
+      cues: [{ id: "1", startSec: 1, endSec: 4, text: "Test size 70" }],
+      style: { ...DEFAULT_LYRICS_STYLE, fontFamily: "Segoe UI", fontSizePx: 70 },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    expect(ass).toContain("Style: Active,Segoe UI,93,");
+    expect(ass).toContain("Style: ScrollContext,Segoe UI,93,");
   });
 
   it("defaults to white text, black stroke, and no shadow", () => {
