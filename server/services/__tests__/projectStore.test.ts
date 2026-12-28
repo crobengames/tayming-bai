@@ -8,7 +8,7 @@ import {
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
 } from "../../../src/shared/types.js";
-import { registerUploadedAsset } from "../mediaStore.js";
+import { registerUploadedAsset, resetMediaStoreCache } from "../mediaStore.js";
 import {
   deleteProject,
   duplicateProject,
@@ -24,6 +24,7 @@ import {
 const TEST_ROOT = path.resolve(process.cwd(), "server", "tmp", "test-projects-suite");
 const TEST_CUSTOM_ROOT = path.resolve(process.cwd(), "server", "tmp", "test-projects-custom");
 const TEST_PREFS_PATH = path.resolve(process.cwd(), "server", "tmp", "test-prefs.json");
+const TEST_MANIFEST_PATH = path.resolve(process.cwd(), "server", "tmp", "test-media-manifest.json");
 const TEST_FIXTURE_DIR = path.resolve(process.cwd(), "server", "tmp", "test-project-fixtures");
 
 describe("projectStore", () => {
@@ -31,19 +32,25 @@ describe("projectStore", () => {
     rmSync(TEST_ROOT, { recursive: true, force: true });
     rmSync(TEST_CUSTOM_ROOT, { recursive: true, force: true });
     rmSync(TEST_PREFS_PATH, { force: true });
+    rmSync(TEST_MANIFEST_PATH, { force: true });
     rmSync(TEST_FIXTURE_DIR, { recursive: true, force: true });
     mkdirSync(TEST_ROOT, { recursive: true });
     mkdirSync(TEST_FIXTURE_DIR, { recursive: true });
     process.env.TAYMING_PROJECTS_DIR = TEST_ROOT;
     process.env.TAYMING_PREFS_PATH = TEST_PREFS_PATH;
+    process.env.TAYMING_MEDIA_MANIFEST_PATH = TEST_MANIFEST_PATH;
+    resetMediaStoreCache();
   });
 
   afterAll(() => {
     delete process.env.TAYMING_PROJECTS_DIR;
     delete process.env.TAYMING_PREFS_PATH;
+    delete process.env.TAYMING_MEDIA_MANIFEST_PATH;
+    resetMediaStoreCache();
     rmSync(TEST_ROOT, { recursive: true, force: true });
     rmSync(TEST_CUSTOM_ROOT, { recursive: true, force: true });
     rmSync(TEST_PREFS_PATH, { force: true });
+    rmSync(TEST_MANIFEST_PATH, { force: true });
     rmSync(TEST_FIXTURE_DIR, { recursive: true, force: true });
   });
 

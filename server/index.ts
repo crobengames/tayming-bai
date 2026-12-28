@@ -97,6 +97,15 @@ app.post("/api/media/upload", upload.single("file"), async (req, res) => {
   }
 });
 
+app.get("/api/media/:id/meta", (req, res) => {
+  const asset = getAsset(req.params.id);
+  if (!asset) {
+    res.status(404).json({ error: "Media asset not found." });
+    return;
+  }
+  res.json(toPublicAsset(asset));
+});
+
 app.get("/api/media/:id", (req, res) => {
   const asset = getAsset(req.params.id);
   if (!asset) {

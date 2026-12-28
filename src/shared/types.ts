@@ -6,9 +6,11 @@ export type BackgroundFit = "cover" | "contain" | "blur-fill";
 export type TextAlign = "left" | "center" | "right";
 export type AlignmentSpeed = "fast" | "balanced" | "accurate";
 export type VisualizerStyle = "bars" | "wave" | "line";
-export type VisualizerGradientDirection = "horizontal" | "vertical";
+export type GradientDirection = "horizontal" | "vertical";
+export type VisualizerGradientDirection = GradientDirection;
 
-export const MAX_VISUALIZER_GRADIENT_COLORS = 8;
+export const MAX_GRADIENT_COLORS = 8;
+export const MAX_VISUALIZER_GRADIENT_COLORS = MAX_GRADIENT_COLORS;
 
 export const FALLBACK_MODEL_CHAIN = [
   "gemini-helium",
@@ -92,9 +94,13 @@ export interface LyricsStyleConfig {
   fontSizePx: number; // relative to 1080p short/reference height (scaled cleanly on export & preview)
   bold: boolean;
   textColor: string;
+  textColorMode: "solid" | "gradient";
+  textGradientColors: string[]; // 2..8 hex colors (applied to active line)
+  textGradientDirection: GradientDirection;
   align: TextAlign;
   outlineColor: string;
   outlineWidth: number; // 0..8
+  shadowColor: string;
   shadowDepth: number; // 0..8
   boxEnabled: boolean;
   boxColor: string;
@@ -107,7 +113,7 @@ export interface VisualizerConfig {
   style: VisualizerStyle;
   x: number; // normalized 0..1 (center anchor)
   y: number; // normalized 0..1 (center anchor)
-  widthPct: number; // 0.2..0.95 fraction of video width
+  widthPct: number; // 0.2..1 fraction of video width
   heightPct: number; // 0.05..0.35 fraction of video height
   color: string; // solid color
   colorMode: "solid" | "gradient";
@@ -255,10 +261,14 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   fontSizePx: 52,
   bold: true,
   textColor: "#ffffff",
+  textColorMode: "solid",
+  textGradientColors: ["#3771c8", "#00aa00", "#ff6600"],
+  textGradientDirection: "horizontal",
   align: "center",
   outlineColor: "#000000",
   outlineWidth: 3,
-  shadowDepth: 2,
+  shadowColor: "#000000",
+  shadowDepth: 0,
   boxEnabled: false,
   boxColor: "#000000",
   boxOpacity: 0.55,

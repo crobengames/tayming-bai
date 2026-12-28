@@ -31,6 +31,51 @@ import { ProjectsModal } from "./components/ProjectsModal";
 
 type RightTab = "lyrics" | "style" | "export";
 
+function isTextInputElement(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName.toLowerCase();
+  if (tag === "textarea" || tag === "select") return true;
+  if (tag === "input") {
+    const type = (el as HTMLInputElement).type.toLowerCase();
+    return !["range", "checkbox", "radio", "button", "submit", "color", "file"].includes(type);
+  }
+  return false;
+}
+
+function isRangeSliderElement(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  return el.tagName.toLowerCase() === "input" && (el as HTMLInputElement).type.toLowerCase() === "range";
+}
+
+async function fetchMediaMeta(id: string | undefined): Promise<MediaAsset | null> {
+  if (!id) return null;
+  try {
+    const res = await fetch(`/api/media/${encodeURIComponent(id)}/meta`);
+    if (!res.ok) return null;
+    return (await res.json()) as MediaAsset;
+  } catch {
+    return null;
+  }
+}
+
+function buildProjectFingerprint(params: {
+  cues: LyricCue[];
+  pastedLyrics: string;
+  languageCode: string;
+  customLanguage: string;
+  background: BackgroundConfig;
+  logo: LogoConfig;
+  style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
+  exportConfig: ExportConfig;
+  audioId: string | null;
+  bgId: string | null;
+  logoId: string | null;
+}): string {
+  return JSON.stringify(params);
+}
+
 export default function App() {
   const initialDraft = useMemo(() => loadInitialDraft(), []);
 
@@ -58,8 +103,12 @@ export default function App() {
   const [exportConfig, setExportConfig] = useState<ExportConfig>(initialDraft.exportConfig);
 
   // Saved project tracking
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
-  const [activeProjectName, setActiveProjectName] = useState<string | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(
+    initialDraft.activeProjectId ?? null
+  );
+  const [activeProjectName, setActiveProjectName] = useState<string | null>(
+    initialDraft.activeProjectName ?? null
+  );
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [savedProjects, setSavedProjects] = useState<ProjectSummary[]>([]);
   const [projectsDir, setProjectsDir] = useState("");
@@ -90,6 +139,8 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const isScrubbingRef = useRef(false);
+  const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const lyricsEventSourceRef = useRef<EventSource | null>(null);
@@ -98,8 +149,16 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(0.9);
   const [isMuted, setIsMuted] = useState(false);
+  const [isHydratingMedia, setIsHydratingMedia] = useState(
+    Boolean(
+      initialDraft.audioAssetId ||
+        initialDraft.background.imageAssetId ||
+        initialDraft.logo.assetId ||
+        initialDraft.activeProjectId
+    )
+  );
 
-  // Auto-save draft locally
+  // Auto-save draft locally (Wait until initial media hydration finishes so we don't clobber IDs)
   const draftSnapshot = useMemo(
     () => ({
       cues,
@@ -111,20 +170,59 @@ export default function App() {
       style,
       visualizer,
       exportConfig,
+      audioAssetId: audioAsset?.id ?? (isHydratingMedia ? initialDraft.audioAssetId : undefined),
+      activeProjectId,
+      activeProjectName,
     }),
-    [cues, pastedLyrics, languageCode, customLanguage, background, logo, style, visualizer, exportConfig]
+    [
+      cues,
+      pastedLyrics,
+      languageCode,
+      customLanguage,
+      background,
+      logo,
+      style,
+      visualizer,
+      exportConfig,
+      audioAsset?.id,
+      isHydratingMedia,
+      initialDraft.audioAssetId,
+      activeProjectId,
+      activeProjectName,
+    ]
   );
   useDebouncedDraftSave(draftSnapshot);
 
   const currentFingerprint = useMemo(
     () =>
-      JSON.stringify({
-        ...draftSnapshot,
+      buildProjectFingerprint({
+        cues,
+        pastedLyrics,
+        languageCode,
+        customLanguage,
+        background,
+        logo,
+        style,
+        visualizer,
+        exportConfig,
         audioId: audioAsset?.id ?? null,
         bgId: bgAsset?.id ?? null,
         logoId: logoAsset?.id ?? null,
       }),
-    [draftSnapshot, audioAsset?.id, bgAsset?.id, logoAsset?.id]
+    [
+      cues,
+      pastedLyrics,
+      languageCode,
+      customLanguage,
+      background,
+      logo,
+      style,
+      visualizer,
+      exportConfig,
+      audioAsset?.id,
+      bgAsset?.id,
+      logoAsset?.id,
+    ]
   );
 
   const isDirty = useMemo(() => {
@@ -134,15 +232,103 @@ export default function App() {
     return currentFingerprint !== lastSavedFingerprint;
   }, [activeProjectId, lastSavedFingerprint, currentFingerprint, audioAsset, cues.length, pastedLyrics]);
 
-  // Fetch local server config on load
+  // Fetch local server config & rehydrate persisted media / active project on load
   useEffect(() => {
+    let cancelled = false;
+
     fetch("/api/config")
       .then((res) => res.json())
-      .then((data: AppServerConfig) => setServerConfig(data))
+      .then((data: AppServerConfig) => {
+        if (!cancelled) setServerConfig(data);
+      })
       .catch(() => {
-        setToastError("Cannot reach local backend server on port 3001. Run npm run dev.");
+        if (!cancelled) {
+          setToastError("Cannot reach local backend server on port 3001. Run npm run dev.");
+        }
       });
-  }, []);
+
+    const restoreMediaAndProject = async () => {
+      try {
+        const [audioMeta, bgMeta, logoMeta, projectRes] = await Promise.all([
+          fetchMediaMeta(initialDraft.audioAssetId),
+          fetchMediaMeta(initialDraft.background.imageAssetId),
+          fetchMediaMeta(initialDraft.logo.assetId),
+          initialDraft.activeProjectId
+            ? fetch(`/api/projects/${encodeURIComponent(initialDraft.activeProjectId)}`)
+                .then(async (res) => (res.ok ? ((await res.json()) as LoadedProjectResponse) : null))
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+        if (cancelled) return;
+
+        const restoredAudio = audioMeta ?? projectRes?.audioAsset ?? null;
+        const restoredBg = bgMeta ?? projectRes?.bgAsset ?? null;
+        const restoredLogo = logoMeta ?? projectRes?.logoAsset ?? null;
+
+        if (restoredAudio) {
+          setAudioAsset(restoredAudio);
+          if (restoredAudio.durationSec) setDuration(restoredAudio.durationSec);
+        }
+
+        if (restoredBg) {
+          setBgAsset(restoredBg);
+          setBackground((prev) => ({ ...prev, imageAssetId: restoredBg.id }));
+        } else {
+          setBackground((prev) =>
+            prev.mode === "image" ? { ...prev, mode: "color", imageAssetId: undefined } : prev
+          );
+        }
+
+        if (restoredLogo) {
+          setLogoAsset(restoredLogo);
+          setLogo((prev) => ({ ...prev, assetId: restoredLogo.id }));
+        } else {
+          setLogo((prev) => (prev.enabled ? { ...prev, enabled: false, assetId: undefined } : prev));
+        }
+
+        if (projectRes) {
+          setActiveProjectId(projectRes.project.id);
+          setActiveProjectName(projectRes.project.name);
+          const savedBg: BackgroundConfig = {
+            ...projectRes.project.background,
+            imageAssetId: projectRes.bgAsset?.id,
+          };
+          const savedLogo: LogoConfig = {
+            ...projectRes.project.logo,
+            assetId: projectRes.logoAsset?.id,
+            enabled: Boolean(projectRes.project.logo.enabled && projectRes.logoAsset),
+          };
+          setLastSavedFingerprint(
+            buildProjectFingerprint({
+              cues: projectRes.project.cues || [],
+              pastedLyrics: projectRes.project.pastedLyrics || "",
+              languageCode: projectRes.project.languageCode || DEFAULT_DRAFT.languageCode,
+              customLanguage: projectRes.project.customLanguage || "",
+              background: savedBg,
+              logo: savedLogo,
+              style: projectRes.project.style,
+              visualizer: projectRes.project.visualizer,
+              exportConfig: projectRes.project.exportConfig,
+              audioId: projectRes.audioAsset?.id ?? null,
+              bgId: projectRes.bgAsset?.id ?? null,
+              logoId: projectRes.logoAsset?.id ?? null,
+            })
+          );
+        } else if (initialDraft.activeProjectId) {
+          setActiveProjectId(null);
+          setActiveProjectName(null);
+        }
+      } finally {
+        if (!cancelled) setIsHydratingMedia(false);
+      }
+    };
+
+    void restoreMediaAndProject();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialDraft]);
 
   // Auto-clear toast error & save success after a short delay
   useEffect(() => {
@@ -165,7 +351,7 @@ export default function App() {
     el.muted = isMuted;
   }, [volume, isMuted]);
 
-  // Spacebar play/pause + Ctrl+S save shortcut
+  // Keyboard shortcuts: Ctrl+S save, Space play/pause, Left/Right seek ±3s, Up/Down volume ±5%
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -173,27 +359,54 @@ export default function App() {
         void handleQuickSave();
         return;
       }
-      if (e.code !== "Space") return;
+
+      if (settingsOpen || projectsOpen) return;
+
       const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+      if (isTextInputElement(target)) return;
+
+      if (e.code === "Space") {
+        if (!audioAsset) return;
+        e.preventDefault();
+        handleTogglePlay();
         return;
       }
-      if (!audioAsset) return;
-      e.preventDefault();
-      handleTogglePlay();
+
+      if (isRangeSliderElement(target)) return;
+
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (!audioAsset) return;
+        e.preventDefault();
+        const delta = e.key === "ArrowRight" ? 3 : -3;
+        const baseTime = audioRef.current?.currentTime ?? currentTime;
+        handleSeek(baseTime + delta);
+        return;
+      }
+
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const delta = e.key === "ArrowUp" ? 0.05 : -0.05;
+        if (delta > 0 && isMuted) {
+          setIsMuted(false);
+        }
+        setVolume((prev) => {
+          const next = Math.max(0, Math.min(1, Number((prev + delta).toFixed(2))));
+          return next;
+        });
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  // Smooth rAF time update during playback
+  // Smooth rAF time update during playback (skipped while scrubbing or mid-seek)
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
     const tick = () => {
-      if (audioRef.current) {
-        setCurrentTime(audioRef.current.currentTime);
+      const el = audioRef.current;
+      if (el && !isScrubbingRef.current && !el.seeking) {
+        setCurrentTime(el.currentTime);
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -506,6 +719,7 @@ export default function App() {
 
   const applyLoadedProject = (loaded: LoadedProjectResponse) => {
     const { project, audioAsset: a, bgAsset: b, logoAsset: l } = loaded;
+    pendingPlaybackRestoreRef.current = null;
     setActiveProjectId(project.id);
     setActiveProjectName(project.name);
     setAudioAsset(a);
@@ -535,21 +749,71 @@ export default function App() {
     setIsPlaying(false);
     setLyricsStatusMessage(`Loaded project "${project.name}".`);
 
-    const fp = JSON.stringify({
-      cues: project.cues || [],
-      pastedLyrics: project.pastedLyrics || "",
-      languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
-      customLanguage: project.customLanguage || "",
-      background: nextBg,
-      logo: nextLogo,
-      style: project.style,
-      visualizer: project.visualizer,
-      exportConfig: project.exportConfig,
-      audioId: a?.id ?? null,
-      bgId: b?.id ?? null,
-      logoId: l?.id ?? null,
-    });
-    setLastSavedFingerprint(fp);
+    setLastSavedFingerprint(
+      buildProjectFingerprint({
+        cues: project.cues || [],
+        pastedLyrics: project.pastedLyrics || "",
+        languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
+        customLanguage: project.customLanguage || "",
+        background: nextBg,
+        logo: nextLogo,
+        style: project.style,
+        visualizer: project.visualizer,
+        exportConfig: project.exportConfig,
+        audioId: a?.id ?? null,
+        bgId: b?.id ?? null,
+        logoId: l?.id ?? null,
+      })
+    );
+  };
+
+  const applySavedProject = (loaded: LoadedProjectResponse) => {
+    const { project, audioAsset: a, bgAsset: b, logoAsset: l } = loaded;
+    const el = audioRef.current;
+    const prevTime = el ? el.currentTime : currentTime;
+    const wasPlaying = Boolean(el && !el.paused);
+    const audioUrlChanged = (a?.url ?? null) !== (audioAsset?.url ?? null);
+
+    if (audioUrlChanged && a) {
+      pendingPlaybackRestoreRef.current = { time: prevTime, shouldPlay: wasPlaying };
+    }
+
+    setActiveProjectId(project.id);
+    setActiveProjectName(project.name);
+    if (audioUrlChanged || a?.id !== audioAsset?.id) {
+      setAudioAsset(a);
+    }
+    setBgAsset(b);
+    setLogoAsset(l);
+
+    const nextBg: BackgroundConfig = {
+      ...project.background,
+      imageAssetId: b?.id,
+    };
+    const nextLogo: LogoConfig = {
+      ...project.logo,
+      assetId: l?.id,
+      enabled: Boolean(project.logo.enabled && l),
+    };
+    setBackground(nextBg);
+    setLogo(nextLogo);
+
+    setLastSavedFingerprint(
+      buildProjectFingerprint({
+        cues: project.cues || [],
+        pastedLyrics: project.pastedLyrics || "",
+        languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
+        customLanguage: project.customLanguage || "",
+        background: nextBg,
+        logo: nextLogo,
+        style: project.style,
+        visualizer: project.visualizer,
+        exportConfig: project.exportConfig,
+        audioId: a?.id ?? null,
+        bgId: b?.id ?? null,
+        logoId: l?.id ?? null,
+      })
+    );
   };
 
   const persistProjectToServer = async (name: string, targetId: string | null) => {
@@ -579,7 +843,7 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save project.");
 
-      applyLoadedProject(data as LoadedProjectResponse);
+      applySavedProject(data as LoadedProjectResponse);
       setSaveSuccessNotice(`Saved "${(data as LoadedProjectResponse).project.name}"`);
       void refreshProjectsList();
       setProjectsOpen(false);
@@ -667,9 +931,22 @@ export default function App() {
 
   const handleSeek = (sec: number) => {
     const el = audioRef.current;
-    const clamped = Math.max(0, duration > 0 ? Math.min(duration, sec) : sec);
-    if (el) el.currentTime = clamped;
+    const maxDur =
+      duration > 0 ? duration : el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+    const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, sec) : sec);
     setCurrentTime(clamped);
+    if (el) {
+      el.currentTime = clamped;
+    }
+  };
+
+  const handleScrubStart = () => {
+    isScrubbingRef.current = true;
+  };
+
+  const handleScrubEnd = (sec: number) => {
+    isScrubbingRef.current = false;
+    handleSeek(sec);
   };
 
   const handleStartExport = async () => {
@@ -763,12 +1040,34 @@ export default function App() {
       <audio
         ref={audioRef}
         src={audioAsset?.url}
-        preload="metadata"
+        preload="auto"
         onLoadedMetadata={(e) => {
-          const dur = e.currentTarget.duration;
+          const el = e.currentTarget;
+          const dur = el.duration;
           if (Number.isFinite(dur) && dur > 0) setDuration(dur);
+          const pending = pendingPlaybackRestoreRef.current;
+          if (pending) {
+            pendingPlaybackRestoreRef.current = null;
+            const targetTime = Number.isFinite(dur) && dur > 0 ? Math.min(dur, pending.time) : pending.time;
+            el.currentTime = Math.max(0, targetTime);
+            setCurrentTime(Math.max(0, targetTime));
+            if (pending.shouldPlay) {
+              ensureAudioAnalyser();
+              void el.play().catch(() => {});
+            }
+          }
         }}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          if (!isScrubbingRef.current && !el.seeking) {
+            setCurrentTime(el.currentTime);
+          }
+        }}
+        onSeeked={(e) => {
+          if (!isScrubbingRef.current) {
+            setCurrentTime(e.currentTarget.currentTime);
+          }
+        }}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
         onEnded={() => setIsPlaying(false)}
@@ -935,6 +1234,8 @@ export default function App() {
           isMuted={isMuted}
           onTogglePlay={handleTogglePlay}
           onSeek={handleSeek}
+          onScrubStart={handleScrubStart}
+          onScrubEnd={handleScrubEnd}
           onChangeVolume={(v) => {
             setVolume(v);
             if (v > 0 && isMuted) setIsMuted(false);
@@ -972,7 +1273,7 @@ export default function App() {
             ))}
           </div>
 
-          <div className="min-h-0 flex-1 p-3">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
             {rightTab === "lyrics" && (
               <CueEditor
                 cues={cues}

@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, statSync, unlinkSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import type { Request, Response } from "express";
 import type { MediaAsset } from "../../src/shared/types.js";
@@ -14,6 +23,65 @@ export interface StoredAsset extends MediaAsset {
 }
 
 const assets = new Map<string, StoredAsset>();
+let hydratedManifestPath: string | null = null;
+
+function getManifestPath(): string {
+  return process.env.TAYMING_MEDIA_MANIFEST_PATH
+    ? path.resolve(process.env.TAYMING_MEDIA_MANIFEST_PATH)
+    : path.join(TMP_MEDIA_DIR, "manifest.json");
+}
+
+function saveManifest(): void {
+  try {
+    const manifestPath = getManifestPath();
+    mkdirSync(path.dirname(manifestPath), { recursive: true });
+    const tmpPath = `${manifestPath}.tmp`;
+    const entries = [...assets.values()];
+    writeFileSync(tmpPath, JSON.stringify(entries, null, 2), "utf8");
+    renameSync(tmpPath, manifestPath);
+  } catch {
+    // Ignore transient manifest write errors
+  }
+}
+
+function ensureHydrated(): void {
+  const manifestPath = getManifestPath();
+  if (hydratedManifestPath === manifestPath) return;
+  hydratedManifestPath = manifestPath;
+  assets.clear();
+  if (!existsSync(manifestPath)) return;
+
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return;
+    let pruned = false;
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === "object" &&
+        typeof (item as StoredAsset).id === "string" &&
+        typeof (item as StoredAsset).filePath === "string" &&
+        existsSync((item as StoredAsset).filePath)
+      ) {
+        const stored = item as StoredAsset;
+        assets.set(stored.id, {
+          ...stored,
+          url: `/api/media/${stored.id}`,
+        });
+      } else {
+        pruned = true;
+      }
+    }
+    if (pruned) saveManifest();
+  } catch {
+    // Ignore malformed manifest
+  }
+}
+
+export function resetMediaStoreCache(): void {
+  hydratedManifestPath = null;
+  assets.clear();
+}
 
 export function ensureMediaDir(): void {
   if (!existsSync(TMP_MEDIA_DIR)) {
@@ -138,6 +206,7 @@ export async function registerUploadedAsset(
   file: Express.Multer.File,
   kind: "audio" | "image" | "logo"
 ): Promise<StoredAsset> {
+  ensureHydrated();
   const id = randomUUID();
   const info = await probeMedia(file.path, kind);
   const mimeType = normalizeMimeType(file.originalname, file.mimetype, kind);
@@ -154,6 +223,7 @@ export async function registerUploadedAsset(
     ...info,
   };
   assets.set(id, asset);
+  saveManifest();
   return asset;
 }
 
@@ -164,14 +234,27 @@ export async function registerExistingFile(params: {
   kind: "audio" | "image" | "logo";
   existingInfo?: ProbeInfo;
 }): Promise<StoredAsset> {
-  const id = randomUUID();
-  const stat = statSync(params.filePath);
+  ensureHydrated();
+  const resolvedPath = path.resolve(params.filePath);
+  const stat = statSync(resolvedPath);
   const info =
     params.existingInfo &&
     (params.existingInfo.durationSec !== undefined || params.existingInfo.width !== undefined)
       ? params.existingInfo
-      : await probeMedia(params.filePath, params.kind);
+      : await probeMedia(resolvedPath, params.kind);
   const mimeType = normalizeMimeType(params.originalName, params.mimeType || "", params.kind);
+
+  // Reuse existing asset ID when the same file & kind are already mounted
+  // so saving an active project does not force <audio src> to reload.
+  let existingId: string | undefined;
+  for (const existing of assets.values()) {
+    if (existing.kind === params.kind && path.resolve(existing.filePath) === resolvedPath) {
+      existingId = existing.id;
+      break;
+    }
+  }
+
+  const id = existingId || randomUUID();
   const asset: StoredAsset = {
     id,
     originalName: params.originalName,
@@ -179,23 +262,31 @@ export async function registerExistingFile(params: {
     sizeBytes: stat.size,
     kind: params.kind,
     url: `/api/media/${id}`,
-    filePath: params.filePath,
+    filePath: resolvedPath,
     createdAt: Date.now(),
     ownedByTemp: false,
     ...info,
   };
   assets.set(id, asset);
+  saveManifest();
   return asset;
 }
 
 export function getAsset(id: string | undefined): StoredAsset | undefined {
   if (!id) return undefined;
+  ensureHydrated();
   const asset = assets.get(id);
-  if (!asset || !existsSync(asset.filePath)) return undefined;
+  if (!asset) return undefined;
+  if (!existsSync(asset.filePath)) {
+    assets.delete(id);
+    saveManifest();
+    return undefined;
+  }
   return asset;
 }
 
 export function deleteAsset(id: string): boolean {
+  ensureHydrated();
   const asset = assets.get(id);
   if (!asset) return false;
   assets.delete(id);
@@ -206,6 +297,7 @@ export function deleteAsset(id: string): boolean {
       // Ignore cleanup errors
     }
   }
+  saveManifest();
   return true;
 }
 
@@ -221,7 +313,7 @@ export function streamAssetWithRanges(asset: StoredAsset, req: Request, res: Res
 
   res.setHeader("Content-Type", asset.mimeType);
   res.setHeader("Accept-Ranges", "bytes");
-  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Cache-Control", "private, max-age=3600");
 
   if (!range) {
     res.setHeader("Content-Length", total);
@@ -231,8 +323,16 @@ export function streamAssetWithRanges(asset: StoredAsset, req: Request, res: Res
   }
 
   const parts = range.replace(/bytes=/, "").split("-");
-  const start = Number.parseInt(parts[0], 10);
-  const end = parts[1] ? Number.parseInt(parts[1], 10) : total - 1;
+  let start: number;
+  let end: number;
+  if (parts[0] === "" && parts[1]) {
+    const suffixLen = Number.parseInt(parts[1], 10);
+    start = Math.max(0, total - suffixLen);
+    end = total - 1;
+  } else {
+    start = Number.parseInt(parts[0], 10);
+    end = parts[1] ? Number.parseInt(parts[1], 10) : total - 1;
+  }
 
   if (Number.isNaN(start) || Number.isNaN(end) || start >= total || end >= total || start > end) {
     res.status(416).setHeader("Content-Range", `bytes */${total}`).end();

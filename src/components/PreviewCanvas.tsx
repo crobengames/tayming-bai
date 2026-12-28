@@ -41,6 +41,8 @@ interface PreviewCanvasProps {
   isMuted: boolean;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
+  onScrubStart?: () => void;
+  onScrubEnd?: (sec: number) => void;
   onChangeVolume: (vol: number) => void;
   onToggleMute: () => void;
   onChangeOffset: (offsetMs: number) => void;
@@ -105,6 +107,8 @@ export function PreviewCanvas({
   isMuted,
   onTogglePlay,
   onSeek,
+  onScrubStart,
+  onScrubEnd,
   onChangeVolume,
   onToggleMute,
   onChangeOffset,
@@ -114,10 +118,13 @@ export function PreviewCanvas({
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const vizCanvasRef = useRef<HTMLCanvasElement>(null);
+  const seekBarRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const [snapX, setSnapX] = useState(false);
   const [snapY, setSnapY] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
   const dragStartOffset = useRef({ dx: 0, dy: 0 });
 
   useEffect(() => {
@@ -311,10 +318,52 @@ export function PreviewCanvas({
   }
   if (!style.boxEnabled && scaledShadow > 0) {
     textShadowParts.push(
-      `${scaledShadow}px ${scaledShadow}px ${scaledShadow * 1.4}px rgba(0,0,0,0.65)`
+      `${scaledShadow}px ${scaledShadow}px ${scaledShadow * 1.4}px ${hexToRgba(style.shadowColor || "#000000", 0.7)}`
     );
   }
   const textShadow = textShadowParts.join(", ");
+
+  const useTextGradient =
+    style.textColorMode === "gradient" && (style.textGradientColors?.length ?? 0) >= 2;
+  const textGradientCss = useTextGradient
+    ? style.textGradientDirection === "vertical"
+      ? `linear-gradient(to bottom, ${style.textGradientColors.slice(0, 8).join(", ")})`
+      : `linear-gradient(to right, ${style.textGradientColors.slice(0, 8).join(", ")})`
+    : undefined;
+
+  const renderActiveTextSpan = (text: string) => {
+    if (!useTextGradient || !textGradientCss) {
+      return <span style={boxStyle}>{text}</span>;
+    }
+    return (
+      <span style={boxStyle} className="inline-block max-w-full">
+        <span className="relative inline-block max-w-full">
+          <span
+            aria-hidden="true"
+            style={{
+              color: "transparent",
+              textShadow: textShadow || "none",
+            }}
+          >
+            {text}
+          </span>
+          <span
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: textGradientCss,
+              WebkitBackgroundClip: "text",
+              backgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+              color: "transparent",
+              textShadow: "none",
+            }}
+          >
+            {text}
+          </span>
+        </span>
+      </span>
+    );
+  };
 
   const boxStyle = style.boxEnabled
     ? {
@@ -366,8 +415,8 @@ export function PreviewCanvas({
 
     let nx = (e.clientX - rect.left) / rect.width - dragStartOffset.current.dx;
     let ny = (e.clientY - rect.top) / rect.height - dragStartOffset.current.dy;
-    nx = Math.max(0.04, Math.min(0.96, nx));
-    ny = Math.max(0.05, Math.min(0.95, ny));
+    nx = Math.max(0, Math.min(1, nx));
+    ny = Math.max(0, Math.min(1, ny));
 
     const snappedX = Math.abs(nx - 0.5) < 0.025;
     const snappedY = Math.abs(ny - 0.5) < 0.025;
@@ -425,7 +474,49 @@ export function PreviewCanvas({
     style.transitionEffect === "scroll" &&
     (isPlaceholderPreview || (evaluatedScrollSlots.length === 0 && !isPlaying && previewCueIdx !== -1));
 
-  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const displayTime = isScrubbing ? scrubTime : currentTime;
+  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
+
+  const computeTimeFromPointer = (clientX: number): number => {
+    const rect = seekBarRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || duration <= 0) return 0;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Number((ratio * duration).toFixed(3));
+  };
+
+  const handleSeekPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!audioAsset || duration <= 0) return;
+    e.preventDefault();
+    const targetSec = computeTimeFromPointer(e.clientX);
+    setIsScrubbing(true);
+    setScrubTime(targetSec);
+    onScrubStart?.();
+    onSeek(targetSec);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleSeekPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbing || !audioAsset || duration <= 0) return;
+    const targetSec = computeTimeFromPointer(e.clientX);
+    setScrubTime(targetSec);
+    onSeek(targetSec);
+  };
+
+  const handleSeekPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbing) return;
+    const targetSec = computeTimeFromPointer(e.clientX);
+    setIsScrubbing(false);
+    setScrubTime(targetSec);
+    if (onScrubEnd) {
+      onScrubEnd(targetSec);
+    } else {
+      onSeek(targetSec);
+    }
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    e.currentTarget.blur();
+  };
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
@@ -577,10 +668,17 @@ export function PreviewCanvas({
                       color: style.textColor,
                       opacity: slot.opacity,
                       lineHeight: 1.2,
-                      textShadow: isActive ? textShadow : style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
+                      textShadow:
+                        isActive && useTextGradient
+                          ? "none"
+                          : isActive
+                            ? textShadow
+                            : style.boxEnabled
+                              ? "none"
+                              : "0 1px 4px rgba(0,0,0,0.6)",
                     }}
                   >
-                    <span style={boxStyle}>{slot.text}</span>
+                    {isActive ? renderActiveTextSpan(slot.text) : <span style={boxStyle}>{slot.text}</span>}
                   </div>
                 );
               })}
@@ -626,10 +724,10 @@ export function PreviewCanvas({
                       fontWeight: style.bold ? 700 : 400,
                       color: style.textColor,
                       lineHeight: 1.2,
-                      textShadow,
+                      textShadow: useTextGradient ? "none" : textShadow,
                     }}
                   >
-                    <span style={boxStyle}>{activeText}</span>
+                    {renderActiveTextSpan(activeText)}
                   </div>
                 )}
 
@@ -662,28 +760,41 @@ export function PreviewCanvas({
 
       {/* Transport & Global Offset Bar */}
       <div className="border-t border-[#434343] bg-[#202020] px-4 py-3">
-        {/* Seek bar */}
+        {/* Seek bar (exact pointer-capture track) */}
         <div className="mb-2.5 flex items-center gap-3">
           <span className="w-16 font-mono text-xs text-neutral-300">
-            {formatTimestamp(currentTime)}
+            {formatTimestamp(displayTime)}
           </span>
-          <div className="relative flex flex-1 items-center">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#3a3a3a]">
+          <div
+            ref={seekBarRef}
+            role="slider"
+            aria-label="Audio seek position"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(displayTime)}
+            tabIndex={audioAsset ? 0 : -1}
+            onPointerDown={handleSeekPointerDown}
+            onPointerMove={handleSeekPointerMove}
+            onPointerUp={handleSeekPointerUp}
+            onPointerCancel={handleSeekPointerUp}
+            className={`group relative flex h-5 flex-1 touch-none select-none items-center ${
+              audioAsset ? "cursor-pointer" : "cursor-not-allowed opacity-50"
+            }`}
+          >
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#3a3a3a] group-hover:h-2">
               <div
-                className="h-full bg-[#FF6600] transition-[width] duration-75"
+                className="h-full bg-[#FF6600]"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.05}
-              value={Math.min(currentTime, duration || 1)}
-              disabled={!audioAsset}
-              onChange={(e) => onSeek(Number.parseFloat(e.target.value))}
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-            />
+            {audioAsset && (
+              <div
+                className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-[#FF6600] shadow transition-transform ${
+                  isScrubbing ? "scale-115" : "scale-0 group-hover:scale-100"
+                }`}
+                style={{ left: `${progressPct}%` }}
+              />
+            )}
           </div>
           <span className="w-16 text-right font-mono text-xs text-neutral-400">
             {formatTimestamp(duration)}

@@ -93,4 +93,75 @@ describe("assGenerator", () => {
     expect(ass).toContain("\\t(0,300,");
     expect(ass).toContain("\\fscx100\\fscy100");
   });
+
+  it("defaults to white text, black stroke, and no shadow", () => {
+    expect(DEFAULT_LYRICS_STYLE.textColor).toBe("#ffffff");
+    expect(DEFAULT_LYRICS_STYLE.outlineColor).toBe("#000000");
+    expect(DEFAULT_LYRICS_STYLE.outlineWidth).toBeGreaterThan(0);
+    expect(DEFAULT_LYRICS_STYLE.shadowDepth).toBe(0);
+
+    const ass = generateAssSubtitle({
+      cues: [{ id: "1", startSec: 1, endSec: 3, text: "Hello" }],
+      style: DEFAULT_LYRICS_STYLE,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    expect(ass).toContain("&H00FFFFFF,&H00FFFFFF,&H00000000,");
+    expect(ass).toContain(",1,3,0,5,");
+  });
+
+  it("encodes custom shadowColor in ASS BackColour", () => {
+    const ass = generateAssSubtitle({
+      cues: [{ id: "1", startSec: 1, endSec: 3, text: "Shadowed" }],
+      style: { ...DEFAULT_LYRICS_STYLE, shadowColor: "#3771c8", shadowDepth: 4 },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    expect(ass).toContain(hexToAssColor("#3771c8", 0.7));
+    expect(ass).toContain(",1,3,4,5,");
+  });
+
+  it("supports dual-pass gradient-base and gradient-mask ASS generation for fade and scroll", () => {
+    const cues = [
+      { id: "1", startSec: 1, endSec: 3, text: "Line One" },
+      { id: "2", startSec: 3.5, endSec: 6, text: "Line Two" },
+    ];
+    const gradStyle = {
+      ...DEFAULT_LYRICS_STYLE,
+      displayMode: "three-line" as const,
+      transitionEffect: "scroll" as const,
+      textColorMode: "gradient" as const,
+      textGradientColors: ["#3771c8", "#ff6600"],
+      outlineWidth: 3,
+    };
+
+    const baseAss = generateAssSubtitle({
+      cues,
+      style: gradStyle,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      renderPass: "gradient-base",
+    });
+    expect(baseAss).toContain("Style: Active,");
+    expect(baseAss).toContain("&HFF000000"); // transparent primary fill on Active
+    expect(baseAss).toContain("\\1a&HFF&\\3a&H");
+    expect(baseAss).toContain(",ScrollContext,");
+
+    const maskAss = generateAssSubtitle({
+      cues,
+      style: gradStyle,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      renderPass: "gradient-mask",
+    });
+    expect(maskAss).toContain("&H00FFFFFF,&H00FFFFFF,&HFF000000,&HFF000000,");
+    expect(maskAss).not.toContain(",ScrollContext,");
+    expect(maskAss).not.toContain(",Context,");
+    // Only the 2 active tracks appear in the mask
+    expect(maskAss.match(/^Dialogue:/gm)).toHaveLength(2);
+  });
 });

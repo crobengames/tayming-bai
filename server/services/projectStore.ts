@@ -140,15 +140,25 @@ export async function pickFolderNative(
   if (process.platform === "win32") {
     const escapedStart = startDir.replace(/'/g, "''");
     const psScript = [
+      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
       "Add-Type -AssemblyName System.Windows.Forms;",
+      "[System.Windows.Forms.Application]::EnableVisualStyles();",
       "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; WindowState = 'Minimized' };",
-      "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog;",
-      "$dialog.Description = 'Select folder for Tayming Bai saved projects';",
-      `$dialog.SelectedPath = '${escapedStart}';`,
-      "$dialog.ShowNewFolderButton = $true;",
+      "$dialog = New-Object System.Windows.Forms.OpenFileDialog;",
+      "$dialog.Title = 'Select folder for Tayming Bai saved projects';",
+      `$dialog.InitialDirectory = '${escapedStart}';`,
+      "$dialog.ValidateNames = $false;",
+      "$dialog.CheckFileExists = $false;",
+      "$dialog.CheckPathExists = $true;",
+      "$dialog.FileName = 'Select Folder';",
+      "$dialog.Filter = 'Folders|*.this.directory';",
       "$res = $dialog.ShowDialog($owner);",
       "$owner.Dispose();",
-      "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }",
+      "if ($res -eq [System.Windows.Forms.DialogResult]::OK) {",
+      "  $selected = [System.IO.Path]::GetDirectoryName($dialog.FileName);",
+      "  if ([string]::IsNullOrWhiteSpace($selected)) { $selected = $dialog.FileName }",
+      "  Write-Output $selected;",
+      "}",
     ].join(" ");
 
     return new Promise((resolve) => {
@@ -303,7 +313,21 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
     cues: Array.isArray(raw.cues) ? raw.cues : [],
     background: { ...DEFAULT_BACKGROUND_CONFIG, ...(raw.background ?? {}) },
     logo: { ...DEFAULT_LOGO_CONFIG, ...(raw.logo ?? {}) },
-    style: { ...DEFAULT_LYRICS_STYLE, ...(raw.style ?? {}) },
+    style: {
+      ...DEFAULT_LYRICS_STYLE,
+      ...(raw.style ?? {}),
+      textColorMode: raw.style?.textColorMode === "gradient" ? "gradient" : "solid",
+      textGradientColors:
+        Array.isArray(raw.style?.textGradientColors) && raw.style.textGradientColors.length >= 2
+          ? raw.style.textGradientColors
+          : DEFAULT_LYRICS_STYLE.textGradientColors,
+      textGradientDirection:
+        raw.style?.textGradientDirection === "vertical" ? "vertical" : "horizontal",
+      shadowColor:
+        typeof raw.style?.shadowColor === "string" && raw.style.shadowColor.trim()
+          ? raw.style.shadowColor
+          : DEFAULT_LYRICS_STYLE.shadowColor,
+    },
     visualizer: { ...DEFAULT_VISUALIZER_CONFIG, ...(raw.visualizer ?? {}) },
     exportConfig: { ...DEFAULT_EXPORT_CONFIG, ...(raw.exportConfig ?? {}) },
     media: raw.media ?? {},

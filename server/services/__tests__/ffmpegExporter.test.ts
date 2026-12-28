@@ -3,9 +3,15 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
+  DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
 } from "../../../src/shared/types.js";
-import { buildFfmpegArgs, generateGradientPpmBuffer } from "../ffmpegExporter.js";
+import {
+  buildFfmpegArgs,
+  generateGradientPpmBuffer,
+  getLyricsGradientSpan,
+  getVisualizerPixelSize,
+} from "../ffmpegExporter.js";
 
 describe("buildFfmpegArgs", () => {
   it("builds black solid background with NO logo or visualizer filter when both are disabled", () => {
@@ -129,6 +135,34 @@ describe("buildFfmpegArgs", () => {
     });
     expect(line.filterComplex).toContain("mode=p2p");
   });
+
+  it("allows audio visualizer width up to 100% of video width", () => {
+    const size = getVisualizerPixelSize(1920, 1080, {
+      ...DEFAULT_VISUALIZER_CONFIG,
+      widthPct: 1,
+    });
+    expect(size.vw).toBe(1920);
+  });
+
+  it("composites dual-pass gradient lyrics using alphamerge and overlay", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles_base.ass",
+      lyricsGradientMaskAssFileName: "subtitles_mask.ass",
+      lyricsGradientFileName: "lyrics_gradient.ppm",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(res.args).toContain("lyrics_gradient.ppm");
+    expect(res.filterComplex).toContain("[bg]ass=subtitles_base.ass[lyricbase]");
+    expect(res.filterComplex).toContain("ass=subtitles_mask.ass,format=gray[lyricmask]");
+    expect(res.filterComplex).toContain("[lyricgrad][lyricmask]alphamerge[lyricfill]");
+    expect(res.filterComplex).toContain("[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]");
+  });
 });
 
 describe("generateGradientPpmBuffer", () => {
@@ -163,5 +197,26 @@ describe("generateGradientPpmBuffer", () => {
     expect(buf[headerLen]).toBe(0);
     const bottomRow = headerLen + 2 * 4 * 3;
     expect(buf[bottomRow]).toBe(255);
+  });
+
+  it("clamps gradient interpolation to a custom span for lyrics bounding area", () => {
+    const buf = generateGradientPpmBuffer(10, 2, ["#000000", "#ffffff"], "horizontal", {
+      start: 2,
+      end: 7,
+    });
+    const headerLen = "P6\n10 2\n255\n".length;
+    // Pixels <= 2 clamp to start (#000000), pixels >= 7 clamp to end (#ffffff)
+    expect(buf[headerLen + 0 * 3]).toBe(0);
+    expect(buf[headerLen + 2 * 3]).toBe(0);
+    expect(buf[headerLen + 7 * 3]).toBe(255);
+    expect(buf[headerLen + 9 * 3]).toBe(255);
+
+    const span = getLyricsGradientSpan(1920, 1080, {
+      ...DEFAULT_LYRICS_STYLE,
+      x: 0.5,
+      maxWidthPct: 0.5,
+      textGradientDirection: "horizontal",
+    });
+    expect(span).toEqual({ start: 480, end: 1440 });
   });
 });

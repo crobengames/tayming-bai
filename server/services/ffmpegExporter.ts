@@ -100,7 +100,8 @@ export function generateGradientPpmBuffer(
   width: number,
   height: number,
   colors: string[],
-  direction: VisualizerGradientDirection = "horizontal"
+  direction: VisualizerGradientDirection = "horizontal",
+  span?: { start: number; end: number }
 ): Buffer {
   const safeW = Math.max(2, Math.round(width));
   const safeH = Math.max(2, Math.round(height));
@@ -113,9 +114,16 @@ export function generateGradientPpmBuffer(
   const header = Buffer.from(`P6\n${safeW} ${safeH}\n255\n`, "ascii");
   const pixels = Buffer.allocUnsafe(safeW * safeH * 3);
 
+  const axisSize = direction === "vertical" ? safeH : safeW;
+  const spanStart = span ? Math.max(0, Math.min(axisSize - 1, span.start)) : 0;
+  const spanEnd = span
+    ? Math.max(spanStart + 1, Math.min(axisSize - 1, span.end))
+    : Math.max(1, axisSize - 1);
+  const spanLen = Math.max(1, spanEnd - spanStart);
+
   if (direction === "vertical") {
     for (let y = 0; y < safeH; y++) {
-      const t = safeH > 1 ? y / (safeH - 1) : 0;
+      const t = (y - spanStart) / spanLen;
       const [r, g, b] = interpolateStops(stops, t);
       const rowOffset = y * safeW * 3;
       for (let x = 0; x < safeW; x++) {
@@ -128,7 +136,7 @@ export function generateGradientPpmBuffer(
   } else {
     const firstRow = Buffer.allocUnsafe(safeW * 3);
     for (let x = 0; x < safeW; x++) {
-      const t = safeW > 1 ? x / (safeW - 1) : 0;
+      const t = (x - spanStart) / spanLen;
       const [r, g, b] = interpolateStops(stops, t);
       const p = x * 3;
       firstRow[p] = r;
@@ -141,6 +149,30 @@ export function generateGradientPpmBuffer(
   }
 
   return Buffer.concat([header, pixels]);
+}
+
+export function getLyricsGradientSpan(
+  width: number,
+  height: number,
+  style: LyricsStyleConfig
+): { start: number; end: number } {
+  const direction = style.textGradientDirection || "horizontal";
+  if (direction === "vertical") {
+    const scaleFactor = Math.min(width, height) / 1080;
+    const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
+    const anchorY = Math.round(height * style.y);
+    const halfH = Math.max(8, Math.round(activeFontSize * 0.55));
+    return {
+      start: Math.max(0, anchorY - halfH),
+      end: Math.min(height - 1, anchorY + halfH),
+    };
+  }
+  const centerX = width * style.x;
+  const maxW = width * style.maxWidthPct;
+  return {
+    start: Math.max(0, Math.round(centerX - maxW / 2)),
+    end: Math.min(width - 1, Math.round(centerX + maxW / 2)),
+  };
 }
 
 function roundEven(val: number, min = 32): number {
@@ -161,7 +193,7 @@ export function getVisualizerPixelSize(
   videoHeight: number,
   visualizer: VisualizerConfig
 ): { vw: number; vh: number } {
-  const vw = Math.min(videoWidth, roundEven(videoWidth * Math.max(0.15, Math.min(0.95, visualizer.widthPct)), 64));
+  const vw = Math.min(videoWidth, roundEven(videoWidth * Math.max(0.15, Math.min(1, visualizer.widthPct)), 64));
   const vh = Math.min(videoHeight, roundEven(videoHeight * Math.max(0.04, Math.min(0.4, visualizer.heightPct)), 24));
   return { vw, vh };
 }
@@ -181,6 +213,8 @@ export function buildFfmpegArgs(params: {
   backgroundImagePath?: string;
   logoImagePath?: string;
   visualizerGradientFileName?: string;
+  lyricsGradientFileName?: string;
+  lyricsGradientMaskAssFileName?: string;
   assFileName: string;
   outputFileName: string;
   durationSec: number;
@@ -194,6 +228,8 @@ export function buildFfmpegArgs(params: {
     backgroundImagePath,
     logoImagePath,
     visualizerGradientFileName,
+    lyricsGradientFileName,
+    lyricsGradientMaskAssFileName,
     assFileName,
     outputFileName,
     durationSec,
@@ -216,12 +252,14 @@ export function buildFfmpegArgs(params: {
     visualizer?.colorMode === "gradient" &&
     (visualizer.gradientColors?.length ?? 0) >= 2 &&
     Boolean(visualizerGradientFileName);
+  const useLyricsGradient = Boolean(lyricsGradientFileName && lyricsGradientMaskAssFileName);
 
   const inputArgs: string[] = ["-y", "-i", audioPath];
   let nextInputIdx = 1;
   let bgInputIdx = -1;
   let logoInputIdx = -1;
   let vizGradInputIdx = -1;
+  let lyricGradInputIdx = -1;
 
   if (hasBgImage && backgroundImagePath) {
     bgInputIdx = nextInputIdx++;
@@ -234,6 +272,10 @@ export function buildFfmpegArgs(params: {
   if (useVizGradient && visualizerGradientFileName) {
     vizGradInputIdx = nextInputIdx++;
     inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", visualizerGradientFileName);
+  }
+  if (useLyricsGradient && lyricsGradientFileName) {
+    lyricGradInputIdx = nextInputIdx++;
+    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", lyricsGradientFileName);
   }
 
   const filters: string[] = [];
@@ -319,8 +361,18 @@ export function buildFfmpegArgs(params: {
     currentLabel = "withviz";
   }
 
-  // 5. Lyrics subtitle burn-in via relative ASS filename inside job cwd
-  filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
+  // 5. Lyrics subtitle burn-in via relative ASS filename(s) inside job cwd
+  if (useLyricsGradient && lyricsGradientMaskAssFileName) {
+    filters.push(
+      `[${currentLabel}]ass=${assFileName}[lyricbase]`,
+      `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${lyricsGradientMaskAssFileName},format=gray[lyricmask]`,
+      `[${lyricGradInputIdx}:v]trim=duration=${safeDuration.toFixed(3)},format=rgba[lyricgrad]`,
+      `[lyricgrad][lyricmask]alphamerge[lyricfill]`,
+      `[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]`
+    );
+  } else {
+    filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
+  }
   const filterComplex = filters.join(";");
 
   const args = [
@@ -371,7 +423,11 @@ export function startExportJob(params: ExportJobParams): ExportJob {
       ? params.audio.durationSec
       : Math.max(5, params.cues.reduce((max, c) => Math.max(max, c.endSec), 0) + 1);
 
-  const assFileName = "subtitles.ass";
+  const useLyricsGradient =
+    params.style.textColorMode === "gradient" &&
+    (params.style.textGradientColors?.length ?? 0) >= 2;
+
+  const assFileName = useLyricsGradient ? "subtitles_base.ass" : "subtitles.ass";
   const outputFileName = "output.mp4";
   const outputPath = path.join(jobDir, outputFileName);
   const assContent = generateAssSubtitle({
@@ -381,8 +437,36 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     height,
     offsetMs: params.exportConfig.offsetMs,
     maxDurationSec: durationSec,
+    renderPass: useLyricsGradient ? "gradient-base" : "full",
   });
   writeFileSync(path.join(jobDir, assFileName), assContent, "utf8");
+
+  let lyricsGradientMaskAssFileName: string | undefined;
+  let lyricsGradientFileName: string | undefined;
+  if (useLyricsGradient) {
+    lyricsGradientMaskAssFileName = "subtitles_mask.ass";
+    const maskAssContent = generateAssSubtitle({
+      cues: params.cues,
+      style: params.style,
+      width,
+      height,
+      offsetMs: params.exportConfig.offsetMs,
+      maxDurationSec: durationSec,
+      renderPass: "gradient-mask",
+    });
+    writeFileSync(path.join(jobDir, lyricsGradientMaskAssFileName), maskAssContent, "utf8");
+
+    lyricsGradientFileName = "lyrics_gradient.ppm";
+    const span = getLyricsGradientSpan(width, height, params.style);
+    const lyricPpm = generateGradientPpmBuffer(
+      width,
+      height,
+      params.style.textGradientColors,
+      params.style.textGradientDirection || "horizontal",
+      span
+    );
+    writeFileSync(path.join(jobDir, lyricsGradientFileName), lyricPpm);
+  }
 
   let visualizerGradientFileName: string | undefined;
   if (
@@ -406,6 +490,8 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     backgroundImagePath: params.backgroundImage?.filePath,
     logoImagePath: params.logoImage?.filePath,
     visualizerGradientFileName,
+    lyricsGradientFileName,
+    lyricsGradientMaskAssFileName,
     assFileName,
     outputFileName,
     durationSec,

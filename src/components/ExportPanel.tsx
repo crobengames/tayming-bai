@@ -40,7 +40,7 @@ export function ExportPanel({
   const isRunning = exportState.status === "running";
 
   return (
-    <div className="space-y-4 overflow-y-auto pr-1 text-xs">
+    <div className="h-full min-h-0 space-y-4 overflow-y-auto pr-1 text-xs">
       {/* Resolution */}
       <section className="space-y-1.5">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">

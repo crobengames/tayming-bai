@@ -113,6 +113,8 @@ function wrapTextLines(text: string, maxCharsPerLine: number): string {
   return lines.join("\n");
 }
 
+export type AssRenderPass = "full" | "gradient-base" | "gradient-mask";
+
 export interface AssOptions {
   cues: LyricCue[];
   style: LyricsStyleConfig;
@@ -120,14 +122,19 @@ export interface AssOptions {
   height: number;
   offsetMs: number;
   maxDurationSec?: number;
+  renderPass?: AssRenderPass;
 }
 
 /**
  * Generates an Advanced SubStation Alpha (.ass) subtitle file matched to output dimensions,
- * supporting Single / Current+Next / 3-Line visibility modes and Fade / Scroll-Up / None transitions.
+ * supporting Single / Current+Next / 3-Line visibility modes, Fade / Scroll-Up / None transitions,
+ * and dual-pass gradient compositing ("gradient-base" + "gradient-mask").
  */
 export function generateAssSubtitle(opts: AssOptions): string {
   const { style, width, height, offsetMs, maxDurationSec } = opts;
+  const renderPass: AssRenderPass = opts.renderPass ?? "full";
+  const isGradientBase = renderPass === "gradient-base";
+  const isGradientMask = renderPass === "gradient-mask";
   const cues = applyOffset(sanitizeCues(opts.cues, maxDurationSec), offsetMs, maxDurationSec);
 
   const scaleFactor = Math.min(width, height) / 1080;
@@ -141,21 +148,31 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const transitionEffect = style.transitionEffect ?? "fade";
   const transitionMs = Math.max(0, Math.round(style.transitionMs ?? style.fadeMs ?? 280));
 
-  const primaryColor = hexToAssColor(style.textColor, 1);
+  const solidPrimaryColor = hexToAssColor(style.textColor, 1);
+  const activePrimaryColor = isGradientMask
+    ? hexToAssColor("#FFFFFF", 1)
+    : isGradientBase
+      ? hexToAssColor("#000000", 0)
+      : solidPrimaryColor;
   const dimColor = hexToAssColor(style.textColor, inactiveOp);
-  const outlineColor = style.boxEnabled
-    ? hexToAssColor(style.boxColor, style.boxOpacity)
-    : hexToAssColor(style.outlineColor, 1);
+  const outlineColor = isGradientMask
+    ? hexToAssColor("#000000", 0)
+    : style.boxEnabled
+      ? hexToAssColor(style.boxColor, style.boxOpacity)
+      : hexToAssColor(style.outlineColor, 1);
   const dimOutlineColor = style.boxEnabled
     ? hexToAssColor(style.boxColor, style.boxOpacity * 0.55)
     : hexToAssColor(style.outlineColor, 0.5);
-  const backColor = hexToAssColor("#000000", 0.55);
+  const backColor = isGradientMask
+    ? hexToAssColor("#000000", 0)
+    : hexToAssColor(style.shadowColor || "#000000", 0.7);
 
-  const borderStyle = style.boxEnabled ? 3 : 1;
-  const effectiveOutline = style.boxEnabled ? boxPadding : outlinePx;
-  const effectiveShadow = style.boxEnabled ? 0 : shadowPx;
+  const borderStyle = isGradientMask ? 1 : style.boxEnabled ? 3 : 1;
+  const effectiveOutline = isGradientMask ? 0 : style.boxEnabled ? boxPadding : outlinePx;
+  const effectiveShadow = isGradientMask ? 0 : style.boxEnabled ? 0 : shadowPx;
   const boldFlag = style.bold ? -1 : 0;
   const alignCode = getAlignmentCode(style.align);
+  const hasBaseActiveDecoration = style.boxEnabled || outlinePx > 0 || shadowPx > 0;
 
   const anchorX = getAnchorX(width, style);
   const anchorY = Math.round(height * style.y);
@@ -177,7 +194,8 @@ export function generateAssSubtitle(opts: AssOptions): string {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Active,${style.fontFamily},${activeFontSize},${primaryColor},${primaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: Active,${style.fontFamily},${activeFontSize},${activePrimaryColor},${activePrimaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: ScrollContext,${style.fontFamily},${activeFontSize},${solidPrimaryColor},${solidPrimaryColor},${outlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
     `Style: Context,${style.fontFamily},${dimFontSize},${dimColor},${dimColor},${dimOutlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${Math.max(0, borderStyle === 3 ? Math.round(boxPadding * 0.7) : Number((outlinePx * 0.75).toFixed(2)))},${effectiveShadow},${alignCode},20,20,20,1`,
     "",
     "[Events]",
@@ -196,6 +214,10 @@ export function generateAssSubtitle(opts: AssOptions): string {
     );
 
     for (const tr of tracks) {
+      const isActiveTrack = tr.role === "active";
+      if (isGradientMask && !isActiveTrack) continue;
+      if (isGradientBase && isActiveTrack && !hasBaseActiveDecoration) continue;
+
       const start = formatAssTime(tr.startSec);
       const end = formatAssTime(tr.endSec);
       const animMs = Math.max(1, Math.round(tr.animDurSec * 1000));
@@ -211,20 +233,30 @@ export function generateAssSubtitle(opts: AssOptions): string {
       const fadeOutMs = Math.round(tr.fadeOutSec * 1000);
       const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
 
-      const layer = tr.role === "active" ? 2 : tr.role === "context" ? 1 : 0;
-      const charBudget = tr.role === "active" ? maxChars : Math.round(maxChars * 1.18);
+      const layer = isActiveTrack ? 2 : tr.role === "context" ? 1 : 0;
+      const charBudget = isActiveTrack ? maxChars : Math.round(maxChars * 1.18);
       const wrapped = escapeAssText(wrapTextLines(tr.text, charBudget));
 
       const moveTag =
         y1 === y2 ? `\\pos(${anchorX},${y2})` : `\\move(${anchorX},${y1},${anchorX},${y2},0,${animMs})`;
 
-      const transformTag =
-        scale1 === scale2 && alpha1 === alpha2
-          ? `\\fscx${scale2}\\fscy${scale2}\\alpha&H${alpha2}&`
-          : `\\fscx${scale1}\\fscy${scale1}\\alpha&H${alpha1}&\\t(0,${animMs},\\fscx${scale2}\\fscy${scale2}\\alpha&H${alpha2}&)`;
+      let transformTag: string;
+      if (isGradientBase && isActiveTrack) {
+        // Keep primary fill transparent (\1a&HFF&) while animating stroke/box (\3a) & shadow (\4a)
+        transformTag =
+          scale1 === scale2 && alpha1 === alpha2
+            ? `\\fscx${scale2}\\fscy${scale2}\\1a&HFF&\\3a&H${alpha2}&\\4a&H${alpha2}&`
+            : `\\fscx${scale1}\\fscy${scale1}\\1a&HFF&\\3a&H${alpha1}&\\4a&H${alpha1}&\\t(0,${animMs},\\fscx${scale2}\\fscy${scale2}\\3a&H${alpha2}&\\4a&H${alpha2}&)`;
+      } else {
+        transformTag =
+          scale1 === scale2 && alpha1 === alpha2
+            ? `\\fscx${scale2}\\fscy${scale2}\\alpha&H${alpha2}&`
+            : `\\fscx${scale1}\\fscy${scale1}\\alpha&H${alpha1}&\\t(0,${animMs},\\fscx${scale2}\\fscy${scale2}\\alpha&H${alpha2}&)`;
+      }
 
+      const styleName = isActiveTrack ? "Active" : isGradientBase ? "ScrollContext" : "Active";
       events.push(
-        `Dialogue: ${layer},${start},${end},Active,,0,0,0,,{${fadTag}${moveTag}${transformTag}}${wrapped}`
+        `Dialogue: ${layer},${start},${end},${styleName},,0,0,0,,{${fadTag}${moveTag}${transformTag}}${wrapped}`
       );
     }
 
@@ -233,18 +265,21 @@ export function generateAssSubtitle(opts: AssOptions): string {
 
   // Fade or None mode
   const fadeTag = transitionEffect === "fade" && transitionMs > 0 ? `\\fad(${transitionMs},${transitionMs})` : "";
-  const showPrev = style.displayMode === "three-line";
-  const showNext = style.displayMode === "current-next" || style.displayMode === "three-line";
+  const showPrev = !isGradientMask && style.displayMode === "three-line";
+  const showNext =
+    !isGradientMask && (style.displayMode === "current-next" || style.displayMode === "three-line");
 
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i];
     const start = formatAssTime(cue.startSec);
     const end = formatAssTime(cue.endSec);
 
-    const activeWrapped = escapeAssText(wrapTextLines(cue.text, maxChars));
-    events.push(
-      `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})}${activeWrapped}`
-    );
+    if (!isGradientBase || hasBaseActiveDecoration) {
+      const activeWrapped = escapeAssText(wrapTextLines(cue.text, maxChars));
+      events.push(
+        `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})}${activeWrapped}`
+      );
+    }
 
     if (showPrev && i > 0) {
       const prevText = escapeAssText(wrapTextLines(cues[i - 1].text, Math.round(maxChars * 1.18)));

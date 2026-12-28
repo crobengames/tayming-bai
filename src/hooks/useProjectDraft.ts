@@ -28,6 +28,9 @@ export interface ProjectDraft {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   exportConfig: ExportConfig;
+  audioAssetId?: string;
+  activeProjectId?: string | null;
+  activeProjectName?: string | null;
 }
 
 export interface ClientSettings {
@@ -47,6 +50,9 @@ export const DEFAULT_DRAFT: ProjectDraft = {
   style: DEFAULT_LYRICS_STYLE,
   visualizer: DEFAULT_VISUALIZER_CONFIG,
   exportConfig: DEFAULT_EXPORT_CONFIG,
+  audioAssetId: undefined,
+  activeProjectId: null,
+  activeProjectName: null,
 };
 
 export function loadInitialDraft(): ProjectDraft {
@@ -55,6 +61,8 @@ export function loadInitialDraft(): ProjectDraft {
     if (!raw) return DEFAULT_DRAFT;
     const parsed = JSON.parse(raw) as Partial<ProjectDraft>;
     const legacyFade = parsed.style?.fadeMs;
+    const parsedBg = parsed.background;
+    const parsedLogo = parsed.logo;
     return {
       cues: Array.isArray(parsed.cues) ? parsed.cues : [],
       pastedLyrics: typeof parsed.pastedLyrics === "string" ? parsed.pastedLyrics : "",
@@ -62,19 +70,46 @@ export function loadInitialDraft(): ProjectDraft {
       customLanguage: typeof parsed.customLanguage === "string" ? parsed.customLanguage : "",
       background: {
         ...DEFAULT_BACKGROUND_CONFIG,
-        ...(parsed.background ?? {}),
-        imageAssetId: undefined,
-        mode: parsed.background?.mode === "image" ? "color" : parsed.background?.mode || "color",
+        ...(parsedBg ?? {}),
+        imageAssetId:
+          typeof parsedBg?.imageAssetId === "string" && parsedBg.imageAssetId.trim()
+            ? parsedBg.imageAssetId
+            : undefined,
+        mode:
+          parsedBg?.mode === "image" && parsedBg?.imageAssetId
+            ? "image"
+            : parsedBg?.mode === "image"
+              ? "color"
+              : parsedBg?.mode || "color",
       },
       logo: {
         ...DEFAULT_LOGO_CONFIG,
-        ...(parsed.logo ?? {}),
-        assetId: undefined,
-        enabled: false,
+        ...(parsedLogo ?? {}),
+        assetId:
+          typeof parsedLogo?.assetId === "string" && parsedLogo.assetId.trim()
+            ? parsedLogo.assetId
+            : undefined,
+        enabled: Boolean(parsedLogo?.enabled && parsedLogo?.assetId),
       },
       style: {
         ...DEFAULT_LYRICS_STYLE,
         ...(parsed.style ?? {}),
+        textColorMode: parsed.style?.textColorMode === "gradient" ? "gradient" : "solid",
+        textGradientColors:
+          Array.isArray(parsed.style?.textGradientColors) &&
+          parsed.style.textGradientColors.length >= 2
+            ? parsed.style.textGradientColors
+            : DEFAULT_LYRICS_STYLE.textGradientColors,
+        textGradientDirection:
+          parsed.style?.textGradientDirection === "vertical" ? "vertical" : "horizontal",
+        shadowColor:
+          typeof parsed.style?.shadowColor === "string" && parsed.style.shadowColor.trim()
+            ? parsed.style.shadowColor
+            : DEFAULT_LYRICS_STYLE.shadowColor,
+        shadowDepth:
+          typeof parsed.style?.shadowDepth === "number"
+            ? parsed.style.shadowDepth
+            : DEFAULT_LYRICS_STYLE.shadowDepth,
         transitionEffect: parsed.style?.transitionEffect || "fade",
         transitionMs:
           typeof parsed.style?.transitionMs === "number"
@@ -95,6 +130,18 @@ export function loadInitialDraft(): ProjectDraft {
         ...DEFAULT_EXPORT_CONFIG,
         ...(parsed.exportConfig ?? {}),
       },
+      audioAssetId:
+        typeof parsed.audioAssetId === "string" && parsed.audioAssetId.trim()
+          ? parsed.audioAssetId
+          : undefined,
+      activeProjectId:
+        typeof parsed.activeProjectId === "string" && parsed.activeProjectId.trim()
+          ? parsed.activeProjectId
+          : null,
+      activeProjectName:
+        typeof parsed.activeProjectName === "string" && parsed.activeProjectName.trim()
+          ? parsed.activeProjectName
+          : null,
     };
   } catch {
     return DEFAULT_DRAFT;
@@ -103,13 +150,7 @@ export function loadInitialDraft(): ProjectDraft {
 
 export function saveDraft(draft: ProjectDraft): void {
   try {
-    const { background, logo, ...rest } = draft;
-    const serializable: ProjectDraft = {
-      ...rest,
-      background: { ...background, imageAssetId: undefined },
-      logo: { ...logo, assetId: undefined, enabled: false },
-    };
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(serializable));
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
   } catch {
     // Ignore storage quota errors
   }
@@ -117,8 +158,13 @@ export function saveDraft(draft: ProjectDraft): void {
 
 export function useDebouncedDraftSave(draft: ProjectDraft): void {
   useEffect(() => {
-    const timer = window.setTimeout(() => saveDraft(draft), 450);
-    return () => window.clearTimeout(timer);
+    const timer = window.setTimeout(() => saveDraft(draft), 300);
+    const flush = () => saveDraft(draft);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("beforeunload", flush);
+    };
   }, [draft]);
 }
 
