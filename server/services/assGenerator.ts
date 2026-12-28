@@ -1,5 +1,10 @@
 import type { LyricCue, LyricsStyleConfig, TextAlign } from "../../src/shared/types.js";
 import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
+import {
+  buildLyricWindows,
+  buildScrollSlotTracks,
+  INACTIVE_SCALE,
+} from "../../src/shared/lyricTimeline.js";
 
 /**
  * Converts #RRGGBB and alpha opacity (0..1) into ASS hex color &HAABBGGRR.
@@ -18,13 +23,17 @@ export function hexToAssColor(hex: string, opacity = 1): string {
   const r = full.slice(0, 2).toUpperCase();
   const g = full.slice(2, 4).toUpperCase();
   const b = full.slice(4, 6).toUpperCase();
+  const assAlpha = opacityToAssAlphaHex(opacity);
+
+  return `&H${assAlpha}${b}${g}${r}`;
+}
+
+export function opacityToAssAlphaHex(opacity: number): string {
   const clampedOpacity = Math.max(0, Math.min(1, opacity));
-  const assAlpha = Math.round((1 - clampedOpacity) * 255)
+  return Math.round((1 - clampedOpacity) * 255)
     .toString(16)
     .toUpperCase()
     .padStart(2, "0");
-
-  return `&H${assAlpha}${b}${g}${r}`;
 }
 
 export function formatAssTime(seconds: number): string {
@@ -48,9 +57,9 @@ export function escapeAssText(text: string): string {
 }
 
 function getAlignmentCode(align: TextAlign): number {
-  if (align === "left") return 4; // middle-left anchor at \pos(x,y)
-  if (align === "right") return 6; // middle-right anchor at \pos(x,y)
-  return 5; // middle-center anchor at \pos(x,y)
+  if (align === "left") return 4;
+  if (align === "right") return 6;
+  return 5;
 }
 
 function getAnchorX(width: number, style: LyricsStyleConfig): number {
@@ -78,8 +87,12 @@ function wrapTextLines(text: string, maxCharsPerLine: number): string {
   }
   if (current) lines.push(current);
 
-  // Avoid a tiny orphan word on the second line by balancing into two even halves
-  if (lines.length === 2 && lines[1].split(/\s+/).length === 1 && lines[1].length <= 4 && words.length >= 4) {
+  if (
+    lines.length === 2 &&
+    lines[1].split(/\s+/).length === 1 &&
+    lines[1].length <= 4 &&
+    words.length >= 4
+  ) {
     const totalLen = text.length;
     let bestIdx = 1;
     let bestDiff = Number.POSITIVE_INFINITY;
@@ -110,22 +123,26 @@ export interface AssOptions {
 }
 
 /**
- * Generates an Advanced SubStation Alpha (.ass) subtitle file matched to output dimensions.
+ * Generates an Advanced SubStation Alpha (.ass) subtitle file matched to output dimensions,
+ * supporting Single / Current+Next / 3-Line visibility modes and Fade / Scroll-Up / None transitions.
  */
 export function generateAssSubtitle(opts: AssOptions): string {
   const { style, width, height, offsetMs, maxDurationSec } = opts;
   const cues = applyOffset(sanitizeCues(opts.cues, maxDurationSec), offsetMs, maxDurationSec);
 
-  // Scale font size consistently relative to the short edge (1080p reference)
   const scaleFactor = Math.min(width, height) / 1080;
   const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
-  const dimFontSize = Math.max(12, Math.round(activeFontSize * 0.78));
+  const dimFontSize = Math.max(12, Math.round(activeFontSize * INACTIVE_SCALE));
   const outlinePx = Math.max(0, Number((style.outlineWidth * scaleFactor).toFixed(2)));
   const shadowPx = Math.max(0, Number((style.shadowDepth * scaleFactor).toFixed(2)));
   const boxPadding = Math.max(6, Math.round(activeFontSize * 0.28));
 
+  const inactiveOp = Math.max(0.15, Math.min(0.85, style.inactiveOpacity ?? 0.42));
+  const transitionEffect = style.transitionEffect ?? "fade";
+  const transitionMs = Math.max(0, Math.round(style.transitionMs ?? style.fadeMs ?? 280));
+
   const primaryColor = hexToAssColor(style.textColor, 1);
-  const dimColor = hexToAssColor(style.textColor, 0.42);
+  const dimColor = hexToAssColor(style.textColor, inactiveOp);
   const outlineColor = style.boxEnabled
     ? hexToAssColor(style.boxColor, style.boxOpacity)
     : hexToAssColor(style.outlineColor, 1);
@@ -144,13 +161,9 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const anchorY = Math.round(height * style.y);
   const lineSpacingY = Math.round(activeFontSize * 1.48);
 
-  // Approximate character width for safe wrapping inside maxWidthPct
   const maxWidthPx = width * style.maxWidthPct;
   const approxCharWidth = activeFontSize * 0.49;
   const maxChars = Math.max(14, Math.floor(maxWidthPx / approxCharWidth));
-
-  const fadeMs = Math.max(0, Math.round(style.fadeMs));
-  const fadeTag = fadeMs > 0 ? `\\fad(${fadeMs},${fadeMs})` : "";
 
   const header = [
     "[Script Info]",
@@ -173,6 +186,56 @@ export function generateAssSubtitle(opts: AssOptions): string {
 
   const events: string[] = [];
 
+  if (transitionEffect === "scroll") {
+    const windows = buildLyricWindows(cues);
+    const tracks = buildScrollSlotTracks(
+      windows,
+      style.displayMode,
+      transitionMs,
+      inactiveOp
+    );
+
+    for (const tr of tracks) {
+      const start = formatAssTime(tr.startSec);
+      const end = formatAssTime(tr.endSec);
+      const animMs = Math.max(1, Math.round(tr.animDurSec * 1000));
+      const y1 = Math.max(16, Math.min(height - 16, Math.round(anchorY + tr.fromSlot * lineSpacingY)));
+      const y2 = Math.max(16, Math.min(height - 16, Math.round(anchorY + tr.toSlot * lineSpacingY)));
+
+      const scale1 = Math.round(tr.fromScale * 100);
+      const scale2 = Math.round(tr.toScale * 100);
+      const alpha1 = opacityToAssAlphaHex(tr.fromOpacity);
+      const alpha2 = opacityToAssAlphaHex(tr.toOpacity);
+
+      const fadeInMs = Math.round(tr.fadeInSec * 1000);
+      const fadeOutMs = Math.round(tr.fadeOutSec * 1000);
+      const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
+
+      const layer = tr.role === "active" ? 2 : tr.role === "context" ? 1 : 0;
+      const charBudget = tr.role === "active" ? maxChars : Math.round(maxChars * 1.18);
+      const wrapped = escapeAssText(wrapTextLines(tr.text, charBudget));
+
+      const moveTag =
+        y1 === y2 ? `\\pos(${anchorX},${y2})` : `\\move(${anchorX},${y1},${anchorX},${y2},0,${animMs})`;
+
+      const transformTag =
+        scale1 === scale2 && alpha1 === alpha2
+          ? `\\fscx${scale2}\\fscy${scale2}\\alpha&H${alpha2}&`
+          : `\\fscx${scale1}\\fscy${scale1}\\alpha&H${alpha1}&\\t(0,${animMs},\\fscx${scale2}\\fscy${scale2}\\alpha&H${alpha2}&)`;
+
+      events.push(
+        `Dialogue: ${layer},${start},${end},Active,,0,0,0,,{${fadTag}${moveTag}${transformTag}}${wrapped}`
+      );
+    }
+
+    return `${header.join("\n")}\n${events.join("\n")}\n`;
+  }
+
+  // Fade or None mode
+  const fadeTag = transitionEffect === "fade" && transitionMs > 0 ? `\\fad(${transitionMs},${transitionMs})` : "";
+  const showPrev = style.displayMode === "three-line";
+  const showNext = style.displayMode === "current-next" || style.displayMode === "three-line";
+
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i];
     const start = formatAssTime(cue.startSec);
@@ -183,21 +246,19 @@ export function generateAssSubtitle(opts: AssOptions): string {
       `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})}${activeWrapped}`
     );
 
-    if (style.displayMode === "three-line") {
-      if (i > 0) {
-        const prevText = escapeAssText(wrapTextLines(cues[i - 1].text, Math.round(maxChars * 1.18)));
-        const prevY = Math.max(Math.round(dimFontSize), anchorY - lineSpacingY);
-        events.push(
-          `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${prevY})}${prevText}`
-        );
-      }
-      if (i < cues.length - 1) {
-        const nextText = escapeAssText(wrapTextLines(cues[i + 1].text, Math.round(maxChars * 1.18)));
-        const nextY = Math.min(height - Math.round(dimFontSize), anchorY + lineSpacingY);
-        events.push(
-          `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${nextY})}${nextText}`
-        );
-      }
+    if (showPrev && i > 0) {
+      const prevText = escapeAssText(wrapTextLines(cues[i - 1].text, Math.round(maxChars * 1.18)));
+      const prevY = Math.max(Math.round(dimFontSize), anchorY - lineSpacingY);
+      events.push(
+        `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${prevY})}${prevText}`
+      );
+    }
+    if (showNext && i < cues.length - 1) {
+      const nextText = escapeAssText(wrapTextLines(cues[i + 1].text, Math.round(maxChars * 1.18)));
+      const nextY = Math.min(height - Math.round(dimFontSize), anchorY + lineSpacingY);
+      events.push(
+        `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${nextY})}${nextText}`
+      );
     }
   }
 

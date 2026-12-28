@@ -3,12 +3,15 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type {
-  BackgroundConfig,
-  ExportConfig,
-  LogoConfig,
-  LyricCue,
-  LyricsStyleConfig,
+import {
+  MAX_VISUALIZER_GRADIENT_COLORS,
+  type BackgroundConfig,
+  type ExportConfig,
+  type LogoConfig,
+  type LyricCue,
+  type LyricsStyleConfig,
+  type VisualizerConfig,
+  type VisualizerGradientDirection,
 } from "../../src/shared/types.js";
 import { getOutputDimensions } from "../../src/shared/subtitles.js";
 import { generateAssSubtitle } from "./assGenerator.js";
@@ -23,6 +26,7 @@ export interface ExportJobParams {
   background: BackgroundConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
+  visualizer?: VisualizerConfig;
   exportConfig: ExportConfig;
   cues: LyricCue[];
 }
@@ -52,12 +56,114 @@ function sanitizeHexColor(hex: string): string {
   return `0x${valid.toUpperCase()}`;
 }
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const cleaned = (hex || "#ffffff").trim().replace(/^#/, "");
+  const full =
+    cleaned.length === 3
+      ? cleaned
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : cleaned.padEnd(6, "0").slice(0, 6);
+  const r = Number.parseInt(full.slice(0, 2), 16);
+  const g = Number.parseInt(full.slice(2, 4), 16);
+  const b = Number.parseInt(full.slice(4, 6), 16);
+  return [
+    Number.isFinite(r) ? r : 255,
+    Number.isFinite(g) ? g : 255,
+    Number.isFinite(b) ? b : 255,
+  ];
+}
+
+function interpolateStops(stops: Array<[number, number, number]>, t: number): [number, number, number] {
+  if (stops.length === 0) return [255, 255, 255];
+  if (stops.length === 1) return stops[0];
+
+  const clamped = Math.max(0, Math.min(1, t));
+  const scaled = clamped * (stops.length - 1);
+  const idx = Math.min(stops.length - 2, Math.floor(scaled));
+  const frac = scaled - idx;
+  const a = stops[idx];
+  const b = stops[idx + 1];
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * frac),
+    Math.round(a[1] + (b[1] - a[1]) * frac),
+    Math.round(a[2] + (b[2] - a[2]) * frac),
+  ];
+}
+
+/**
+ * Generates a binary P6 PPM gradient image for FFmpeg alphamerge compositing
+ * with zero external native image libraries (supports 1..8 hex color stops).
+ */
+export function generateGradientPpmBuffer(
+  width: number,
+  height: number,
+  colors: string[],
+  direction: VisualizerGradientDirection = "horizontal"
+): Buffer {
+  const safeW = Math.max(2, Math.round(width));
+  const safeH = Math.max(2, Math.round(height));
+  const capped = (colors.length > 0 ? colors : ["#3771c8", "#00aa00", "#ff6600"]).slice(
+    0,
+    MAX_VISUALIZER_GRADIENT_COLORS
+  );
+  const stops = capped.map(parseHexRgb);
+
+  const header = Buffer.from(`P6\n${safeW} ${safeH}\n255\n`, "ascii");
+  const pixels = Buffer.allocUnsafe(safeW * safeH * 3);
+
+  if (direction === "vertical") {
+    for (let y = 0; y < safeH; y++) {
+      const t = safeH > 1 ? y / (safeH - 1) : 0;
+      const [r, g, b] = interpolateStops(stops, t);
+      const rowOffset = y * safeW * 3;
+      for (let x = 0; x < safeW; x++) {
+        const p = rowOffset + x * 3;
+        pixels[p] = r;
+        pixels[p + 1] = g;
+        pixels[p + 2] = b;
+      }
+    }
+  } else {
+    const firstRow = Buffer.allocUnsafe(safeW * 3);
+    for (let x = 0; x < safeW; x++) {
+      const t = safeW > 1 ? x / (safeW - 1) : 0;
+      const [r, g, b] = interpolateStops(stops, t);
+      const p = x * 3;
+      firstRow[p] = r;
+      firstRow[p + 1] = g;
+      firstRow[p + 2] = b;
+    }
+    for (let y = 0; y < safeH; y++) {
+      firstRow.copy(pixels, y * safeW * 3);
+    }
+  }
+
+  return Buffer.concat([header, pixels]);
+}
+
+function roundEven(val: number, min = 32): number {
+  const rounded = Math.max(min, Math.round(val));
+  return rounded % 2 === 0 ? rounded : rounded + 1;
+}
+
 function sanitizeFileName(name: string): string {
   const base = (name || "tayming-bai-video")
     .replace(/\.mp4$/i, "")
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
     .trim();
   return `${base || "tayming-bai-video"}.mp4`;
+}
+
+export function getVisualizerPixelSize(
+  videoWidth: number,
+  videoHeight: number,
+  visualizer: VisualizerConfig
+): { vw: number; vh: number } {
+  const vw = Math.min(videoWidth, roundEven(videoWidth * Math.max(0.15, Math.min(0.95, visualizer.widthPct)), 64));
+  const vh = Math.min(videoHeight, roundEven(videoHeight * Math.max(0.04, Math.min(0.4, visualizer.heightPct)), 24));
+  return { vw, vh };
 }
 
 export interface FilterGraphResult {
@@ -74,22 +180,26 @@ export function buildFfmpegArgs(params: {
   audioPath: string;
   backgroundImagePath?: string;
   logoImagePath?: string;
+  visualizerGradientFileName?: string;
   assFileName: string;
   outputFileName: string;
   durationSec: number;
   background: BackgroundConfig;
   logo: LogoConfig;
+  visualizer?: VisualizerConfig;
   exportConfig: ExportConfig;
 }): FilterGraphResult {
   const {
     audioPath,
     backgroundImagePath,
     logoImagePath,
+    visualizerGradientFileName,
     assFileName,
     outputFileName,
     durationSec,
     background,
     logo,
+    visualizer,
     exportConfig,
   } = params;
 
@@ -100,11 +210,18 @@ export function buildFfmpegArgs(params: {
 
   const hasBgImage = background.mode === "image" && Boolean(backgroundImagePath);
   const hasLogo = logo.enabled && Boolean(logoImagePath);
+  const hasVisualizer = Boolean(visualizer?.enabled);
+  const useVizGradient =
+    hasVisualizer &&
+    visualizer?.colorMode === "gradient" &&
+    (visualizer.gradientColors?.length ?? 0) >= 2 &&
+    Boolean(visualizerGradientFileName);
 
   const inputArgs: string[] = ["-y", "-i", audioPath];
   let nextInputIdx = 1;
   let bgInputIdx = -1;
   let logoInputIdx = -1;
+  let vizGradInputIdx = -1;
 
   if (hasBgImage && backgroundImagePath) {
     bgInputIdx = nextInputIdx++;
@@ -114,13 +231,19 @@ export function buildFfmpegArgs(params: {
     logoInputIdx = nextInputIdx++;
     inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", logoImagePath);
   }
+  if (useVizGradient && visualizerGradientFileName) {
+    vizGradInputIdx = nextInputIdx++;
+    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", visualizerGradientFileName);
+  }
 
   const filters: string[] = [];
   let currentLabel = "bg";
 
   // 1. Background layer
   if (!hasBgImage) {
-    filters.push(`color=c=${bgHex}:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p[bg]`);
+    filters.push(
+      `color=c=${bgHex}:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p[bg]`
+    );
   } else if (background.fit === "contain") {
     filters.push(
       `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
@@ -134,21 +257,20 @@ export function buildFfmpegArgs(params: {
       `[bgblur][bgfg]overlay=(W-w)/2:(H-h)/2,trim=duration=${safeDuration.toFixed(3)},format=yuv420p[bg]`
     );
   } else {
-    // cover (default)
     filters.push(
       `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
         `crop=${width}:${height},setsar=1,trim=duration=${safeDuration.toFixed(3)},format=yuv420p[bg]`
     );
   }
 
-  // 2. Optional dim overlay (only if background image + dimOpacity > 0)
+  // 2. Optional dim overlay
   if (hasBgImage && background.dimOpacity > 0) {
     const dim = Math.max(0, Math.min(0.95, background.dimOpacity)).toFixed(3);
     filters.push(`[${currentLabel}]drawbox=x=0:y=0:w=iw:h=ih:color=black@${dim}:t=fill[bgdim]`);
     currentLabel = "bgdim";
   }
 
-  // 3. Optional logo overlay (omitted completely when not enabled/provided)
+  // 3. Optional logo overlay
   if (hasLogo) {
     const logoWidth = Math.max(24, Math.round(width * Math.max(0.03, Math.min(0.6, logo.widthPct))));
     const opacity = Math.max(0.05, Math.min(1, logo.opacity)).toFixed(3);
@@ -162,7 +284,42 @@ export function buildFfmpegArgs(params: {
     currentLabel = "withlogo";
   }
 
-  // 4. Lyrics subtitle burn-in via relative ASS filename inside job cwd
+  // 4. Optional Audio Visualizer (underneath lyrics so text stays crisp on top)
+  if (hasVisualizer && visualizer) {
+    const { vw, vh } = getVisualizerPixelSize(width, height, visualizer);
+    const vizOpacity = Math.max(0.05, Math.min(1, visualizer.opacity)).toFixed(3);
+    const vxPct = Math.max(0, Math.min(1, visualizer.x)).toFixed(4);
+    const vyPct = Math.max(0, Math.min(1, visualizer.y)).toFixed(4);
+
+    if (visualizer.style === "wave") {
+      filters.push(
+        `[0:a:0]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizmask]`
+      );
+    } else if (visualizer.style === "line") {
+      filters.push(
+        `[0:a:0]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizmask]`
+      );
+    } else {
+      filters.push(
+        `[0:a:0]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizmask]`
+      );
+    }
+
+    if (useVizGradient) {
+      filters.push(`[${vizGradInputIdx}:v]trim=duration=${safeDuration.toFixed(3)},format=rgba[vizfill]`);
+    } else {
+      const vizHex = sanitizeHexColor(visualizer.color);
+      filters.push(`color=c=${vizHex}:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=rgba[vizfill]`);
+    }
+
+    filters.push(
+      `[vizfill][vizmask]alphamerge,colorchannelmixer=aa=${vizOpacity}[viz]`,
+      `[${currentLabel}][viz]overlay=x=W*${vxPct}-w/2:y=H*${vyPct}-h/2:shortest=1[withviz]`
+    );
+    currentLabel = "withviz";
+  }
+
+  // 5. Lyrics subtitle burn-in via relative ASS filename inside job cwd
   filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
   const filterComplex = filters.join(";");
 
@@ -209,12 +366,10 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     params.exportConfig.resolution,
     params.exportConfig.aspectRatio
   );
-  const durationSec = params.audio.durationSec && params.audio.durationSec > 0
-    ? params.audio.durationSec
-    : Math.max(
-        5,
-        params.cues.reduce((max, c) => Math.max(max, c.endSec), 0) + 1
-      );
+  const durationSec =
+    params.audio.durationSec && params.audio.durationSec > 0
+      ? params.audio.durationSec
+      : Math.max(5, params.cues.reduce((max, c) => Math.max(max, c.endSec), 0) + 1);
 
   const assFileName = "subtitles.ass";
   const outputFileName = "output.mp4";
@@ -229,15 +384,34 @@ export function startExportJob(params: ExportJobParams): ExportJob {
   });
   writeFileSync(path.join(jobDir, assFileName), assContent, "utf8");
 
+  let visualizerGradientFileName: string | undefined;
+  if (
+    params.visualizer?.enabled &&
+    params.visualizer.colorMode === "gradient" &&
+    (params.visualizer.gradientColors?.length ?? 0) >= 2
+  ) {
+    const { vw, vh } = getVisualizerPixelSize(width, height, params.visualizer);
+    visualizerGradientFileName = "visualizer_gradient.ppm";
+    const ppmBuf = generateGradientPpmBuffer(
+      vw,
+      vh,
+      params.visualizer.gradientColors,
+      params.visualizer.gradientDirection
+    );
+    writeFileSync(path.join(jobDir, visualizerGradientFileName), ppmBuf);
+  }
+
   const { args } = buildFfmpegArgs({
     audioPath: params.audio.filePath,
     backgroundImagePath: params.backgroundImage?.filePath,
     logoImagePath: params.logoImage?.filePath,
+    visualizerGradientFileName,
     assFileName,
     outputFileName,
     durationSec,
     background: params.background,
     logo: params.logo,
+    visualizer: params.visualizer,
     exportConfig: params.exportConfig,
   });
 
