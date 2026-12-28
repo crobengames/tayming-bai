@@ -24,7 +24,7 @@ describe("assGenerator", () => {
         { id: "1", startSec: 2, endSec: 5, text: "First line" },
         { id: "2", startSec: 6, endSec: 9, text: "Second line" },
       ],
-      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "single", fadeMs: 150 },
+      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "single", transitionEffect: "fade", transitionMs: 150, fadeMs: 150 },
       width: 1920,
       height: 1080,
       offsetMs: 0,
@@ -43,7 +43,7 @@ describe("assGenerator", () => {
         { id: "2", startSec: 6, endSec: 9, text: "Line Two" },
         { id: "3", startSec: 10, endSec: 13, text: "Line Three" },
       ],
-      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "three-line" },
+      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "three-line", transitionEffect: "fade" },
       width: 1080,
       height: 1920,
       offsetMs: 500,
@@ -52,5 +52,45 @@ describe("assGenerator", () => {
     expect(ass.match(/^Dialogue:/gm)).toHaveLength(7);
     expect(ass).toContain(",Context,");
     expect(ass).toContain("0:00:02.50,0:00:05.50");
+  });
+
+  it("generates current-next ASS events without previous lines", () => {
+    const ass = generateAssSubtitle({
+      cues: [
+        { id: "1", startSec: 1, endSec: 3, text: "Line One" },
+        { id: "2", startSec: 3.5, endSec: 6, text: "Line Two" },
+        { id: "3", startSec: 6.5, endSec: 9, text: "Line Three" },
+      ],
+      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "current-next", transitionEffect: "none" },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    // Cue 1: Active + Next (2), Cue 2: Active + Next (2), Cue 3: Active only (1) = 5 events
+    expect(ass.match(/^Dialogue:/gm)).toHaveLength(5);
+    expect(ass).not.toContain("\\fad(");
+    expect(ass).not.toContain("\\move(");
+  });
+
+  it("generates scroll-up ASS events using \\move and \\t scale/alpha tags", () => {
+    const ass = generateAssSubtitle({
+      cues: [
+        { id: "1", startSec: 1, endSec: 3, text: "Line One" },
+        { id: "2", startSec: 3.5, endSec: 6, text: "Line Two" },
+      ],
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        displayMode: "three-line",
+        transitionEffect: "scroll",
+        transitionMs: 300,
+        inactiveOpacity: 0.5,
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    expect(ass).toContain("\\move(");
+    expect(ass).toContain("\\t(0,300,");
+    expect(ass).toContain("\\fscx100\\fscy100");
   });
 });

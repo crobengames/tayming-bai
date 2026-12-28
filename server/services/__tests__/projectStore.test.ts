@@ -1,0 +1,122 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_EXPORT_CONFIG,
+  DEFAULT_LOGO_CONFIG,
+  DEFAULT_LYRICS_STYLE,
+  DEFAULT_VISUALIZER_CONFIG,
+} from "../../../src/shared/types.js";
+import { registerUploadedAsset } from "../mediaStore.js";
+import {
+  deleteProject,
+  duplicateProject,
+  listProjects,
+  loadProject,
+  saveProject,
+} from "../projectStore.js";
+
+const TEST_ROOT = path.resolve(process.cwd(), "server", "tmp", "test-projects-suite");
+const TEST_FIXTURE_DIR = path.resolve(process.cwd(), "server", "tmp", "test-project-fixtures");
+
+describe("projectStore", () => {
+  beforeAll(() => {
+    rmSync(TEST_ROOT, { recursive: true, force: true });
+    rmSync(TEST_FIXTURE_DIR, { recursive: true, force: true });
+    mkdirSync(TEST_ROOT, { recursive: true });
+    mkdirSync(TEST_FIXTURE_DIR, { recursive: true });
+    process.env.TAYMING_PROJECTS_DIR = TEST_ROOT;
+  });
+
+  afterAll(() => {
+    delete process.env.TAYMING_PROJECTS_DIR;
+    rmSync(TEST_ROOT, { recursive: true, force: true });
+    rmSync(TEST_FIXTURE_DIR, { recursive: true, force: true });
+  });
+
+  it("saves, lists, loads, updates, duplicates, and deletes projects with bundled media", async () => {
+    const fakeAudioPath = path.join(TEST_FIXTURE_DIR, "song.mp3");
+    writeFileSync(fakeAudioPath, Buffer.from("FAKE_MP3_DATA"));
+
+    const uploadedAudio = await registerUploadedAsset(
+      {
+        path: fakeAudioPath,
+        originalname: "Ikaw Gihapon.mp3",
+        mimetype: "audio/mpeg",
+        size: 13,
+      } as Express.Multer.File,
+      "audio"
+    );
+
+    const saved = await saveProject({
+      name: "Ikaw Gihapon Lyric Video",
+      languageCode: "ceb",
+      customLanguage: "",
+      pastedLyrics: "Sa matag adlaw",
+      cues: [{ id: "c1", startSec: 1.5, endSec: 4.2, text: "Sa matag adlaw" }],
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      style: { ...DEFAULT_LYRICS_STYLE, transitionEffect: "scroll" },
+      visualizer: {
+        ...DEFAULT_VISUALIZER_CONFIG,
+        gradientColors: ["#3771c8", "#00aa00", "#ff6600", "#ffffff"],
+      },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+      audioAssetId: uploadedAudio.id,
+    });
+
+    expect(saved.project.name).toBe("Ikaw Gihapon Lyric Video");
+    expect(saved.audioAsset?.originalName).toBe("Ikaw Gihapon.mp3");
+    expect(saved.project.style.transitionEffect).toBe("scroll");
+    expect(saved.project.visualizer.gradientColors).toHaveLength(4);
+
+    // List projects
+    const list = listProjects();
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe(saved.project.id);
+    expect(list[0].cueCount).toBe(1);
+
+    // Load project back
+    const loaded = await loadProject(saved.project.id);
+    expect(loaded.project.cues[0].text).toBe("Sa matag adlaw");
+    expect(loaded.audioAsset?.url).toMatch(/^\/api\/media\//);
+
+    // Update existing project
+    const updated = await saveProject(
+      {
+        name: "Ikaw Gihapon v2",
+        languageCode: "ceb",
+        customLanguage: "",
+        pastedLyrics: "Sa matag adlaw",
+        cues: [{ id: "c1", startSec: 1.8, endSec: 4.5, text: "Sa matag adlaw (edited)" }],
+        background: DEFAULT_BACKGROUND_CONFIG,
+        logo: DEFAULT_LOGO_CONFIG,
+        style: loaded.project.style,
+        visualizer: loaded.project.visualizer,
+        exportConfig: DEFAULT_EXPORT_CONFIG,
+        audioAssetId: loaded.audioAsset?.id,
+      },
+      saved.project.id
+    );
+    expect(updated.project.name).toBe("Ikaw Gihapon v2");
+    expect(updated.project.cues[0].text).toBe("Sa matag adlaw (edited)");
+
+    // Duplicate project
+    const copy = await duplicateProject(saved.project.id, "Ikaw Gihapon Copy");
+    expect(copy.project.id).not.toBe(saved.project.id);
+    expect(copy.project.name).toBe("Ikaw Gihapon Copy");
+    expect(listProjects()).toHaveLength(2);
+
+    // Delete both
+    expect(deleteProject(saved.project.id)).toBe(true);
+    expect(deleteProject(copy.project.id)).toBe(true);
+    expect(listProjects()).toHaveLength(0);
+    expect(existsSync(path.join(TEST_ROOT, saved.project.id))).toBe(false);
+  });
+
+  it("rejects invalid / path-traversal project IDs", async () => {
+    await expect(loadProject("../secret")).rejects.toThrow("Invalid project ID.");
+    expect(() => deleteProject("bad/id")).toThrow("Invalid project ID.");
+  });
+});

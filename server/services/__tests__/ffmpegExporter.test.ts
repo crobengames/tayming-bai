@@ -3,11 +3,12 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
+  DEFAULT_VISUALIZER_CONFIG,
 } from "../../../src/shared/types.js";
-import { buildFfmpegArgs } from "../ffmpegExporter.js";
+import { buildFfmpegArgs, generateGradientPpmBuffer } from "../ffmpegExporter.js";
 
 describe("buildFfmpegArgs", () => {
-  it("builds black solid background with NO logo filter when logo is disabled", () => {
+  it("builds black solid background with NO logo or visualizer filter when both are disabled", () => {
     const res = buildFfmpegArgs({
       audioPath: "song.mp3",
       assFileName: "subtitles.ass",
@@ -15,10 +16,12 @@ describe("buildFfmpegArgs", () => {
       durationSec: 120,
       background: DEFAULT_BACKGROUND_CONFIG,
       logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
       exportConfig: DEFAULT_EXPORT_CONFIG,
     });
     expect(res.filterComplex).toContain("color=c=0x000000:s=1920x1080:r=30:d=120.000");
     expect(res.filterComplex).not.toContain("[logo]");
+    expect(res.filterComplex).not.toContain("[viz]");
     expect(res.filterComplex).not.toContain("drawbox");
     expect(res.filterComplex).toContain("[bg]ass=subtitles.ass[vout]");
     expect(res.args).toContain("0:a:0"); // Explicitly maps audio, ignoring embedded mjpeg cover art
@@ -45,6 +48,7 @@ describe("buildFfmpegArgs", () => {
         widthPct: 0.12,
         opacity: 0.9,
       },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
       exportConfig: {
         resolution: "720p",
         aspectRatio: "9:16",
@@ -78,5 +82,86 @@ describe("buildFfmpegArgs", () => {
     });
     expect(res.filterComplex).toContain("force_original_aspect_ratio=decrease");
     expect(res.filterComplex).toContain("color=0x3771C8");
+  });
+
+  it("adds showfreqs bars + alphamerge gradient visualizer underneath lyrics", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      visualizerGradientFileName: "visualizer_gradient.ppm",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 60,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: DEFAULT_VISUALIZER_CONFIG,
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(res.args).toContain("visualizer_gradient.ppm");
+    expect(res.filterComplex).toContain("showfreqs=");
+    expect(res.filterComplex).toContain("alphamerge");
+    expect(res.filterComplex).toContain("[withviz]ass=subtitles.ass[vout]");
+  });
+
+  it("supports showwaves wave and line styles with solid color fill", () => {
+    const wave = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 45,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, style: "wave", colorMode: "solid", color: "#00aa00" },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(wave.filterComplex).toContain("showwaves=");
+    expect(wave.filterComplex).toContain("mode=cline");
+    expect(wave.filterComplex).toContain("color=c=0x00AA00");
+
+    const line = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 45,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, style: "line", colorMode: "solid" },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(line.filterComplex).toContain("mode=p2p");
+  });
+});
+
+describe("generateGradientPpmBuffer", () => {
+  it("generates valid P6 PPM gradient buffers up to 8 color stops", () => {
+    const colors = [
+      "#ff0000",
+      "#ff7700",
+      "#ffff00",
+      "#00ff00",
+      "#00ffff",
+      "#0000ff",
+      "#8800ff",
+      "#ff00ff",
+      "#111111", // 9th color should be capped at 8
+    ];
+    const buf = generateGradientPpmBuffer(16, 4, colors, "horizontal");
+    const header = "P6\n16 4\n255\n";
+    expect(buf.subarray(0, header.length).toString("ascii")).toBe(header);
+    expect(buf.length).toBe(header.length + 16 * 4 * 3);
+
+    // First pixel is #ff0000, last pixel in row is 8th stop (#ff00ff), not 9th
+    const dataOffset = header.length;
+    expect([buf[dataOffset], buf[dataOffset + 1], buf[dataOffset + 2]]).toEqual([255, 0, 0]);
+    const lastPixel = dataOffset + 15 * 3;
+    expect([buf[lastPixel], buf[lastPixel + 1], buf[lastPixel + 2]]).toEqual([255, 0, 255]);
+  });
+
+  it("supports vertical gradient direction", () => {
+    const buf = generateGradientPpmBuffer(4, 3, ["#000000", "#ffffff"], "vertical");
+    const headerLen = "P6\n4 3\n255\n".length;
+    // Top row is black (0,0,0), middle row is ~128, bottom row is white (255,255,255)
+    expect(buf[headerLen]).toBe(0);
+    const bottomRow = headerLen + 2 * 4 * 3;
+    expect(buf[bottomRow]).toBe(255);
   });
 });
