@@ -10,6 +10,7 @@ const TMP_MEDIA_DIR = path.resolve(process.cwd(), "server", "tmp", "media");
 export interface StoredAsset extends MediaAsset {
   filePath: string;
   createdAt: number;
+  ownedByTemp: boolean;
 }
 
 const assets = new Map<string, StoredAsset>();
@@ -149,6 +150,38 @@ export async function registerUploadedAsset(
     url: `/api/media/${id}`,
     filePath: file.path,
     createdAt: Date.now(),
+    ownedByTemp: true,
+    ...info,
+  };
+  assets.set(id, asset);
+  return asset;
+}
+
+export async function registerExistingFile(params: {
+  filePath: string;
+  originalName: string;
+  mimeType?: string;
+  kind: "audio" | "image" | "logo";
+  existingInfo?: ProbeInfo;
+}): Promise<StoredAsset> {
+  const id = randomUUID();
+  const stat = statSync(params.filePath);
+  const info =
+    params.existingInfo &&
+    (params.existingInfo.durationSec !== undefined || params.existingInfo.width !== undefined)
+      ? params.existingInfo
+      : await probeMedia(params.filePath, params.kind);
+  const mimeType = normalizeMimeType(params.originalName, params.mimeType || "", params.kind);
+  const asset: StoredAsset = {
+    id,
+    originalName: params.originalName,
+    mimeType,
+    sizeBytes: stat.size,
+    kind: params.kind,
+    url: `/api/media/${id}`,
+    filePath: params.filePath,
+    createdAt: Date.now(),
+    ownedByTemp: false,
     ...info,
   };
   assets.set(id, asset);
@@ -166,16 +199,18 @@ export function deleteAsset(id: string): boolean {
   const asset = assets.get(id);
   if (!asset) return false;
   assets.delete(id);
-  try {
-    if (existsSync(asset.filePath)) unlinkSync(asset.filePath);
-  } catch {
-    // Ignore cleanup errors
+  if (asset.ownedByTemp) {
+    try {
+      if (existsSync(asset.filePath)) unlinkSync(asset.filePath);
+    } catch {
+      // Ignore cleanup errors
+    }
   }
   return true;
 }
 
 export function toPublicAsset(asset: StoredAsset): MediaAsset {
-  const { filePath: _filePath, createdAt: _createdAt, ...pub } = asset;
+  const { filePath: _filePath, createdAt: _createdAt, ownedByTemp: _ownedByTemp, ...pub } = asset;
   return pub;
 }
 

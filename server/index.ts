@@ -15,6 +15,8 @@ import type {
   LyricCue,
   LyricJobProgress,
   LyricsStyleConfig,
+  SaveProjectPayload,
+  VisualizerConfig,
 } from "../src/shared/types.js";
 import { LANGUAGE_OPTIONS } from "../src/shared/types.js";
 import {
@@ -33,6 +35,13 @@ import {
   getExportJob,
   startExportJob,
 } from "./services/ffmpegExporter.js";
+import {
+  deleteProject,
+  duplicateProject,
+  listProjects,
+  loadProject,
+  saveProject,
+} from "./services/projectStore.js";
 
 const app = express();
 const PORT = Number.parseInt(process.env.PORT || "3001", 10);
@@ -334,6 +343,65 @@ async function handleLyricsRequest(req: express.Request, res: express.Response, 
 app.post("/api/lyrics/generate", (req, res) => handleLyricsRequest(req, res, "generate"));
 app.post("/api/lyrics/align", (req, res) => handleLyricsRequest(req, res, "align"));
 
+app.get("/api/projects", (_req, res) => {
+  try {
+    res.json({ projects: listProjects() });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to list projects." });
+  }
+});
+
+app.get("/api/projects/:id", async (req, res) => {
+  try {
+    const loaded = await loadProject(req.params.id);
+    res.json(loaded);
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to load project.";
+    res.status(msg.includes("Invalid") ? 400 : 404).json({ error: msg });
+  }
+});
+
+app.post("/api/projects", async (req, res) => {
+  try {
+    const payload = req.body as SaveProjectPayload;
+    const loaded = await saveProject(payload);
+    res.json(loaded);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Failed to save project." });
+  }
+});
+
+app.put("/api/projects/:id", async (req, res) => {
+  try {
+    const payload = req.body as SaveProjectPayload;
+    const loaded = await saveProject(payload, req.params.id);
+    res.json(loaded);
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to update project.";
+    res.status(msg.includes("not found") ? 404 : 400).json({ error: msg });
+  }
+});
+
+app.post("/api/projects/:id/duplicate", async (req, res) => {
+  try {
+    const newName = typeof req.body?.name === "string" ? req.body.name : undefined;
+    const loaded = await duplicateProject(req.params.id, newName);
+    res.json(loaded);
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to duplicate project.";
+    res.status(msg.includes("Invalid") ? 400 : 404).json({ error: msg });
+  }
+});
+
+app.delete("/api/projects/:id", (req, res) => {
+  try {
+    const deleted = deleteProject(req.params.id);
+    res.json({ deleted });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Failed to delete project." });
+  }
+});
+
 app.post("/api/export", (req, res) => {
   try {
     const {
@@ -341,6 +409,7 @@ app.post("/api/export", (req, res) => {
       background,
       logo,
       style,
+      visualizer,
       exportConfig,
       cues,
     } = req.body as {
@@ -348,6 +417,7 @@ app.post("/api/export", (req, res) => {
       background: BackgroundConfig;
       logo: LogoConfig;
       style: LyricsStyleConfig;
+      visualizer?: VisualizerConfig;
       exportConfig: ExportConfig;
       cues: LyricCue[];
     };
@@ -369,6 +439,7 @@ app.post("/api/export", (req, res) => {
       background,
       logo,
       style,
+      visualizer,
       exportConfig,
       cues: Array.isArray(cues) ? cues : [],
     });

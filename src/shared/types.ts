@@ -1,9 +1,14 @@
 export type AspectRatio = "16:9" | "9:16";
 export type VideoResolution = "720p" | "1080p";
-export type DisplayMode = "single" | "three-line";
+export type DisplayMode = "single" | "current-next" | "three-line";
+export type TransitionEffect = "fade" | "scroll" | "none";
 export type BackgroundFit = "cover" | "contain" | "blur-fill";
 export type TextAlign = "left" | "center" | "right";
 export type AlignmentSpeed = "fast" | "balanced" | "accurate";
+export type VisualizerStyle = "bars" | "wave" | "line";
+export type VisualizerGradientDirection = "horizontal" | "vertical";
+
+export const MAX_VISUALIZER_GRADIENT_COLORS = 8;
 
 export const FALLBACK_MODEL_CHAIN = [
   "gemini-helium",
@@ -77,6 +82,9 @@ export interface LogoConfig {
 
 export interface LyricsStyleConfig {
   displayMode: DisplayMode;
+  transitionEffect: TransitionEffect;
+  transitionMs: number; // 100..600
+  inactiveOpacity: number; // 0.2..0.75
   x: number; // normalized 0..1 (center anchor)
   y: number; // normalized 0..1 (center anchor)
   maxWidthPct: number; // 0.3..0.95
@@ -91,7 +99,21 @@ export interface LyricsStyleConfig {
   boxEnabled: boolean;
   boxColor: string;
   boxOpacity: number; // 0..1
-  fadeMs: number; // 0..600
+  fadeMs: number; // kept in sync with transitionMs for backwards compatibility
+}
+
+export interface VisualizerConfig {
+  enabled: boolean;
+  style: VisualizerStyle;
+  x: number; // normalized 0..1 (center anchor)
+  y: number; // normalized 0..1 (center anchor)
+  widthPct: number; // 0.2..0.95 fraction of video width
+  heightPct: number; // 0.05..0.35 fraction of video height
+  color: string; // solid color
+  colorMode: "solid" | "gradient";
+  gradientColors: string[]; // 2..8 hex colors
+  gradientDirection: VisualizerGradientDirection;
+  opacity: number; // 0.1..1
 }
 
 export interface ExportConfig {
@@ -100,6 +122,70 @@ export interface ExportConfig {
   fps: 30;
   offsetMs: number;
   outputName: string;
+}
+
+export interface SavedMediaMeta {
+  fileName: string; // relative filename inside project media/
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec?: number;
+  sampleRate?: number;
+  channels?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface ProjectData {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  languageCode: string;
+  customLanguage: string;
+  pastedLyrics: string;
+  cues: LyricCue[];
+  background: Omit<BackgroundConfig, "imageAssetId">;
+  logo: Omit<LogoConfig, "assetId">;
+  style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
+  exportConfig: ExportConfig;
+  media: {
+    audio?: SavedMediaMeta;
+    backgroundImage?: SavedMediaMeta;
+    logoImage?: SavedMediaMeta;
+  };
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  cueCount: number;
+  audioName?: string;
+  resolution: VideoResolution;
+  aspectRatio: AspectRatio;
+}
+
+export interface SaveProjectPayload {
+  name: string;
+  languageCode: string;
+  customLanguage: string;
+  pastedLyrics: string;
+  cues: LyricCue[];
+  background: BackgroundConfig;
+  logo: LogoConfig;
+  style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
+  exportConfig: ExportConfig;
+  audioAssetId?: string;
+}
+
+export interface LoadedProjectResponse {
+  project: ProjectData;
+  audioAsset: MediaAsset | null;
+  bgAsset: MediaAsset | null;
+  logoAsset: MediaAsset | null;
 }
 
 export interface LanguageOption {
@@ -152,8 +238,11 @@ export const DEFAULT_LOGO_CONFIG: LogoConfig = {
 
 export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   displayMode: "three-line",
+  transitionEffect: "fade",
+  transitionMs: 280,
+  inactiveOpacity: 0.42,
   x: 0.5,
-  y: 0.8,
+  y: 0.5,
   maxWidthPct: 0.82,
   fontFamily: "Segoe UI",
   fontSizePx: 52,
@@ -166,7 +255,21 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   boxEnabled: false,
   boxColor: "#000000",
   boxOpacity: 0.55,
-  fadeMs: 180,
+  fadeMs: 280,
+};
+
+export const DEFAULT_VISUALIZER_CONFIG: VisualizerConfig = {
+  enabled: true,
+  style: "bars",
+  x: 0.5,
+  y: 0.88,
+  widthPct: 0.65,
+  heightPct: 0.12,
+  color: "#ff6600",
+  colorMode: "gradient",
+  gradientColors: ["#3771c8", "#00aa00", "#ff6600"],
+  gradientDirection: "horizontal",
+  opacity: 0.85,
 };
 
 export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
