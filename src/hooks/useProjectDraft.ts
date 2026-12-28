@@ -1,0 +1,130 @@
+import { useEffect, useState } from "react";
+import {
+  DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_EXPORT_CONFIG,
+  DEFAULT_LANGUAGE_CODE,
+  DEFAULT_LOGO_CONFIG,
+  DEFAULT_LYRICS_STYLE,
+  type BackgroundConfig,
+  type ExportConfig,
+  type LogoConfig,
+  type LyricCue,
+  type LyricsStyleConfig,
+} from "../shared/types";
+
+const DRAFT_KEY = "tayming-bai:draft:v1";
+const SETTINGS_KEY = "tayming-bai:settings:v1";
+
+export interface ProjectDraft {
+  cues: LyricCue[];
+  pastedLyrics: string;
+  languageCode: string;
+  customLanguage: string;
+  background: BackgroundConfig;
+  logo: LogoConfig;
+  style: LyricsStyleConfig;
+  exportConfig: ExportConfig;
+}
+
+export interface ClientSettings {
+  apiKey: string;
+  model: string;
+}
+
+const DEFAULT_DRAFT: ProjectDraft = {
+  cues: [],
+  pastedLyrics: "",
+  languageCode: DEFAULT_LANGUAGE_CODE,
+  customLanguage: "",
+  background: DEFAULT_BACKGROUND_CONFIG,
+  logo: DEFAULT_LOGO_CONFIG,
+  style: DEFAULT_LYRICS_STYLE,
+  exportConfig: DEFAULT_EXPORT_CONFIG,
+};
+
+export function loadInitialDraft(): ProjectDraft {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return DEFAULT_DRAFT;
+    const parsed = JSON.parse(raw) as Partial<ProjectDraft>;
+    return {
+      cues: Array.isArray(parsed.cues) ? parsed.cues : [],
+      pastedLyrics: typeof parsed.pastedLyrics === "string" ? parsed.pastedLyrics : "",
+      languageCode: parsed.languageCode || DEFAULT_LANGUAGE_CODE,
+      customLanguage: typeof parsed.customLanguage === "string" ? parsed.customLanguage : "",
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        ...(parsed.background ?? {}),
+        // Clear stale server asset IDs on fresh reload (user re-uploads image)
+        imageAssetId: undefined,
+        mode: parsed.background?.mode === "image" ? "color" : parsed.background?.mode || "color",
+      },
+      logo: {
+        ...DEFAULT_LOGO_CONFIG,
+        ...(parsed.logo ?? {}),
+        // Clear stale server asset IDs on fresh reload
+        assetId: undefined,
+        enabled: false,
+      },
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        ...(parsed.style ?? {}),
+      },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        ...(parsed.exportConfig ?? {}),
+      },
+    };
+  } catch {
+    return DEFAULT_DRAFT;
+  }
+}
+
+export function saveDraft(draft: ProjectDraft): void {
+  try {
+    const { background, logo, ...rest } = draft;
+    const serializable: ProjectDraft = {
+      ...rest,
+      background: { ...background, imageAssetId: undefined },
+      logo: { ...logo, assetId: undefined, enabled: false },
+    };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(serializable));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function useDebouncedDraftSave(draft: ProjectDraft): void {
+  useEffect(() => {
+    const timer = window.setTimeout(() => saveDraft(draft), 450);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+}
+
+export function useClientSettings(defaultModel: string) {
+  const [settings, setSettings] = useState<ClientSettings>(() => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ClientSettings>;
+        return {
+          apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+          model: typeof parsed.model === "string" && parsed.model ? parsed.model : defaultModel,
+        };
+      }
+    } catch {
+      // Ignore parse errors
+    }
+    return { apiKey: "", model: defaultModel };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings]);
+
+  return { settings, setSettings };
+}

@@ -1,0 +1,138 @@
+import { CheckCircle2, Eye, EyeOff, KeyRound, X } from "lucide-react";
+import { useState } from "react";
+import type { AppServerConfig } from "../shared/types";
+import type { ClientSettings } from "../hooks/useProjectDraft";
+
+interface SettingsModalProps {
+  open: boolean;
+  serverConfig: AppServerConfig;
+  settings: ClientSettings;
+  onSave: (next: ClientSettings) => void;
+  onClose: () => void;
+}
+
+export function SettingsModal({
+  open,
+  serverConfig,
+  settings,
+  onSave,
+  onClose,
+}: SettingsModalProps) {
+  const [apiKey, setApiKey] = useState(settings.apiKey);
+  const [model, setModel] = useState(settings.model || serverConfig.defaultModel);
+  const [showKey, setShowKey] = useState(false);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-xl border border-[#434343] bg-[#242424] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#434343] px-4 py-3">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-[#3771C8]" />
+            <h2 className="text-sm font-semibold text-white">Studio Settings</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 text-neutral-400 hover:bg-[#333] hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-4 text-xs">
+          {/* Status summary */}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-md border border-[#434343] bg-[#1c1c1c] p-2">
+              <div className="text-[10px] uppercase text-neutral-500">FFmpeg Export</div>
+              <div
+                className={`mt-0.5 flex items-center gap-1 font-medium ${
+                  serverConfig.ffmpegAvailable ? "text-[#00AA00]" : "text-red-400"
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {serverConfig.ffmpegAvailable ? "Ready" : "Missing"}
+              </div>
+            </div>
+            <div className="rounded-md border border-[#434343] bg-[#1c1c1c] p-2">
+              <div className="text-[10px] uppercase text-neutral-500">.env API Key</div>
+              <div
+                className={`mt-0.5 font-medium ${
+                  serverConfig.hasEnvApiKey ? "text-[#00AA00]" : "text-neutral-400"
+                }`}
+              >
+                {serverConfig.hasEnvApiKey ? "Configured in .env" : "Not set in .env"}
+              </div>
+            </div>
+          </div>
+
+          {/* API Key override */}
+          <label className="block space-y-1">
+            <span className="font-medium text-neutral-200">Gemini API Key (optional override)</span>
+            <div className="relative">
+              <input
+                type={showKey ? "text" : "password"}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={
+                  serverConfig.hasEnvApiKey
+                    ? "Leave blank to use GEMINI_API_KEY from .env"
+                    : "AIza..."
+                }
+                className="w-full rounded border border-[#434343] bg-[#181818] py-2 pr-9 pl-2.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((s) => !s)}
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-neutral-400 hover:text-white"
+              >
+                {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+            <p className="text-[10px] text-neutral-500">
+              Stored only in your browser&apos;s localStorage and sent directly to your local server
+              when generating or timing lyrics.
+            </p>
+          </label>
+
+          {/* Model selection */}
+          <label className="block space-y-1">
+            <span className="font-medium text-neutral-200">Gemini Model</span>
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="w-full rounded border border-[#434343] bg-[#181818] px-2.5 py-2 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
+            >
+              <option value="gemini-helium">gemini-helium (Default — fast & accurate)</option>
+              <option value="gemini-4-neon">gemini-4-neon (Higher accuracy for tricky songs)</option>
+              <option value="gemini-transcribe-1">
+                gemini-transcribe-1 (Dedicated speech-to-text, auto-gen only)
+              </option>
+            </select>
+          </label>
+        </div>
+
+        <div className="flex justify-end gap-2 border-t border-[#434343] px-4 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded border border-[#434343] bg-[#2e2e2e] px-3 py-1.5 text-xs text-neutral-200 hover:bg-[#3a3a3a]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSave({ apiKey: apiKey.trim(), model });
+              onClose();
+            }}
+            className="rounded bg-[#3771C8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2f62b0]"
+          >
+            Save Settings
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
