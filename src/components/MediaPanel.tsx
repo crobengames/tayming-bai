@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   FileAudio,
   FileText,
   Image as ImageIcon,
@@ -9,12 +10,14 @@ import {
   Trash2,
   Upload,
   Wand2,
+  XCircle,
 } from "lucide-react";
 import {
   LANGUAGE_OPTIONS,
   type BackgroundConfig,
   type BackgroundFit,
   type LogoConfig,
+  type LyricJobProgress,
   type MediaAsset,
 } from "../shared/types";
 import { formatTimestamp, stripSectionHeaders } from "../shared/subtitles";
@@ -34,6 +37,7 @@ interface MediaPanelProps {
   isUploadingBg: boolean;
   isUploadingLogo: boolean;
   isProcessingLyrics: boolean;
+  lyricsJob: LyricJobProgress | null;
   lyricsStatusMessage: string;
   hasApiKey: boolean;
   onUploadAudio: (file: File) => void;
@@ -48,6 +52,7 @@ interface MediaPanelProps {
   onChangePastedLyrics: (value: string) => void;
   onGenerateLyrics: () => void;
   onAlignLyrics: () => void;
+  onCancelLyrics: () => void;
   onImportSubtitleFile: (file: File) => void;
   onImportSubtitleText: (text: string) => void;
   onOpenSettings: () => void;
@@ -66,6 +71,7 @@ export function MediaPanel({
   isUploadingBg,
   isUploadingLogo,
   isProcessingLyrics,
+  lyricsJob,
   lyricsStatusMessage,
   hasApiKey,
   onUploadAudio,
@@ -80,16 +86,37 @@ export function MediaPanel({
   onChangePastedLyrics,
   onGenerateLyrics,
   onAlignLyrics,
+  onCancelLyrics,
   onImportSubtitleFile,
   onImportSubtitleText,
   onOpenSettings,
 }: MediaPanelProps) {
   const [sourceTab, setSourceTab] = useState<LyricsSourceTab>("paste");
   const [importText, setImportText] = useState("");
+  const [elapsedSec, setElapsedSec] = useState(0);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isProcessingLyrics) {
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [isProcessingLyrics]);
+
+  const formatElapsed = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  };
 
   const cleanedLineCount = stripSectionHeaders(pastedLyrics).length;
 
@@ -610,7 +637,54 @@ export function MediaPanel({
           </div>
         )}
 
-        {lyricsStatusMessage && (
+        {isProcessingLyrics && lyricsJob && (
+          <div className="mt-2.5 space-y-2 rounded-md border border-[#3771C8]/50 bg-[#1a2230] p-2.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex min-w-0 items-center gap-1.5 font-medium text-neutral-100">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#FF6600]" />
+                <span className="truncate">{lyricsJob.message}</span>
+              </div>
+              <span className="shrink-0 font-mono text-[10px] text-neutral-300">
+                {formatElapsed(elapsedSec)}
+              </span>
+            </div>
+
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2e3a4e]">
+              <div
+                className="h-full bg-[#FF6600] transition-[width] duration-300"
+                style={{ width: `${Math.max(6, Math.min(100, lyricsJob.progress || 8))}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[10px] text-neutral-400">
+              <span className="truncate font-mono">
+                {lyricsJob.activeModel || "gemini-helium"}
+                {lyricsJob.attemptIndex && lyricsJob.totalAttempts && lyricsJob.totalAttempts > 1
+                  ? ` (${lyricsJob.attemptIndex}/${lyricsJob.totalAttempts})`
+                  : ""}
+              </span>
+              <span className="font-mono text-neutral-300">{lyricsJob.progress}%</span>
+            </div>
+
+            {lyricsJob.fallbackNotice && (
+              <div className="flex items-start gap-1.5 rounded border border-[#FF6600]/40 bg-[#FF6600]/10 px-2 py-1 text-[10px] text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-[#FF6600]" />
+                <span>{lyricsJob.fallbackNotice}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onCancelLyrics}
+              className="flex w-full items-center justify-center gap-1.5 rounded border border-red-500/40 bg-red-500/15 py-1 text-[11px] font-semibold text-red-200 transition hover:bg-red-500/25"
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              Cancel Timing
+            </button>
+          </div>
+        )}
+
+        {!isProcessingLyrics && lyricsStatusMessage && (
           <div className="mt-2 rounded border border-[#434343] bg-[#1d1d1d] px-2 py-1.5 text-[11px] text-neutral-300">
             {lyricsStatusMessage}
           </div>

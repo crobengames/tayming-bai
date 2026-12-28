@@ -1,15 +1,19 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import cors from "cors";
 import express from "express";
 import multer from "multer";
 import type {
+  AlignmentSpeed,
   AppServerConfig,
   BackgroundConfig,
   ExportConfig,
   LogoConfig,
   LyricCue,
+  LyricJobProgress,
   LyricsStyleConfig,
 } from "../src/shared/types.js";
 import { LANGUAGE_OPTIONS } from "../src/shared/types.js";
@@ -22,7 +26,7 @@ import {
   streamAssetWithRanges,
   toPublicAsset,
 } from "./services/mediaStore.js";
-import { generateOrAlignLyrics } from "./services/geminiService.js";
+import { CancelledError, generateOrAlignLyrics } from "./services/geminiService.js";
 import {
   cancelExportJob,
   cleanupJobDir,
@@ -94,6 +98,193 @@ app.delete("/api/media/:id", (req, res) => {
   res.json({ deleted });
 });
 
+interface ActiveLyricJob {
+  id: string;
+  controller: AbortController;
+  emitter: EventEmitter;
+  state: LyricJobProgress;
+}
+
+const lyricJobs = new Map<string, ActiveLyricJob>();
+
+function resolveLanguageInfo(languageCode = "ceb", customLanguage = "") {
+  const langOption = LANGUAGE_OPTIONS.find((l) => l.code === languageCode);
+  const languageLabel =
+    languageCode === "custom"
+      ? String(customLanguage).trim() || "Auto-detect"
+      : langOption?.label || String(customLanguage || languageCode || "Cebuano (Bisaya)");
+  return { languageLabel, languageBcp47: langOption?.bcp47 };
+}
+
+function resolveSpeed(value: unknown): AlignmentSpeed {
+  if (value === "balanced" || value === "accurate") return value;
+  return "fast";
+}
+
+app.post("/api/lyrics/jobs", (req, res) => {
+  const {
+    mode = "generate",
+    audioAssetId,
+    languageCode = "ceb",
+    customLanguage = "",
+    model,
+    pastedLyrics,
+    speed,
+    enableFallback = true,
+  } = req.body ?? {};
+
+  const asset = getAsset(audioAssetId);
+  if (!asset || asset.kind !== "audio") {
+    res.status(400).json({ error: "Please upload an audio file first." });
+    return;
+  }
+
+  if (mode === "align" && (!pastedLyrics || !String(pastedLyrics).trim())) {
+    res.status(400).json({ error: "Please paste lyrics to align before running alignment." });
+    return;
+  }
+
+  const { languageLabel, languageBcp47 } = resolveLanguageInfo(languageCode, customLanguage);
+  const apiKey =
+    typeof req.headers["x-gemini-api-key"] === "string"
+      ? req.headers["x-gemini-api-key"]
+      : undefined;
+
+  const jobId = randomUUID();
+  const controller = new AbortController();
+  const emitter = new EventEmitter();
+
+  const job: ActiveLyricJob = {
+    id: jobId,
+    controller,
+    emitter,
+    state: {
+      jobId,
+      status: "running",
+      stage: "uploading",
+      progress: 5,
+      message: "Starting Gemini lyric timing...",
+    },
+  };
+  lyricJobs.set(jobId, job);
+
+  const emitState = (next: LyricJobProgress) => {
+    job.state = next;
+    emitter.emit("progress", next);
+  };
+
+  void generateOrAlignLyrics({
+    asset,
+    languageLabel,
+    languageBcp47,
+    apiKey,
+    model,
+    pastedLyrics: mode === "align" ? String(pastedLyrics) : undefined,
+    speed: resolveSpeed(speed),
+    enableFallback: enableFallback !== false,
+    signal: controller.signal,
+    onProgress: (update) => {
+      if (job.state.status !== "running") return;
+      emitState({
+        jobId,
+        status: "running",
+        ...update,
+      });
+    },
+  })
+    .then((result) => {
+      emitState({
+        jobId,
+        status: "done",
+        stage: "done",
+        progress: 100,
+        message: `Synced ${result.cues.length} lines with ${result.modelUsed}.`,
+        activeModel: result.modelUsed,
+        modelUsed: result.modelUsed,
+        cues: result.cues,
+        linesReceived: result.cues.length,
+        totalLines: result.rawLineCount,
+        fallbackNotice: job.state.fallbackNotice,
+      });
+    })
+    .catch((err) => {
+      if (err instanceof CancelledError || controller.signal.aborted) {
+        emitState({
+          jobId,
+          status: "cancelled",
+          stage: "cancelled",
+          progress: job.state.progress,
+          message: "Lyric timing cancelled.",
+          activeModel: job.state.activeModel,
+        });
+      } else {
+        const message = (err as Error).message || "Failed to process lyrics with Gemini.";
+        emitState({
+          jobId,
+          status: "error",
+          stage: "error",
+          progress: job.state.progress,
+          message: "Lyric timing failed.",
+          activeModel: job.state.activeModel,
+          fallbackNotice: job.state.fallbackNotice,
+          error: message,
+        });
+      }
+    })
+    .finally(() => {
+      setTimeout(() => lyricJobs.delete(jobId), 5 * 60_000).unref();
+    });
+
+  res.json({ jobId, status: "running" });
+});
+
+app.get("/api/lyrics/jobs/:jobId/progress", (req, res) => {
+  const job = lyricJobs.get(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: "Lyric job not found." });
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  const send = (payload: LyricJobProgress) => {
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  send(job.state);
+
+  if (job.state.status !== "running") {
+    res.end();
+    return;
+  }
+
+  const onProgress = (payload: LyricJobProgress) => {
+    send(payload);
+    if (payload.status !== "running") {
+      job.emitter.off("progress", onProgress);
+      res.end();
+    }
+  };
+
+  job.emitter.on("progress", onProgress);
+  req.on("close", () => {
+    job.emitter.off("progress", onProgress);
+  });
+});
+
+app.post("/api/lyrics/jobs/:jobId/cancel", (req, res) => {
+  const job = lyricJobs.get(req.params.jobId);
+  if (!job || job.state.status !== "running") {
+    res.json({ cancelled: false });
+    return;
+  }
+  job.controller.abort(new CancelledError());
+  res.json({ cancelled: true });
+});
+
 async function handleLyricsRequest(req: express.Request, res: express.Response, mode: "generate" | "align") {
   try {
     const {
@@ -102,6 +293,8 @@ async function handleLyricsRequest(req: express.Request, res: express.Response, 
       customLanguage = "",
       model,
       pastedLyrics,
+      speed,
+      enableFallback = true,
     } = req.body ?? {};
 
     const asset = getAsset(audioAssetId);
@@ -115,11 +308,7 @@ async function handleLyricsRequest(req: express.Request, res: express.Response, 
       return;
     }
 
-    const langOption = LANGUAGE_OPTIONS.find((l) => l.code === languageCode);
-    const languageLabel =
-      languageCode === "custom"
-        ? String(customLanguage).trim() || "Auto-detect"
-        : langOption?.label || String(customLanguage || languageCode || "Cebuano (Bisaya)");
+    const { languageLabel, languageBcp47 } = resolveLanguageInfo(languageCode, customLanguage);
     const apiKey = typeof req.headers["x-gemini-api-key"] === "string"
       ? req.headers["x-gemini-api-key"]
       : undefined;
@@ -127,10 +316,12 @@ async function handleLyricsRequest(req: express.Request, res: express.Response, 
     const result = await generateOrAlignLyrics({
       asset,
       languageLabel,
-      languageBcp47: langOption?.bcp47,
+      languageBcp47,
       apiKey,
       model,
       pastedLyrics: mode === "align" ? String(pastedLyrics) : undefined,
+      speed: resolveSpeed(speed),
+      enableFallback: enableFallback !== false,
     });
 
     res.json(result);

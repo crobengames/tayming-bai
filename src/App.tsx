@@ -6,6 +6,7 @@ import {
   type ExportConfig,
   type LogoConfig,
   type LyricCue,
+  type LyricJobProgress,
   type LyricsStyleConfig,
   type MediaAsset,
 } from "./shared/types";
@@ -54,6 +55,7 @@ export default function App() {
   const [isUploadingBg, setIsUploadingBg] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isProcessingLyrics, setIsProcessingLyrics] = useState(false);
+  const [lyricsJob, setLyricsJob] = useState<LyricJobProgress | null>(null);
   const [lyricsStatusMessage, setLyricsStatusMessage] = useState("");
   const [toastError, setToastError] = useState("");
 
@@ -66,6 +68,7 @@ export default function App() {
   // Audio playback state
   const audioRef = useRef<HTMLAudioElement>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const lyricsEventSourceRef = useRef<EventSource | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -215,44 +218,116 @@ export default function App() {
 
   const callGeminiLyrics = async (mode: "generate" | "align") => {
     if (!audioAsset) return;
+    lyricsEventSourceRef.current?.close();
     setIsProcessingLyrics(true);
     setToastError("");
-    setLyricsStatusMessage(
-      mode === "align"
-        ? "Uploading audio & aligning pasted lyrics with Gemini..."
-        : "Uploading audio & transcribing timed lyrics with Gemini..."
-    );
+    setLyricsStatusMessage("");
+    setLyricsJob({
+      jobId: "",
+      status: "running",
+      stage: "uploading",
+      progress: 5,
+      message:
+        mode === "align"
+          ? "Starting alignment job..."
+          : "Starting transcription job...",
+      activeModel: settings.model || serverConfig.defaultModel,
+    });
 
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (settings.apiKey.trim()) {
         headers["x-gemini-api-key"] = settings.apiKey.trim();
       }
-      const res = await fetch(`/api/lyrics/${mode}`, {
+      const res = await fetch("/api/lyrics/jobs", {
         method: "POST",
         headers,
         body: JSON.stringify({
+          mode,
           audioAssetId: audioAsset.id,
           languageCode,
           customLanguage,
           model: settings.model || serverConfig.defaultModel,
+          speed: settings.speed || "fast",
+          enableFallback: settings.enableFallback !== false,
           pastedLyrics: mode === "align" ? pastedLyrics : undefined,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Gemini lyrics request failed.");
+      if (!res.ok) throw new Error(data.error || "Failed to start Gemini lyric timing job.");
 
-      setCues(data.cues || []);
-      setRightTab("lyrics");
-      setLyricsStatusMessage(
-        `Done! Synced ${data.cues?.length ?? 0} lines using ${data.modelUsed}. Play to verify timing.`
+      const { jobId } = data as { jobId: string };
+      setLyricsJob((prev) =>
+        prev
+          ? { ...prev, jobId }
+          : {
+              jobId,
+              status: "running",
+              stage: "uploading",
+              progress: 6,
+              message: "Uploading audio to Gemini...",
+            }
       );
+
+      const es = new EventSource(`/api/lyrics/jobs/${jobId}/progress`);
+      lyricsEventSourceRef.current = es;
+
+      es.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data) as LyricJobProgress;
+          setLyricsJob(payload);
+
+          if (payload.status === "done") {
+            es.close();
+            lyricsEventSourceRef.current = null;
+            setIsProcessingLyrics(false);
+            setCues(payload.cues || []);
+            setRightTab("lyrics");
+            const fallbackSuffix = payload.fallbackNotice ? " (used fallback model)" : "";
+            setLyricsStatusMessage(
+              `Done! Synced ${payload.cues?.length ?? 0} lines using ${payload.modelUsed}${fallbackSuffix}. Play to verify timing.`
+            );
+          } else if (payload.status === "cancelled") {
+            es.close();
+            lyricsEventSourceRef.current = null;
+            setIsProcessingLyrics(false);
+            setLyricsStatusMessage("Lyric timing cancelled.");
+          } else if (payload.status === "error") {
+            es.close();
+            lyricsEventSourceRef.current = null;
+            setIsProcessingLyrics(false);
+            setLyricsStatusMessage("");
+            setToastError(payload.error || "Gemini lyrics request failed.");
+          }
+        } catch {
+          // Ignore malformed event
+        }
+      };
+
+      es.onerror = () => {
+        es.close();
+        lyricsEventSourceRef.current = null;
+        setIsProcessingLyrics(false);
+        setToastError("Lost connection to the lyric timing progress stream.");
+      };
     } catch (err) {
       const message = (err as Error).message;
+      setIsProcessingLyrics(false);
+      setLyricsJob(null);
       setLyricsStatusMessage("");
       setToastError(message);
-    } finally {
-      setIsProcessingLyrics(false);
+    }
+  };
+
+  const handleCancelLyrics = async () => {
+    const jobId = lyricsJob?.jobId;
+    lyricsEventSourceRef.current?.close();
+    lyricsEventSourceRef.current = null;
+    setIsProcessingLyrics(false);
+    setLyricsJob(null);
+    setLyricsStatusMessage("Lyric timing cancelled.");
+    if (jobId) {
+      await fetch(`/api/lyrics/jobs/${jobId}/cancel`, { method: "POST" }).catch(() => {});
     }
   };
 
@@ -470,6 +545,7 @@ export default function App() {
           isUploadingBg={isUploadingBg}
           isUploadingLogo={isUploadingLogo}
           isProcessingLyrics={isProcessingLyrics}
+          lyricsJob={lyricsJob}
           lyricsStatusMessage={lyricsStatusMessage}
           hasApiKey={hasApiKey}
           onUploadAudio={handleUploadAudio}
@@ -484,6 +560,7 @@ export default function App() {
           onChangePastedLyrics={setPastedLyrics}
           onGenerateLyrics={() => callGeminiLyrics("generate")}
           onAlignLyrics={() => callGeminiLyrics("align")}
+          onCancelLyrics={handleCancelLyrics}
           onImportSubtitleFile={handleImportSubtitleFile}
           onImportSubtitleText={(txt) => importSubtitleContent(txt)}
           onOpenSettings={() => setSettingsOpen(true)}

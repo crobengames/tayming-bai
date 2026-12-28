@@ -5,6 +5,7 @@ import {
   DEFAULT_LANGUAGE_CODE,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  type AlignmentSpeed,
   type BackgroundConfig,
   type ExportConfig,
   type LogoConfig,
@@ -29,6 +30,8 @@ export interface ProjectDraft {
 export interface ClientSettings {
   apiKey: string;
   model: string;
+  speed: AlignmentSpeed;
+  enableFallback: boolean;
 }
 
 const DEFAULT_DRAFT: ProjectDraft = {
@@ -107,15 +110,19 @@ export function useClientSettings(defaultModel: string) {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<ClientSettings>;
+        const speed: AlignmentSpeed =
+          parsed.speed === "balanced" || parsed.speed === "accurate" ? parsed.speed : "fast";
         return {
           apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
           model: typeof parsed.model === "string" && parsed.model ? parsed.model : defaultModel,
+          speed,
+          enableFallback: parsed.enableFallback !== false,
         };
       }
     } catch {
       // Ignore parse errors
     }
-    return { apiKey: "", model: defaultModel };
+    return { apiKey: "", model: defaultModel, speed: "fast", enableFallback: true };
   });
 
   useEffect(() => {

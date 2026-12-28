@@ -1,6 +1,6 @@
 import { CheckCircle2, Eye, EyeOff, KeyRound, X } from "lucide-react";
-import { useState } from "react";
-import type { AppServerConfig } from "../shared/types";
+import { useEffect, useState } from "react";
+import type { AlignmentSpeed, AppServerConfig } from "../shared/types";
 import type { ClientSettings } from "../hooks/useProjectDraft";
 
 interface SettingsModalProps {
@@ -20,7 +20,18 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [apiKey, setApiKey] = useState(settings.apiKey);
   const [model, setModel] = useState(settings.model || serverConfig.defaultModel);
+  const [speed, setSpeed] = useState<AlignmentSpeed>(settings.speed || "fast");
+  const [enableFallback, setEnableFallback] = useState(settings.enableFallback !== false);
   const [showKey, setShowKey] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setApiKey(settings.apiKey);
+      setModel(settings.model || serverConfig.defaultModel);
+      setSpeed(settings.speed || "fast");
+      setEnableFallback(settings.enableFallback !== false);
+    }
+  }, [open, settings, serverConfig.defaultModel]);
 
   if (!open) return null;
 
@@ -98,18 +109,68 @@ export function SettingsModal({
 
           {/* Model selection */}
           <label className="block space-y-1">
-            <span className="font-medium text-neutral-200">Gemini Model</span>
+            <span className="font-medium text-neutral-200">Primary Gemini Model</span>
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
               className="w-full rounded border border-[#434343] bg-[#181818] px-2.5 py-2 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
             >
               <option value="gemini-helium">gemini-helium (Default — fast & accurate)</option>
+              <option value="gemini-4-hydrogen">gemini-4-hydrogen (Fast general multimodal)</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest / lowest cost)</option>
               <option value="gemini-4-neon">gemini-4-neon (Higher accuracy for tricky songs)</option>
               <option value="gemini-transcribe-1">
                 gemini-transcribe-1 (Dedicated speech-to-text, auto-gen only)
               </option>
             </select>
+          </label>
+
+          {/* Speed vs Accuracy */}
+          <div className="space-y-1.5">
+            <span className="block font-medium text-neutral-200">Alignment Speed vs Accuracy</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: "fast", label: "Fast", desc: "Low think • 60s" },
+                  { id: "balanced", label: "Balanced", desc: "Med think • 60s" },
+                  { id: "accurate", label: "Accurate", desc: "High think • 120s" },
+                ] as Array<{ id: AlignmentSpeed; label: string; desc: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSpeed(opt.id)}
+                  className={`rounded-md border px-2 py-1.5 text-left transition ${
+                    speed === opt.id
+                      ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                      : "border-[#434343] bg-[#1a1a1a] text-neutral-300 hover:border-[#5a5a5a]"
+                  }`}
+                >
+                  <div className="font-semibold">{opt.label}</div>
+                  <div className="text-[10px] text-neutral-400">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Automatic fallback chain */}
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[#434343] bg-[#1c1c1c] p-2.5">
+            <input
+              type="checkbox"
+              checked={enableFallback}
+              onChange={(e) => setEnableFallback(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#3771C8]"
+            />
+            <div className="leading-snug">
+              <div className="font-medium text-neutral-200">Enable Automatic Model Fallback</div>
+              <p className="mt-0.5 text-[10px] text-neutral-400">
+                If the primary model errors or times out, automatically retry with{" "}
+                <span className="font-mono text-neutral-300">
+                  gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite
+                </span>{" "}
+                reusing the same uploaded audio.
+              </p>
+            </div>
           </label>
         </div>
 
@@ -124,7 +185,7 @@ export function SettingsModal({
           <button
             type="button"
             onClick={() => {
-              onSave({ apiKey: apiKey.trim(), model });
+              onSave({ apiKey: apiKey.trim(), model, speed, enableFallback });
               onClose();
             }}
             className="rounded bg-[#3771C8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2f62b0]"

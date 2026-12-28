@@ -3,6 +3,39 @@ export type VideoResolution = "720p" | "1080p";
 export type DisplayMode = "single" | "three-line";
 export type BackgroundFit = "cover" | "contain" | "blur-fill";
 export type TextAlign = "left" | "center" | "right";
+export type AlignmentSpeed = "fast" | "balanced" | "accurate";
+
+export const FALLBACK_MODEL_CHAIN = [
+  "gemini-helium",
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+] as const;
+
+export type LyricJobStage =
+  | "uploading"
+  | "analyzing"
+  | "streaming"
+  | "fallback"
+  | "done"
+  | "error"
+  | "cancelled";
+
+export interface LyricJobProgress {
+  jobId: string;
+  status: "running" | "done" | "error" | "cancelled";
+  stage: LyricJobStage;
+  progress: number; // 0..100
+  message: string;
+  activeModel?: string;
+  attemptIndex?: number;
+  totalAttempts?: number;
+  linesReceived?: number;
+  totalLines?: number;
+  fallbackNotice?: string;
+  cues?: LyricCue[];
+  modelUsed?: string;
+  error?: string;
+}
 
 export interface LyricCue {
   id: string;
