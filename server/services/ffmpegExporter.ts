@@ -445,17 +445,24 @@ export function buildFfmpegArgs(params: {
 
     if (visualizer.style === "wave") {
       filters.push(
-        `[0:a:0]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizmask]`
+        `[0:a:0]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
       );
     } else if (visualizer.style === "line") {
       filters.push(
-        `[0:a:0]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizmask]`
+        `[0:a:0]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
       );
     } else {
       filters.push(
-        `[0:a:0]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizmask]`
+        `[0:a:0]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizraw]`
       );
     }
+
+    // Pad mask from t=0 with black (transparent alpha) so alphamerge never leaks a solid
+    // gradient bar before showwaves/showfreqs emits its first audio-primed frame (or after EOF).
+    filters.push(
+      `color=c=0x000000:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=gray[vizblack]`,
+      `[vizblack][vizraw]overlay=0:0:eof_action=pass,format=gray[vizmask]`
+    );
 
     if (useVizGradient) {
       filters.push(

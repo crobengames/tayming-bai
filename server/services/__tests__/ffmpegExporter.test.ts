@@ -143,6 +143,7 @@ describe("buildFfmpegArgs", () => {
     });
     expect(res.args).toContain("visualizer_gradient.ppm");
     expect(res.filterComplex).toContain("showfreqs=");
+    expect(res.filterComplex).toContain("[vizblack][vizraw]overlay=0:0:eof_action=pass,format=gray[vizmask]");
     expect(res.filterComplex).toContain("alphamerge");
     expect(res.filterComplex).toContain("[withviz]ass=subtitles.ass[vout]");
   });
