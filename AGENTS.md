@@ -8,7 +8,7 @@ These rules apply to all AI coding agents working in this repository.
 2. **Never push or mutate remotes**: Do NOT run `git push`, `git remote remove`, `git remote set-url`, `gh pr`, `gh release`, or `gh repo` commands. Remote publishing is strictly performed by the human maintainer.
 3. **Never delete the repository or `.git`**: Do NOT delete `.git/`, the project root directory, or invoke `gh repo delete`.
 4. **No destructive git history rewrites**: Do NOT run `git reset --hard`, `git clean -f` / `-fd`, `git branch -D`, `git filter-branch`, or `git filter-repo`.
-5. **Protect secrets and local media**: Never stage or commit `.env`, API keys, `sample/`, `server/tmp/`, `exports/`, or rendered `.mp4` files.
+5. **Protect secrets and local media**: Never stage or commit `.env`, API keys, `sample/`, `projects/`, `server/tmp/`, `exports/`, or rendered `.mp4` files.
 6. **Commit style**: Use clear Conventional Commits (`feat:`, `fix:`, `chore:`, `test:`, `docs:`, `refactor:`).
 
 These git safety rules are also enforced automatically by `.agents/hooks.json` (`PreToolUse` hook running `.agents/hooks/git-guard.mjs`).

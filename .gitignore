@@ -12,6 +12,7 @@ build/
 
 # Local media & runtime temp files
 sample/
+projects/
 server/tmp/
 exports/
 *.mp4
