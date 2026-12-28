@@ -1254,13 +1254,17 @@ export default function App() {
 
   const handleRevealExport = async (filePath: string) => {
     try {
-      await fetch("/api/export/reveal", {
+      const res = await fetch("/api/export/reveal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filePath }),
       });
+      const data = (await res.json().catch(() => ({}))) as { revealed?: boolean; error?: string };
+      if (!res.ok || data.revealed === false) {
+        setToastError(data.error || `Could not open folder for "${filePath}".`);
+      }
     } catch {
-      // Ignore explorer open errors
+      setToastError("Could not reach the local server to open the export folder.");
     }
   };
 

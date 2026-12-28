@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 export interface FolderPickResult {
@@ -250,23 +250,52 @@ export async function pickSaveFileNative(options: {
 }
 
 /**
+ * Builds the exact verbatim argument for Windows `explorer.exe` so paths with spaces
+ * or commas are never broken by Node's default argument quoting (which wraps `/select,`
+ * inside the quotes and causes Explorer to fall back to Documents).
+ */
+export function buildWindowsExplorerRevealArgs(targetPath: string, isDirectory: boolean): string[] {
+  const winPath = targetPath.replace(/\//g, "\\").replace(/"/g, "");
+  return isDirectory ? [`"${winPath}"`] : [`/select,"${winPath}"`];
+}
+
+/**
  * Reveals an exported file in the OS file manager (File Explorer on Windows, Finder on macOS).
+ * Falls back to opening the parent directory if the file itself was moved or renamed.
  */
 export function revealFileInExplorer(filePath: string): boolean {
   const resolved = path.resolve(filePath);
-  if (!existsSync(resolved)) return false;
+  const fileExists = existsSync(resolved);
+  let targetPath = resolved;
+  let isDirectory = false;
+
+  if (fileExists) {
+    try {
+      isDirectory = statSync(resolved).isDirectory();
+    } catch {
+      isDirectory = false;
+    }
+  } else {
+    const parentDir = path.dirname(resolved);
+    if (!existsSync(parentDir)) return false;
+    targetPath = parentDir;
+    isDirectory = true;
+  }
 
   try {
     if (process.platform === "win32") {
-      const proc = spawn("explorer.exe", [`/select,${resolved}`], {
+      const args = buildWindowsExplorerRevealArgs(targetPath, isDirectory);
+      const proc = spawn("explorer.exe", args, {
         detached: true,
         stdio: "ignore",
+        windowsVerbatimArguments: true,
       });
       proc.unref();
       return true;
     }
     if (process.platform === "darwin") {
-      const proc = spawn("open", ["-R", resolved], {
+      const args = isDirectory ? [targetPath] : ["-R", targetPath];
+      const proc = spawn("open", args, {
         detached: true,
         stdio: "ignore",
       });
