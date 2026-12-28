@@ -1,0 +1,269 @@
+import "dotenv/config";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import path from "node:path";
+import cors from "cors";
+import express from "express";
+import multer from "multer";
+import type {
+  AppServerConfig,
+  BackgroundConfig,
+  ExportConfig,
+  LogoConfig,
+  LyricCue,
+  LyricsStyleConfig,
+} from "../src/shared/types.js";
+import { LANGUAGE_OPTIONS } from "../src/shared/types.js";
+import {
+  checkBinaryAvailable,
+  deleteAsset,
+  getAsset,
+  getMediaDir,
+  registerUploadedAsset,
+  streamAssetWithRanges,
+  toPublicAsset,
+} from "./services/mediaStore.js";
+import { generateOrAlignLyrics } from "./services/geminiService.js";
+import {
+  cancelExportJob,
+  cleanupJobDir,
+  getExportJob,
+  startExportJob,
+} from "./services/ffmpegExporter.js";
+
+const app = express();
+const PORT = Number.parseInt(process.env.PORT || "3001", 10);
+
+app.use(cors());
+app.use(express.json({ limit: "10mb" }));
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, getMediaDir()),
+  filename: (_req, file, cb) => {
+    const safeExt = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, "") || ".bin";
+    cb(null, `${Date.now()}_${Math.random().toString(36).slice(2, 10)}${safeExt}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 200 * 1024 * 1024 }, // 200 MB
+});
+
+app.get("/api/config", async (_req, res) => {
+  const [ffmpegAvailable, ffprobeAvailable] = await Promise.all([
+    checkBinaryAvailable("ffmpeg"),
+    checkBinaryAvailable("ffprobe"),
+  ]);
+  const config: AppServerConfig = {
+    hasEnvApiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    defaultModel: process.env.GEMINI_MODEL || "gemini-helium",
+    ffmpegAvailable,
+    ffprobeAvailable,
+  };
+  res.json(config);
+});
+
+app.post("/api/media/upload", upload.single("file"), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: "No file uploaded." });
+      return;
+    }
+    const kindParam = String(req.body?.kind || "audio");
+    const kind: "audio" | "image" | "logo" =
+      kindParam === "image" || kindParam === "logo" ? kindParam : "audio";
+
+    const stored = await registerUploadedAsset(req.file, kind);
+    res.json(toPublicAsset(stored));
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Upload failed." });
+  }
+});
+
+app.get("/api/media/:id", (req, res) => {
+  const asset = getAsset(req.params.id);
+  if (!asset) {
+    res.status(404).json({ error: "Media asset not found." });
+    return;
+  }
+  streamAssetWithRanges(asset, req, res);
+});
+
+app.delete("/api/media/:id", (req, res) => {
+  const deleted = deleteAsset(req.params.id);
+  res.json({ deleted });
+});
+
+async function handleLyricsRequest(req: express.Request, res: express.Response, mode: "generate" | "align") {
+  try {
+    const {
+      audioAssetId,
+      languageCode = "ceb",
+      customLanguage = "",
+      model,
+      pastedLyrics,
+    } = req.body ?? {};
+
+    const asset = getAsset(audioAssetId);
+    if (!asset || asset.kind !== "audio") {
+      res.status(400).json({ error: "Please upload an audio file first." });
+      return;
+    }
+
+    if (mode === "align" && (!pastedLyrics || !String(pastedLyrics).trim())) {
+      res.status(400).json({ error: "Please paste lyrics to align before running alignment." });
+      return;
+    }
+
+    const langOption = LANGUAGE_OPTIONS.find((l) => l.code === languageCode);
+    const languageLabel =
+      languageCode === "custom"
+        ? String(customLanguage).trim() || "Auto-detect"
+        : langOption?.label || String(customLanguage || languageCode || "Cebuano (Bisaya)");
+    const apiKey = typeof req.headers["x-gemini-api-key"] === "string"
+      ? req.headers["x-gemini-api-key"]
+      : undefined;
+
+    const result = await generateOrAlignLyrics({
+      asset,
+      languageLabel,
+      languageBcp47: langOption?.bcp47,
+      apiKey,
+      model,
+      pastedLyrics: mode === "align" ? String(pastedLyrics) : undefined,
+    });
+
+    res.json(result);
+  } catch (err) {
+    const message = (err as Error).message || "Failed to process lyrics with Gemini.";
+    res.status(500).json({ error: message });
+  }
+}
+
+app.post("/api/lyrics/generate", (req, res) => handleLyricsRequest(req, res, "generate"));
+app.post("/api/lyrics/align", (req, res) => handleLyricsRequest(req, res, "align"));
+
+app.post("/api/export", (req, res) => {
+  try {
+    const {
+      audioAssetId,
+      background,
+      logo,
+      style,
+      exportConfig,
+      cues,
+    } = req.body as {
+      audioAssetId: string;
+      background: BackgroundConfig;
+      logo: LogoConfig;
+      style: LyricsStyleConfig;
+      exportConfig: ExportConfig;
+      cues: LyricCue[];
+    };
+
+    const audio = getAsset(audioAssetId);
+    if (!audio || audio.kind !== "audio") {
+      res.status(400).json({ error: "Audio file is missing. Please re-upload your audio." });
+      return;
+    }
+
+    const backgroundImage =
+      background?.mode === "image" ? getAsset(background.imageAssetId) : undefined;
+    const logoImage = logo?.enabled ? getAsset(logo.assetId) : undefined;
+
+    const job = startExportJob({
+      audio,
+      backgroundImage,
+      logoImage,
+      background,
+      logo,
+      style,
+      exportConfig,
+      cues: Array.isArray(cues) ? cues : [],
+    });
+
+    res.json({ jobId: job.id, status: job.status, downloadName: job.downloadName });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to start export." });
+  }
+});
+
+app.get("/api/export/:jobId/progress", (req, res) => {
+  const job = getExportJob(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: "Export job not found." });
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  const send = (payload: Record<string, unknown>) => {
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  send({
+    status: job.status,
+    progress: job.progress,
+    message: job.message,
+    error: job.error,
+  });
+
+  if (job.status !== "running") {
+    res.end();
+    return;
+  }
+
+  const onProgress = (payload: Record<string, unknown>) => {
+    send(payload);
+    if (payload.status !== "running") {
+      job.emitter.off("progress", onProgress);
+      res.end();
+    }
+  };
+
+  job.emitter.on("progress", onProgress);
+  req.on("close", () => {
+    job.emitter.off("progress", onProgress);
+  });
+});
+
+app.post("/api/export/:jobId/cancel", (req, res) => {
+  const cancelled = cancelExportJob(req.params.jobId);
+  res.json({ cancelled });
+});
+
+app.get("/api/export/:jobId/download", (req, res) => {
+  const job = getExportJob(req.params.jobId);
+  if (!job || job.status !== "done" || !existsSync(job.outputPath)) {
+    res.status(404).json({ error: "Export file is not ready." });
+    return;
+  }
+
+  const stat = statSync(job.outputPath);
+  res.setHeader("Content-Type", "video/mp4");
+  res.setHeader("Content-Length", stat.size);
+  res.setHeader("Content-Disposition", `attachment; filename="${job.downloadName}"`);
+
+  const stream = createReadStream(job.outputPath);
+  stream.on("close", () => {
+    // Keep job briefly or clean up asynchronously after download completes
+    setTimeout(() => cleanupJobDir(job.jobDir), 60_000).unref();
+  });
+  stream.pipe(res);
+});
+
+// Serve built frontend in production mode (`npm run start`)
+const clientDistDir = path.resolve(process.cwd(), "dist", "client");
+if (existsSync(clientDistDir)) {
+  app.use(express.static(clientDistDir));
+  app.get("/{*splat}", (_req, res) => {
+    res.sendFile(path.join(clientDistDir, "index.html"));
+  });
+}
+
+app.listen(PORT, () => {
+  console.log(`Tayming Bai server running at http://localhost:${PORT}`);
+});
