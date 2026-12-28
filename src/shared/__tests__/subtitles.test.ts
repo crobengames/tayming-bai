@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_CUSTOM_EXPORT_LENGTH_SEC,
   MIN_EXPORT_CLIP_SEC,
   applyOffset,
   clipCuesToRange,
+  computeWindowRangeFromStart,
   findActiveCueIndex,
   formatLrc,
   formatSrt,
@@ -185,5 +187,29 @@ describe("SRT & LRC round trips", () => {
     expect(clipped[0]).toMatchObject({ startSec: 0, endSec: 3 });
     expect(clipped[1]).toMatchObject({ startSec: 5, endSec: 10 });
     expect(clipped[2]).toMatchObject({ startSec: 18, endSec: 20 });
+  });
+
+  it("computes max-length sliding windows without pulling Start backward or stretching past audio end", () => {
+    expect(DEFAULT_CUSTOM_EXPORT_LENGTH_SEC).toBe(60);
+
+    // Enabling custom length from 00:00 on a 3:15 (195s) song defaults to 00:00 -> 01:00
+    expect(
+      computeWindowRangeFromStart({ startSec: 0, maxLengthSec: 60, totalDurationSec: 195 })
+    ).toEqual({ startSec: 0, endSec: 60 });
+
+    // Start at 03:00 (180s) with 1:00 max length on a 3:15 (195s) song yields 03:00 -> 03:15 (15s clip)
+    expect(
+      computeWindowRangeFromStart({ startSec: 180, maxLengthSec: 60, totalDurationSec: 195 })
+    ).toEqual({ startSec: 180, endSec: 195 });
+
+    // Moving Start back to 01:30 (90s) restores full 1:00 window (01:30 -> 02:30)
+    expect(
+      computeWindowRangeFromStart({ startSec: 90, maxLengthSec: 60, totalDurationSec: 195 })
+    ).toEqual({ startSec: 90, endSec: 150 });
+
+    // Song shorter than 1 minute caps cleanly to song duration
+    expect(
+      computeWindowRangeFromStart({ startSec: 0, maxLengthSec: 60, totalDurationSec: 42 })
+    ).toEqual({ startSec: 0, endSec: 42 });
   });
 });

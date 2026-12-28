@@ -45,6 +45,7 @@ export function getOutputDimensions(
 }
 
 export const MIN_EXPORT_CLIP_SEC = 0.5;
+export const DEFAULT_CUSTOM_EXPORT_LENGTH_SEC = 60;
 
 export interface ExportTrimRange {
   startSec: number;
@@ -54,6 +55,36 @@ export interface ExportTrimRange {
   isTrimmed: boolean;
   trimStartActive: boolean;
   trimEndActive: boolean;
+}
+
+/**
+ * Computes a clamped [startSec, endSec] range from a desired Start and max/target Length.
+ * Never pulls Start backward and never stretches past totalDurationSec:
+ * endSec = min(totalDurationSec, startSec + maxLengthSec).
+ */
+export function computeWindowRangeFromStart(params: {
+  startSec: number;
+  maxLengthSec: number;
+  totalDurationSec: number;
+}): { startSec: number; endSec: number } {
+  const full =
+    Number.isFinite(params.totalDurationSec) && params.totalDurationSec > 0
+      ? round3(params.totalDurationSec)
+      : 0;
+  if (full <= 0) return { startSec: 0, endSec: 0 };
+
+  const minClip = Math.min(MIN_EXPORT_CLIP_SEC, full);
+  const safeMaxLen = Math.max(
+    minClip,
+    Math.min(full, Number.isFinite(params.maxLengthSec) ? params.maxLengthSec : full)
+  );
+  const clampedStart = round3(
+    Math.max(0, Math.min(full - minClip, Number.isFinite(params.startSec) ? params.startSec : 0))
+  );
+  const clampedEnd = round3(
+    Math.min(full, Math.max(clampedStart + minClip, clampedStart + safeMaxLen))
+  );
+  return { startSec: clampedStart, endSec: clampedEnd };
 }
 
 /**
