@@ -6,8 +6,10 @@ import {
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
+  getCurrentYearString,
   normalizeBackgroundConfig,
   normalizeLogoConfig,
+  stripMp4Extension,
   type AlignmentSpeed,
   type BackgroundConfig,
   type ExportConfig,
@@ -125,12 +127,25 @@ export function loadInitialDraft(): ProjectDraft {
         ...DEFAULT_VISUALIZER_CONFIG,
         ...(parsed.visualizer ?? {}),
       },
-      exportConfig: {
-        ...DEFAULT_EXPORT_CONFIG,
-        ...(parsed.exportConfig ?? {}),
-        artist: typeof parsed.exportConfig?.artist === "string" ? parsed.exportConfig.artist : "",
-        title: typeof parsed.exportConfig?.title === "string" ? parsed.exportConfig.title : "",
-      },
+      exportConfig: (() => {
+        const rawExport: Partial<ExportConfig> = parsed.exportConfig ?? {};
+        const outputName = rawExport.outputName || DEFAULT_EXPORT_CONFIG.outputName;
+        const hasYearField = typeof rawExport.year === "string";
+        const defaultTitle = stripMp4Extension(outputName);
+        return {
+          ...DEFAULT_EXPORT_CONFIG,
+          ...rawExport,
+          outputName,
+          artist: typeof rawExport.artist === "string" ? rawExport.artist : "",
+          title:
+            hasYearField && typeof rawExport.title === "string"
+              ? rawExport.title
+              : typeof rawExport.title === "string" && rawExport.title.trim()
+                ? rawExport.title
+                : defaultTitle,
+          year: hasYearField ? rawExport.year : getCurrentYearString(),
+        };
+      })(),
       audioAssetId:
         typeof parsed.audioAssetId === "string" && parsed.audioAssetId.trim()
           ? parsed.audioAssetId

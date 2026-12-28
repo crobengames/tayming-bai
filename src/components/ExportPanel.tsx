@@ -13,6 +13,8 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  getCurrentYearString,
+  stripMp4Extension,
   type AspectRatio,
   type ExportConfig,
   type VideoResolution,
@@ -297,37 +299,66 @@ export function ExportPanel({
         )}
       </div>
 
-      {/* MP4 Metadata (optional; inherited audio tags are stripped by default) */}
+      {/* MP4 Metadata (inherited audio tags are stripped by default) */}
       <section className="space-y-2 rounded-lg border border-[#434343] bg-[#1d1d1d] p-2.5">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-          MP4 Metadata (Optional)
+          MP4 Metadata
         </div>
         <label className="block space-y-1">
-          <span className="text-[11px] text-neutral-400">Contributing Artist</span>
-          <input
-            type="text"
-            disabled={isRunning}
-            value={exportConfig.artist ?? ""}
-            onChange={(e) => onChangeExport({ artist: e.target.value })}
-            placeholder={
-              defaultArtist.trim()
-                ? `Default from Settings: ${defaultArtist.trim()}`
-                : "Blank (inherited audio tags stripped)"
-            }
-            className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[11px] text-neutral-400">Video Title</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-neutral-400">Title</span>
+            {(exportConfig.title ?? "").trim() !== stripMp4Extension(exportConfig.outputName) &&
+              !isRunning && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeExport({ title: stripMp4Extension(exportConfig.outputName) })
+                  }
+                  className="text-[10px] text-[#3771C8] hover:underline"
+                >
+                  Match file name
+                </button>
+              )}
+          </div>
           <input
             type="text"
             disabled={isRunning}
             value={exportConfig.title ?? ""}
             onChange={(e) => onChangeExport({ title: e.target.value })}
-            placeholder="Blank (optional)"
+            placeholder={stripMp4Extension(exportConfig.outputName) || "Blank (optional)"}
             className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
           />
         </label>
+        <div className="grid grid-cols-[1fr_84px] gap-2">
+          <label className="block space-y-1">
+            <span className="text-[11px] text-neutral-400">Contributing Artist</span>
+            <input
+              type="text"
+              disabled={isRunning}
+              value={exportConfig.artist ?? ""}
+              onChange={(e) => onChangeExport({ artist: e.target.value })}
+              placeholder={
+                defaultArtist.trim()
+                  ? `Default: ${defaultArtist.trim()}`
+                  : "Blank (tags stripped)"
+              }
+              className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] text-neutral-400">Year</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={10}
+              disabled={isRunning}
+              value={exportConfig.year ?? ""}
+              onChange={(e) => onChangeExport({ year: e.target.value })}
+              placeholder={getCurrentYearString()}
+              className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+            />
+          </label>
+        </div>
       </section>
 
       {!ffmpegAvailable && (

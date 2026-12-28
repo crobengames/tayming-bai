@@ -5,10 +5,12 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import {
+  getCurrentYearString,
   LOGO_POS_MAX,
   LOGO_POS_MIN,
   MAX_VISUALIZER_GRADIENT_COLORS,
   normalizeBackgroundConfig,
+  stripMp4Extension,
   type BackgroundConfig,
   type ExportConfig,
   type LogoConfig,
@@ -496,12 +498,20 @@ export function buildFfmpegArgs(params: {
 
   const metadataArgs: string[] = ["-map_metadata", "-1"];
   const cleanArtist = typeof exportConfig.artist === "string" ? exportConfig.artist.trim() : "";
-  const cleanTitle = typeof exportConfig.title === "string" ? exportConfig.title.trim() : "";
+  const cleanTitle =
+    typeof exportConfig.title === "string"
+      ? exportConfig.title.trim()
+      : stripMp4Extension(exportConfig.outputName);
+  const cleanYear =
+    typeof exportConfig.year === "string" ? exportConfig.year.trim() : getCurrentYearString();
   if (cleanArtist) {
     metadataArgs.push("-metadata", `artist=${cleanArtist}`);
   }
   if (cleanTitle) {
     metadataArgs.push("-metadata", `title=${cleanTitle}`);
+  }
+  if (cleanYear) {
+    metadataArgs.push("-metadata", `date=${cleanYear}`);
   }
 
   const args = [

@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type {
+  ExportConfig,
   LoadedProjectResponse,
   ProjectData,
   ProjectSummary,
@@ -24,8 +25,10 @@ import {
   DEFAULT_LANGUAGE_CODE,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
+  getCurrentYearString,
   normalizeBackgroundConfig,
   normalizeLogoConfig,
+  stripMp4Extension,
 } from "../../src/shared/types.js";
 import {
   getAsset,
@@ -173,7 +176,22 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
           : DEFAULT_LYRICS_STYLE.shadowColor,
     },
     visualizer: { ...DEFAULT_VISUALIZER_CONFIG, ...(raw.visualizer ?? {}) },
-    exportConfig: { ...DEFAULT_EXPORT_CONFIG, ...(raw.exportConfig ?? {}) },
+    exportConfig: (() => {
+      const rawExport: Partial<ExportConfig> = raw.exportConfig ?? {};
+      const outputName = rawExport.outputName || DEFAULT_EXPORT_CONFIG.outputName;
+      return {
+        ...DEFAULT_EXPORT_CONFIG,
+        ...rawExport,
+        outputName,
+        artist: typeof rawExport.artist === "string" ? rawExport.artist : "",
+        title:
+          typeof rawExport.title === "string"
+            ? rawExport.title
+            : stripMp4Extension(outputName),
+        year:
+          typeof rawExport.year === "string" ? rawExport.year : getCurrentYearString(),
+      };
+    })(),
     media: raw.media ?? {},
   };
 }

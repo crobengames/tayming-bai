@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Film, FolderOpen, ListMusic, Loader2, Palette, Save, Settings } from "lucide-react";
 import {
+  getCurrentYearString,
+  stripMp4Extension,
   type AppServerConfig,
   type BackgroundConfig,
   type ExportCheckResponse,
@@ -80,6 +82,18 @@ function buildProjectFingerprint(params: {
   logoId: string | null;
 }): string {
   return JSON.stringify(params);
+}
+
+function patchExportConfig(prev: ExportConfig, patch: Partial<ExportConfig>): ExportConfig {
+  const next: ExportConfig = { ...prev, ...patch };
+  if (patch.outputName !== undefined && patch.title === undefined) {
+    const prevBase = stripMp4Extension(prev.outputName);
+    const prevTitle = (prev.title ?? "").trim();
+    if (!prevTitle || prevTitle === prevBase) {
+      next.title = stripMp4Extension(patch.outputName);
+    }
+  }
+  return next;
 }
 
 export default function App() {
@@ -457,7 +471,9 @@ export default function App() {
       setIsPlaying(false);
       if (asset.durationSec) setDuration(asset.durationSec);
       const cleanName = file.name.replace(/\.[^.]+$/, "");
-      setExportConfig((prev) => ({ ...prev, outputName: cleanName || "tayming-bai-video" }));
+      setExportConfig((prev) =>
+        patchExportConfig(prev, { outputName: cleanName || "tayming-bai-video" })
+      );
       setLyricsStatusMessage("Audio loaded. Paste lyrics to time or auto-generate from audio.");
     } catch (err) {
       setToastError((err as Error).message);
@@ -1042,7 +1058,14 @@ export default function App() {
       const effectiveExportConfig: ExportConfig = {
         ...exportConfig,
         artist: (exportConfig.artist ?? "").trim() || settings.defaultArtist.trim(),
-        title: (exportConfig.title ?? "").trim(),
+        title:
+          typeof exportConfig.title === "string"
+            ? exportConfig.title.trim()
+            : stripMp4Extension(exportConfig.outputName),
+        year:
+          typeof exportConfig.year === "string"
+            ? exportConfig.year.trim()
+            : getCurrentYearString(),
       };
       const res = await fetch("/api/export", {
         method: "POST",
@@ -1247,7 +1270,7 @@ export default function App() {
       }
       applyExportLocationInfo(data as ExportLocationInfo);
       if (typeof data.outputName === "string" && data.outputName.trim()) {
-        setExportConfig((prev) => ({ ...prev, outputName: data.outputName }));
+        setExportConfig((prev) => patchExportConfig(prev, { outputName: data.outputName }));
       }
       await executeExportJob(data.filePath as string);
     } catch (err) {
@@ -1561,7 +1584,7 @@ export default function App() {
                 exportState={exportState}
                 onChangeExport={(patch) => {
                   setPendingOverwrite(null);
-                  setExportConfig((prev) => ({ ...prev, ...patch }));
+                  setExportConfig((prev) => patchExportConfig(prev, patch));
                 }}
                 onChangeExportDir={(dir) => void handleChangeExportDir(dir)}
                 onBrowseExportDir={() => void handleBrowseExportDir()}

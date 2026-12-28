@@ -9,6 +9,7 @@ import {
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
+  getCurrentYearString,
 } from "../../../src/shared/types.js";
 import { generateVignettePgmBuffer } from "../backgroundFilters.js";
 import {
@@ -40,10 +41,12 @@ describe("buildFfmpegArgs", () => {
     expect(res.args).toContain("0:a:0"); // Explicitly maps audio, ignoring embedded mjpeg cover art
     expect(res.args).toContain("-map_metadata");
     expect(res.args).toContain("-1");
-    expect(res.args).not.toContain("-metadata");
+    expect(res.args.some((a) => a.startsWith("artist="))).toBe(false);
+    expect(res.args).toContain(`title=${DEFAULT_EXPORT_CONFIG.outputName}`);
+    expect(res.args).toContain(`date=${getCurrentYearString()}`);
   });
 
-  it("strips inherited audio metadata by default and applies custom artist and title tags when set", () => {
+  it("strips inherited audio metadata by default and applies custom artist, title, and year tags", () => {
     const res = buildFfmpegArgs({
       audioPath: "song.mp3",
       assFileName: "subtitles.ass",
@@ -56,6 +59,7 @@ describe("buildFfmpegArgs", () => {
         ...DEFAULT_EXPORT_CONFIG,
         artist: "Croben",
         title: "Ikaw Gihapon",
+        year: "2026",
       },
     });
     const mapMetaIdx = res.args.indexOf("-map_metadata");
@@ -63,6 +67,24 @@ describe("buildFfmpegArgs", () => {
     expect(res.args[mapMetaIdx + 1]).toBe("-1");
     expect(res.args).toContain("artist=Croben");
     expect(res.args).toContain("title=Ikaw Gihapon");
+    expect(res.args).toContain("date=2026");
+
+    const cleared = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 60,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        artist: "",
+        title: "",
+        year: "",
+      },
+    });
+    expect(cleared.args).not.toContain("-metadata");
   });
 
   it("includes image blur-fill, dim overlay, and logo overlay when all provided", () => {

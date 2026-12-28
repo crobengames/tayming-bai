@@ -183,6 +183,15 @@ export interface ExportConfig {
   outputName: string;
   artist?: string;
   title?: string;
+  year?: string;
+}
+
+export function stripMp4Extension(name: string): string {
+  return (name || "").replace(/\.mp4$/i, "").trim();
+}
+
+export function getCurrentYearString(): string {
+  return String(new Date().getFullYear());
 }
 
 export interface SavedMediaMeta {
@@ -365,7 +374,8 @@ export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
   offsetMs: 0,
   outputName: "tayming-bai-video",
   artist: "",
-  title: "",
+  title: "tayming-bai-video",
+  year: getCurrentYearString(),
 };
 
 export interface AppServerConfig {
