@@ -1,3 +1,34 @@
+import {
+  DEFAULT_BACKGROUND_EXTRAS,
+  type BackgroundEffect,
+  type BackgroundMirrorMode,
+  type BackgroundOverlayMode,
+} from "./backgroundConfig.js";
+
+export type { BackgroundEffect, BackgroundMirrorMode, BackgroundOverlayMode };
+export {
+  BACKGROUND_EFFECT_OPTIONS,
+  BACKGROUND_MIRROR_OPTIONS,
+  BG_MOSAIC_MAX,
+  BG_MOSAIC_MIN,
+  BG_OFFSET_MAX,
+  BG_OFFSET_MIN,
+  BG_POSTERIZE_MAX,
+  BG_POSTERIZE_MIN,
+  BG_SCALE_MAX,
+  BG_SCALE_MIN,
+  BG_TILE_MAX,
+  BG_TILE_MIN,
+  LOGO_POS_MAX,
+  LOGO_POS_MIN,
+  computeBackgroundImageRect,
+  computeVignetteAlpha,
+  normalizeBackgroundConfig,
+  normalizeHexColor,
+  normalizeLogoConfig,
+  parseHexRgb,
+} from "./backgroundConfig.js";
+
 export type AspectRatio = "16:9" | "9:16";
 export type VideoResolution = "720p" | "1080p";
 export type DisplayMode = "single" | "current-next" | "three-line";
@@ -70,14 +101,30 @@ export interface BackgroundConfig {
   color: string;
   imageAssetId?: string;
   fit: BackgroundFit;
-  dimOpacity: number; // 0..0.9
+  dimOpacity: number; // 0..0.9 (legacy alias synced with overlayMode === "dim")
+  overlayMode: BackgroundOverlayMode;
+  overlayColor: string;
+  overlayOpacity: number; // 0..0.9
+  vignetteSoftness: number; // 0.15..0.95
+  effect: BackgroundEffect;
+  effectIntensity: number; // 0..1
+  effectColor: string; // tint color or duotone shadow color
+  effectSecondaryColor: string; // duotone highlight color
+  hueDegrees: number; // 0..360
+  mosaicSize: number; // 4..64 px
+  mirrorMode: BackgroundMirrorMode;
+  tileCount: number; // 2..6
+  posterizeLevels: number; // 2..12
+  scale: number; // 0.25..5.0
+  offsetX: number; // -1.0..1.0
+  offsetY: number; // -1.0..1.0
 }
 
 export interface LogoConfig {
   enabled: boolean;
   assetId?: string;
-  x: number; // normalized 0..1 (center anchor)
-  y: number; // normalized 0..1 (center anchor)
+  x: number; // normalized -0.5..1.5 (center anchor; negative/overflow allowed for padded logos)
+  y: number; // normalized -0.5..1.5 (center anchor; negative/overflow allowed for padded logos)
   widthPct: number; // 0.04..0.5 fraction of video width
   opacity: number; // 0..1
 }
@@ -194,6 +241,19 @@ export interface LoadedProjectResponse {
   logoAsset: MediaAsset | null;
 }
 
+export interface ExportLocationInfo {
+  exportDir: string;
+  defaultExportDir: string;
+  recentExportDirs: string[];
+}
+
+export interface ExportCheckResponse {
+  targetPath: string;
+  exists: boolean;
+  fileName: string;
+  dir: string;
+}
+
 export interface ProjectsListResponse {
   projects: ProjectSummary[];
   projectsDir: string;
@@ -239,6 +299,7 @@ export const DEFAULT_BACKGROUND_CONFIG: BackgroundConfig = {
   color: "#000000",
   fit: "cover",
   dimOpacity: 0,
+  ...DEFAULT_BACKGROUND_EXTRAS,
 };
 
 export const DEFAULT_LOGO_CONFIG: LogoConfig = {

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import {
+  LOGO_POS_MAX,
+  LOGO_POS_MIN,
   type AspectRatio,
   type BackgroundConfig,
   type LogoConfig,
@@ -9,6 +11,7 @@ import {
   type MediaAsset,
   type VisualizerConfig,
 } from "../shared/types";
+import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
 import {
   applyOffset,
   findActiveCueIndex,
@@ -117,8 +120,10 @@ export function PreviewCanvas({
   onChangeVisualizerPos,
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const vizCanvasRef = useRef<HTMLCanvasElement>(null);
   const seekBarRef = useRef<HTMLDivElement>(null);
+  const [loadedBgImg, setLoadedBgImg] = useState<HTMLImageElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const [snapX, setSnapX] = useState(false);
@@ -138,6 +143,41 @@ export function PreviewCanvas({
     ro.observe(el);
     return () => ro.disconnect();
   }, [aspectRatio]);
+
+  // Load background image HTMLImageElement whenever bgAsset URL changes
+  useEffect(() => {
+    if (background.mode !== "image" || !bgAsset?.url) {
+      setLoadedBgImg(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (!cancelled) setLoadedBgImg(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setLoadedBgImg(null);
+    };
+    img.src = bgAsset.url;
+    return () => {
+      cancelled = true;
+    };
+  }, [background.mode, bgAsset?.url]);
+
+  // Render background image, transform, effect, and dim/vignette overlay onto Canvas2D
+  useEffect(() => {
+    const canvas = bgCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(64, Math.round(stageSize.width * dpr));
+    const h = Math.max(64, Math.round(stageSize.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    renderBackgroundToCanvas(canvas, loadedBgImg, background);
+  }, [loadedBgImg, background, stageSize]);
 
   // Live Web Audio Visualizer + static idle preview
   useEffect(() => {
@@ -415,8 +455,10 @@ export function PreviewCanvas({
 
     let nx = (e.clientX - rect.left) / rect.width - dragStartOffset.current.dx;
     let ny = (e.clientY - rect.top) / rect.height - dragStartOffset.current.dy;
-    nx = Math.max(0, Math.min(1, nx));
-    ny = Math.max(0, Math.min(1, ny));
+    const minPos = dragTarget === "logo" ? LOGO_POS_MIN : 0;
+    const maxPos = dragTarget === "logo" ? LOGO_POS_MAX : 1;
+    nx = Math.max(minPos, Math.min(maxPos, nx));
+    ny = Math.max(minPos, Math.min(maxPos, ny));
 
     const snappedX = Math.abs(nx - 0.5) < 0.025;
     const snappedY = Math.abs(ny - 0.5) < 0.025;
@@ -443,7 +485,6 @@ export function PreviewCanvas({
     setSnapY(false);
   };
 
-  const hasBgImage = background.mode === "image" && Boolean(bgAsset?.url);
   const showPrevSlot = style.displayMode === "three-line";
   const showNextSlot = style.displayMode === "current-next" || style.displayMode === "three-line";
   const inactiveOp = style.inactiveOpacity ?? 0.42;
@@ -535,41 +576,11 @@ export function PreviewCanvas({
             aspectRatio === "9:16" ? "h-full max-h-full w-auto max-w-full" : "w-full max-w-4xl"
           }`}
         >
-          {/* Background image modes */}
-          {hasBgImage && bgAsset && background.fit === "blur-fill" && (
-            <>
-              <img
-                src={bgAsset.url}
-                alt=""
-                draggable={false}
-                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-xl"
-              />
-              <img
-                src={bgAsset.url}
-                alt=""
-                draggable={false}
-                className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-              />
-            </>
-          )}
-          {hasBgImage && bgAsset && background.fit !== "blur-fill" && (
-            <img
-              src={bgAsset.url}
-              alt=""
-              draggable={false}
-              className={`pointer-events-none absolute inset-0 h-full w-full ${
-                background.fit === "contain" ? "object-contain" : "object-cover"
-              }`}
-            />
-          )}
-
-          {/* Dim overlay */}
-          {hasBgImage && background.dimOpacity > 0 && (
-            <div
-              className="pointer-events-none absolute inset-0"
-              style={{ backgroundColor: `rgba(0,0,0,${background.dimOpacity})` }}
-            />
-          )}
+          {/* Background canvas (handles solid color, fit, scale/offset, 13 effects, dim/vignette) */}
+          <canvas
+            ref={bgCanvasRef}
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          />
 
           {/* Snap guides while dragging */}
           {dragTarget && snapX && (

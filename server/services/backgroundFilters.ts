@@ -1,0 +1,367 @@
+import {
+  computeBackgroundImageRect,
+  computeVignetteAlpha,
+  normalizeBackgroundConfig,
+  parseHexRgb,
+  type BackgroundConfig,
+} from "../../src/shared/types.js";
+
+function toFfmpegHexColor(hex: string): string {
+  const cleaned = (hex || "#000000").trim().replace(/^#/, "");
+  const valid = /^[0-9a-fA-F]{6}$/.test(cleaned) ? cleaned : "000000";
+  return `0x${valid.toUpperCase()}`;
+}
+
+/**
+ * Generates a binary P5 grayscale PGM radial vignette alpha mask (1 byte/pixel)
+ * using the exact same smoothstep falloff curve as Canvas2D preview.
+ */
+export function generateVignettePgmBuffer(
+  width: number,
+  height: number,
+  strength: number,
+  softness: number
+): Buffer {
+  const safeW = Math.max(2, Math.round(width));
+  const safeH = Math.max(2, Math.round(height));
+  const header = Buffer.from(`P5\n${safeW} ${safeH}\n255\n`, "ascii");
+  const pixels = Buffer.allocUnsafe(safeW * safeH);
+
+  const halfW = safeW / 2;
+  const halfH = safeH / 2;
+
+  for (let y = 0; y < safeH; y++) {
+    const dy = (y + 0.5 - halfH) / halfH;
+    const dySq = dy * dy;
+    const rowOffset = y * safeW;
+    for (let x = 0; x < safeW; x++) {
+      const dx = (x + 0.5 - halfW) / halfW;
+      const normDist = Math.sqrt(dx * dx + dySq) / Math.SQRT2;
+      const alpha = computeVignetteAlpha(normDist, softness, strength);
+      pixels[rowOffset + x] = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+    }
+  }
+
+  return Buffer.concat([header, pixels]);
+}
+
+function buildEffectFilters(
+  inLabel: string,
+  outLabel: string,
+  bg: BackgroundConfig,
+  width: number,
+  height: number
+): string[] {
+  const s = Math.max(0, Math.min(1, bg.effectIntensity));
+  const shortEdgeScale = Math.min(width, height) / 1080;
+
+  switch (bg.effect) {
+    case "original":
+      return [];
+
+    case "desaturate": {
+      const sat = (1 - s).toFixed(3);
+      return [`[${inLabel}]hue=s=${sat}[${outLabel}]`];
+    }
+
+    case "color-tint": {
+      if (s <= 0) return [];
+      const [r, g, b] = parseHexRgb(bg.effectColor, "#3771c8");
+      const tr = r / 255;
+      const tg = g / 255;
+      const tb = b / 255;
+      const inv = 1 - s;
+      const rr = (inv + s * 0.299 * tr).toFixed(4);
+      const rg = (s * 0.587 * tr).toFixed(4);
+      const rb = (s * 0.114 * tr).toFixed(4);
+      const gr = (s * 0.299 * tg).toFixed(4);
+      const gg = (inv + s * 0.587 * tg).toFixed(4);
+      const gb = (s * 0.114 * tg).toFixed(4);
+      const br = (s * 0.299 * tb).toFixed(4);
+      const bgVal = (s * 0.587 * tb).toFixed(4);
+      const bb = (inv + s * 0.114 * tb).toFixed(4);
+      return [
+        `[${inLabel}]format=rgb24,colorchannelmixer=rr=${rr}:rg=${rg}:rb=${rb}:gr=${gr}:gg=${gg}:gb=${gb}:br=${br}:bg=${bgVal}:bb=${bb},format=yuv420p[${outLabel}]`,
+      ];
+    }
+
+    case "hue-shift": {
+      const deg = Math.round(bg.hueDegrees % 360);
+      if (deg === 0) return [];
+      return [`[${inLabel}]hue=h=${deg}[${outLabel}]`];
+    }
+
+    case "duotone": {
+      if (s <= 0) return [];
+      const [r1, g1, b1] = parseHexRgb(bg.effectColor, "#3771c8");
+      const [r2, g2, b2] = parseHexRgb(bg.effectSecondaryColor, "#ff6600");
+      const lumaToDuo =
+        `format=rgb24,colorchannelmixer=rr=0.299:rg=0.587:rb=0.114:gr=0.299:gg=0.587:gb=0.114:br=0.299:bg=0.587:bb=0.114,` +
+        `lutrgb=r='clip(${r1}+(${r2}-${r1})*val/255,0,255)':g='clip(${g1}+(${g2}-${g1})*val/255,0,255)':b='clip(${b1}+(${b2}-${b1})*val/255,0,255)'`;
+      if (s >= 0.995) {
+        return [`[${inLabel}]${lumaToDuo},format=yuv420p[${outLabel}]`];
+      }
+      return [
+        `[${inLabel}]format=rgb24,split[dtorig][dtsrc]`,
+        `[dtsrc]${lumaToDuo}[dtmapped]`,
+        `[dtorig][dtmapped]blend=all_mode=normal:all_opacity=${s.toFixed(3)},format=yuv420p[${outLabel}]`,
+      ];
+    }
+
+    case "sepia": {
+      if (s <= 0) return [];
+      const inv = 1 - s;
+      const rr = (inv + s * 0.393).toFixed(4);
+      const rg = (s * 0.769).toFixed(4);
+      const rb = (s * 0.189).toFixed(4);
+      const gr = (s * 0.349).toFixed(4);
+      const gg = (inv + s * 0.686).toFixed(4);
+      const gb = (s * 0.168).toFixed(4);
+      const br = (s * 0.272).toFixed(4);
+      const bgVal = (s * 0.534).toFixed(4);
+      const bb = (inv + s * 0.131).toFixed(4);
+      return [
+        `[${inLabel}]format=rgb24,colorchannelmixer=rr=${rr}:rg=${rg}:rb=${rb}:gr=${gr}:gg=${gg}:gb=${gb}:br=${br}:bg=${bgVal}:bb=${bb},format=yuv420p[${outLabel}]`,
+      ];
+    }
+
+    case "blur": {
+      if (s <= 0) return [];
+      const sigma = Math.max(0.5, s * shortEdgeScale * 32).toFixed(2);
+      return [`[${inLabel}]gblur=sigma=${sigma}[${outLabel}]`];
+    }
+
+    case "mosaic": {
+      const blockPx = Math.max(2, Math.round(bg.mosaicSize * shortEdgeScale));
+      const smallW = Math.max(2, Math.round(width / blockPx));
+      const smallH = Math.max(2, Math.round(height / blockPx));
+      return [
+        `[${inLabel}]scale=${smallW}:${smallH}:flags=area,scale=${width}:${height}:flags=neighbor[${outLabel}]`,
+      ];
+    }
+
+    case "mirror": {
+      if (bg.mirrorMode === "flip-v") {
+        return [`[${inLabel}]vflip[${outLabel}]`];
+      }
+      if (bg.mirrorMode === "split-lr") {
+        const halfW = Math.max(2, Math.floor(width / 2));
+        return [
+          `[${inLabel}]split[mir1][mir2]`,
+          `[mir1]crop=${halfW}:${height}:0:0[mirl]`,
+          `[mir2]crop=${halfW}:${height}:0:0,hflip[mirr]`,
+          `[mirl][mirr]hstack,scale=${width}:${height}[${outLabel}]`,
+        ];
+      }
+      if (bg.mirrorMode === "quad") {
+        const halfW = Math.max(2, Math.floor(width / 2));
+        const halfH = Math.max(2, Math.floor(height / 2));
+        return [
+          `[${inLabel}]split[q1][q2]`,
+          `[q1]crop=${halfW}:${halfH}:0:0[qtl]`,
+          `[q2]crop=${halfW}:${halfH}:0:0,hflip[qtr]`,
+          `[qtl][qtr]hstack,split[qt][qb0]`,
+          `[qb0]vflip[qb]`,
+          `[qt][qb]vstack,scale=${width}:${height}[${outLabel}]`,
+        ];
+      }
+      return [`[${inLabel}]hflip[${outLabel}]`];
+    }
+
+    case "tile": {
+      const n = Math.max(2, Math.min(6, Math.round(bg.tileCount)));
+      const tileW = Math.max(2, Math.ceil(width / n));
+      const tileH = Math.max(2, Math.ceil(height / n));
+      const rowLabels = Array.from({ length: n }, (_, i) => `tcol${i}`);
+      const stackLabels = Array.from({ length: n }, (_, i) => `trow${i}`);
+      return [
+        `[${inLabel}]scale=${tileW}:${tileH},split=${n}${rowLabels.map((l) => `[${l}]`).join("")}`,
+        `${rowLabels.map((l) => `[${l}]`).join("")}hstack=inputs=${n},split=${n}${stackLabels.map((l) => `[${l}]`).join("")}`,
+        `${stackLabels.map((l) => `[${l}]`).join("")}vstack=inputs=${n},crop=${width}:${height}:0:0[${outLabel}]`,
+      ];
+    }
+
+    case "invert": {
+      if (s <= 0) return [];
+      if (s >= 0.995) {
+        return [`[${inLabel}]format=rgb24,negate,format=yuv420p[${outLabel}]`];
+      }
+      const inv = (1 - s).toFixed(4);
+      const sf = s.toFixed(4);
+      const expr = `val*${inv}+(255-val)*${sf}`;
+      return [
+        `[${inLabel}]format=rgb24,lutrgb=r='${expr}':g='${expr}':b='${expr}',format=yuv420p[${outLabel}]`,
+      ];
+    }
+
+    case "high-contrast": {
+      if (s <= 0) return [];
+      const contrast = (1 + 0.85 * s).toFixed(3);
+      const brightness = (-0.06 * s).toFixed(3);
+      const saturation = (1 + 0.25 * s).toFixed(3);
+      return [
+        `[${inLabel}]eq=contrast=${contrast}:brightness=${brightness}:saturation=${saturation}[${outLabel}]`,
+      ];
+    }
+
+    case "posterize": {
+      const levels = Math.max(2, Math.min(12, Math.round(bg.posterizeLevels)));
+      const maxStep = levels - 1;
+      const expr = `round(val*${maxStep}/255)*255/${maxStep}`;
+      return [
+        `[${inLabel}]format=rgb24,lutrgb=r='${expr}':g='${expr}':b='${expr}',format=yuv420p[${outLabel}]`,
+      ];
+    }
+
+    default:
+      return [];
+  }
+}
+
+export interface BackgroundFilterGraphParams {
+  hasBgImage: boolean;
+  bgInputIdx: number;
+  vignetteMaskInputIdx: number;
+  width: number;
+  height: number;
+  fps: number;
+  durationSec: number;
+  background: BackgroundConfig;
+  imageWidth?: number;
+  imageHeight?: number;
+}
+
+export interface BackgroundFilterGraphResult {
+  filters: string[];
+  outputLabel: string;
+}
+
+/**
+ * Pure builder for the background layer, image transform (scale & X/Y offset),
+ * selected image effect (13 effects), and Dim / colored Vignette overlay.
+ */
+export function buildBackgroundFilterGraph(
+  params: BackgroundFilterGraphParams
+): BackgroundFilterGraphResult {
+  const {
+    hasBgImage,
+    bgInputIdx,
+    vignetteMaskInputIdx,
+    width,
+    height,
+    fps,
+    durationSec,
+    imageWidth,
+    imageHeight,
+  } = params;
+
+  const bg = normalizeBackgroundConfig(params.background);
+  const safeDuration = Math.max(0.5, durationSec).toFixed(3);
+  const bgHex = toFfmpegHexColor(bg.color);
+  const filters: string[] = [];
+  let currentLabel = "bg";
+
+  const hasTransform =
+    Math.abs(bg.scale - 1) > 0.001 ||
+    Math.abs(bg.offsetX) > 0.001 ||
+    Math.abs(bg.offsetY) > 0.001;
+
+  // 1. Base background + fit + optional scale/reposition transform
+  if (!hasBgImage) {
+    filters.push(
+      `color=c=${bgHex}:s=${width}x${height}:r=${fps}:d=${safeDuration},format=yuv420p[bg]`
+    );
+  } else if (!hasTransform) {
+    if (bg.fit === "contain") {
+      filters.push(
+        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+          `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgHex},setsar=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+      );
+    } else if (bg.fit === "blur-fill") {
+      filters.push(
+        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
+          `crop=${width}:${height},gblur=sigma=28,setsar=1[bgblur]`,
+        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,setsar=1[bgfg]`,
+        `[bgblur][bgfg]overlay=(W-w)/2:(H-h)/2,trim=duration=${safeDuration},format=yuv420p[bg]`
+      );
+    } else {
+      filters.push(
+        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
+          `crop=${width}:${height},setsar=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+      );
+    }
+  } else {
+    // Transformed background image (scale 25%..500% and/or offsetX/Y -100%..+100%)
+    if (bg.fit === "blur-fill") {
+      filters.push(
+        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
+          `crop=${width}:${height},gblur=sigma=28,setsar=1,trim=duration=${safeDuration}[bgbase]`
+      );
+    } else {
+      filters.push(
+        `color=c=${bgHex}:s=${width}x${height}:r=${fps}:d=${safeDuration},setsar=1[bgbase]`
+      );
+    }
+
+    if (imageWidth && imageHeight && imageWidth > 0 && imageHeight > 0) {
+      const rect = computeBackgroundImageRect({
+        canvasW: width,
+        canvasH: height,
+        imageW: imageWidth,
+        imageH: imageHeight,
+        fit: bg.fit,
+        scale: bg.scale,
+        offsetX: bg.offsetX,
+        offsetY: bg.offsetY,
+      });
+      filters.push(
+        `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},setsar=1[bgfg]`,
+        `[bgbase][bgfg]overlay=x=${rect.drawX}:y=${rect.drawY}:shortest=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+      );
+    } else {
+      const scaleExpr = bg.scale.toFixed(4);
+      const ratioFn = bg.fit === "cover" ? "max" : "min";
+      const dx = Math.round(bg.offsetX * width);
+      const dy = Math.round(bg.offsetY * height);
+      filters.push(
+        `[${bgInputIdx}:v]scale='max(2,trunc(iw*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))':'max(2,trunc(ih*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))',setsar=1[bgfg]`,
+        `[bgbase][bgfg]overlay=x='(W-w)/2+(${dx})':y='(H-h)/2+(${dy})':shortest=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+      );
+    }
+  }
+
+  // 2. Image effects (only when in image mode)
+  if (hasBgImage && bg.effect !== "original") {
+    const effectSteps = buildEffectFilters(currentLabel, "bgefx", bg, width, height);
+    if (effectSteps.length > 0) {
+      filters.push(...effectSteps);
+      currentLabel = "bgefx";
+    }
+  }
+
+  // 3. Dim or colored Vignette overlay (image mode)
+  if (hasBgImage && bg.overlayMode === "dim" && bg.overlayOpacity > 0) {
+    const dim = Math.max(0, Math.min(0.95, bg.overlayOpacity)).toFixed(3);
+    const overlayHex = toFfmpegHexColor(bg.overlayColor);
+    filters.push(
+      `[${currentLabel}]drawbox=x=0:y=0:w=iw:h=ih:color=${overlayHex}@${dim}:t=fill[bgoverlay]`
+    );
+    currentLabel = "bgoverlay";
+  } else if (
+    hasBgImage &&
+    bg.overlayMode === "vignette" &&
+    bg.overlayOpacity > 0 &&
+    vignetteMaskInputIdx >= 0
+  ) {
+    const overlayHex = toFfmpegHexColor(bg.overlayColor);
+    filters.push(
+      `color=c=${overlayHex}:s=${width}x${height}:r=${fps}:d=${safeDuration},format=rgba[vigfill]`,
+      `[${vignetteMaskInputIdx}:v]trim=duration=${safeDuration},format=gray[vigmask]`,
+      `[vigfill][vigmask]alphamerge[vig]`,
+      `[${currentLabel}][vig]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]`
+    );
+    currentLabel = "bgoverlay";
+  }
+
+  return { filters, outputLabel: currentLabel };
+}

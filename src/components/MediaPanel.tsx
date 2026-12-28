@@ -3,11 +3,9 @@ import {
   AlertTriangle,
   FileAudio,
   FileText,
-  Image as ImageIcon,
   Loader2,
   Music,
   Sparkles,
-  Trash2,
   Upload,
   Wand2,
   XCircle,
@@ -15,12 +13,13 @@ import {
 import {
   LANGUAGE_OPTIONS,
   type BackgroundConfig,
-  type BackgroundFit,
   type LogoConfig,
   type LyricJobProgress,
   type MediaAsset,
 } from "../shared/types";
 import { formatTimestamp, stripSectionHeaders } from "../shared/subtitles";
+import { BackgroundControls } from "./BackgroundControls";
+import { LogoControls } from "./LogoControls";
 
 type LyricsSourceTab = "generate" | "paste" | "import";
 
@@ -95,8 +94,6 @@ export function MediaPanel({
   const [importText, setImportText] = useState("");
   const [elapsedSec, setElapsedSec] = useState(0);
   const audioInputRef = useRef<HTMLInputElement>(null);
-  const bgInputRef = useRef<HTMLInputElement>(null);
-  const logoInputRef = useRef<HTMLInputElement>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -189,273 +186,24 @@ export function MediaPanel({
       </section>
 
       {/* 2. Background */}
-      <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
-            <ImageIcon className="h-3.5 w-3.5 text-[#3771C8]" />
-            <span>Background</span>
-          </div>
-          <div className="flex overflow-hidden rounded border border-[#434343] text-[11px]">
-            <button
-              type="button"
-              onClick={() => onChangeBackground({ mode: "color" })}
-              className={`px-2 py-0.5 ${
-                background.mode === "color"
-                  ? "bg-[#3771C8] font-medium text-white"
-                  : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-              }`}
-            >
-              Color
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeBackground({ mode: "image" })}
-              className={`px-2 py-0.5 ${
-                background.mode === "image"
-                  ? "bg-[#3771C8] font-medium text-white"
-                  : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-              }`}
-            >
-              Image
-            </button>
-          </div>
-        </div>
-
-        <input
-          ref={bgInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onUploadBg(file);
-            e.target.value = "";
-          }}
-        />
-
-        <div className="flex items-center gap-2">
-          <input
-            type="color"
-            value={background.color}
-            onChange={(e) => onChangeBackground({ color: e.target.value })}
-            className="h-8 w-10 shrink-0 rounded"
-            title="Background fallback color"
-          />
-          <input
-            type="text"
-            value={background.color}
-            onChange={(e) => onChangeBackground({ color: e.target.value })}
-            className="w-full rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1 text-xs font-mono text-neutral-200 focus:border-[#3771C8] focus:outline-none"
-            placeholder="#000000"
-          />
-        </div>
-
-        {background.mode === "image" && (
-          <div className="mt-2.5 space-y-2.5">
-            {bgAsset ? (
-              <div className="flex items-center justify-between gap-2 rounded border border-[#434343] bg-[#1d1d1d] p-1.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <img
-                    src={bgAsset.url}
-                    alt="Background preview"
-                    className="h-8 w-12 rounded object-cover"
-                  />
-                  <span className="truncate text-[11px] text-neutral-300">
-                    {bgAsset.originalName}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => bgInputRef.current?.click()}
-                    className="rounded border border-[#434343] bg-[#303030] px-1.5 py-0.5 text-[10px] text-neutral-200 hover:bg-[#3a3a3a]"
-                  >
-                    Replace
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onRemoveBg}
-                    className="rounded p-1 text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
-                    title="Remove background image"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={isUploadingBg}
-                onClick={() => bgInputRef.current?.click()}
-                className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[#555] bg-[#1e1e1e] py-2 text-xs text-neutral-300 hover:border-[#3771C8] hover:text-white"
-              >
-                {isUploadingBg ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Upload className="h-3.5 w-3.5" />
-                )}
-                <span>{isUploadingBg ? "Uploading..." : "Upload background image"}</span>
-              </button>
-            )}
-
-            <div className="grid grid-cols-3 gap-1 text-[11px]">
-              {(["cover", "contain", "blur-fill"] as BackgroundFit[]).map((fit) => (
-                <button
-                  key={fit}
-                  type="button"
-                  onClick={() => onChangeBackground({ fit })}
-                  className={`rounded border px-2 py-1 capitalize ${
-                    background.fit === fit
-                      ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                      : "border-[#434343] bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-                  }`}
-                >
-                  {fit === "blur-fill" ? "Blur Fill" : fit}
-                </button>
-              ))}
-            </div>
-
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] text-neutral-400">
-                <span>Dim Overlay</span>
-                <span className="font-mono text-neutral-200">
-                  {Math.round(background.dimOpacity * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={0.85}
-                step={0.05}
-                value={background.dimOpacity}
-                onChange={(e) =>
-                  onChangeBackground({ dimOpacity: Number.parseFloat(e.target.value) })
-                }
-                className="w-full"
-              />
-            </label>
-          </div>
-        )}
-      </section>
+      <BackgroundControls
+        bgAsset={bgAsset}
+        background={background}
+        isUploadingBg={isUploadingBg}
+        onUploadBg={onUploadBg}
+        onRemoveBg={onRemoveBg}
+        onChangeBackground={onChangeBackground}
+      />
 
       {/* 3. Optional Logo */}
-      <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
-            <Sparkles className="h-3.5 w-3.5 text-[#00AA00]" />
-            <span>Logo (Optional)</span>
-          </div>
-          {logoAsset && (
-            <button
-              type="button"
-              onClick={onRemoveLogo}
-              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
-            >
-              <Trash2 className="h-3 w-3" />
-              Remove
-            </button>
-          )}
-        </div>
-
-        <input
-          ref={logoInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onUploadLogo(file);
-            e.target.value = "";
-          }}
-        />
-
-        {logoAsset ? (
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2 rounded border border-[#434343] bg-[#1d1d1d] p-1.5">
-              <div className="checkerboard-bg flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded">
-                <img src={logoAsset.url} alt="Logo" className="max-h-full max-w-full object-contain" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[11px] text-neutral-200">{logoAsset.originalName}</div>
-                <div className="text-[10px] text-neutral-500">Drag on preview to position</div>
-              </div>
-              <button
-                type="button"
-                onClick={() => logoInputRef.current?.click()}
-                className="rounded border border-[#434343] bg-[#303030] px-1.5 py-0.5 text-[10px] text-neutral-200 hover:bg-[#3a3a3a]"
-              >
-                Replace
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Size</span>
-                  <span className="font-mono text-neutral-200">{Math.round(logo.widthPct * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={0.4}
-                  step={0.01}
-                  value={logo.widthPct}
-                  onChange={(e) => onChangeLogo({ widthPct: Number.parseFloat(e.target.value) })}
-                  className="w-full"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Opacity</span>
-                  <span className="font-mono text-neutral-200">{Math.round(logo.opacity * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={1}
-                  step={0.05}
-                  value={logo.opacity}
-                  onChange={(e) => onChangeLogo({ opacity: Number.parseFloat(e.target.value) })}
-                  className="w-full"
-                />
-              </label>
-            </div>
-
-            <div className="flex gap-1 text-[10px]">
-              {[
-                { label: "Top L", x: 0.1, y: 0.12 },
-                { label: "Top R", x: 0.9, y: 0.12 },
-                { label: "Bot L", x: 0.1, y: 0.88 },
-                { label: "Bot R", x: 0.9, y: 0.88 },
-              ].map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => onChangeLogo({ x: preset.x, y: preset.y })}
-                  className="flex-1 rounded border border-[#434343] bg-[#1e1e1e] py-1 text-neutral-300 hover:border-[#00AA00] hover:text-white"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            disabled={isUploadingLogo}
-            onClick={() => logoInputRef.current?.click()}
-            className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[#555] bg-[#1e1e1e] py-2 text-xs text-neutral-300 hover:border-[#00AA00] hover:text-white"
-          >
-            {isUploadingLogo ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" />
-            )}
-            <span>{isUploadingLogo ? "Uploading..." : "Add optional logo (PNG/WEBP)"}</span>
-          </button>
-        )}
-      </section>
+      <LogoControls
+        logoAsset={logoAsset}
+        logo={logo}
+        isUploadingLogo={isUploadingLogo}
+        onUploadLogo={onUploadLogo}
+        onRemoveLogo={onRemoveLogo}
+        onChangeLogo={onChangeLogo}
+      />
 
       {/* 4. Lyrics / Subtitle Source */}
       <section className="flex flex-1 flex-col rounded-lg border border-[#434343] bg-[#282828] p-3">

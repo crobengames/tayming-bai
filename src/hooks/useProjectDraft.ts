@@ -6,6 +6,8 @@ import {
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
+  normalizeBackgroundConfig,
+  normalizeLogoConfig,
   type AlignmentSpeed,
   type BackgroundConfig,
   type ExportConfig,
@@ -68,29 +70,25 @@ export function loadInitialDraft(): ProjectDraft {
       pastedLyrics: typeof parsed.pastedLyrics === "string" ? parsed.pastedLyrics : "",
       languageCode: parsed.languageCode || DEFAULT_LANGUAGE_CODE,
       customLanguage: typeof parsed.customLanguage === "string" ? parsed.customLanguage : "",
-      background: {
-        ...DEFAULT_BACKGROUND_CONFIG,
-        ...(parsedBg ?? {}),
-        imageAssetId:
-          typeof parsedBg?.imageAssetId === "string" && parsedBg.imageAssetId.trim()
-            ? parsedBg.imageAssetId
-            : undefined,
-        mode:
-          parsedBg?.mode === "image" && parsedBg?.imageAssetId
-            ? "image"
-            : parsedBg?.mode === "image"
-              ? "color"
-              : parsedBg?.mode || "color",
-      },
-      logo: {
-        ...DEFAULT_LOGO_CONFIG,
-        ...(parsedLogo ?? {}),
-        assetId:
-          typeof parsedLogo?.assetId === "string" && parsedLogo.assetId.trim()
-            ? parsedLogo.assetId
-            : undefined,
-        enabled: Boolean(parsedLogo?.enabled && parsedLogo?.assetId),
-      },
+      background: (() => {
+        const normalized = normalizeBackgroundConfig(parsedBg);
+        return {
+          ...normalized,
+          mode:
+            normalized.mode === "image" && normalized.imageAssetId
+              ? "image"
+              : normalized.mode === "image"
+                ? "color"
+                : normalized.mode,
+        };
+      })(),
+      logo: (() => {
+        const normalized = normalizeLogoConfig(parsedLogo);
+        return {
+          ...normalized,
+          enabled: Boolean(normalized.enabled && normalized.assetId),
+        };
+      })(),
       style: {
         ...DEFAULT_LYRICS_STYLE,
         ...(parsed.style ?? {}),
