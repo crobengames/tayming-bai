@@ -21,6 +21,7 @@ import {
   type VisualizerConfig,
   type VisualizerStyle,
 } from "../shared/types";
+import { SliderInput } from "./SliderInput";
 
 interface StylePanelProps {
   style: LyricsStyleConfig;
@@ -242,37 +243,29 @@ function PositionControls({ x, y, presets, onChange }: PositionControlsProps) {
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="block space-y-1">
-          <div className="flex justify-between text-[11px] text-neutral-400">
-            <span>Horizontal (X)</span>
-            <span className="font-mono text-neutral-200">{Math.round(x * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={x}
-            onChange={(e) => onChange({ x: Number.parseFloat(e.target.value) })}
-            className="w-full"
-          />
-        </label>
+        <SliderInput
+          label="Horiz (X)"
+          value={x}
+          min={0}
+          max={1}
+          step={0.01}
+          displayScale={100}
+          suffix="%"
+          inputWidthClass="w-11"
+          onChange={(nx) => onChange({ x: nx })}
+        />
 
-        <label className="block space-y-1">
-          <div className="flex justify-between text-[11px] text-neutral-400">
-            <span>Vertical (Y)</span>
-            <span className="font-mono text-neutral-200">{Math.round(y * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={y}
-            onChange={(e) => onChange({ y: Number.parseFloat(e.target.value) })}
-            className="w-full"
-          />
-        </label>
+        <SliderInput
+          label="Vert (Y)"
+          value={y}
+          min={0}
+          max={1}
+          step={0.01}
+          displayScale={100}
+          suffix="%"
+          inputWidthClass="w-11"
+          onChange={(ny) => onChange({ y: ny })}
+        />
       </div>
     </div>
   );
@@ -348,46 +341,33 @@ export function StylePanel({
         </div>
 
         {style.transitionEffect !== "none" && (
-          <label className="block space-y-1">
-            <div className="flex justify-between text-[11px] text-neutral-400">
-              <span>Transition Speed</span>
-              <span className="font-mono text-neutral-200">{style.transitionMs}ms</span>
-            </div>
-            <input
-              type="range"
-              min={100}
-              max={600}
-              step={20}
-              value={style.transitionMs}
-              onChange={(e) => {
-                const ms = Number.parseInt(e.target.value, 10);
-                onChangeStyle({ transitionMs: ms, fadeMs: ms });
-              }}
-              className="w-full"
-            />
-          </label>
+          <SliderInput
+            label="Transition Speed"
+            value={style.transitionMs}
+            min={100}
+            max={600}
+            step={20}
+            nudgeStep={10}
+            suffix="ms"
+            inputWidthClass="w-13"
+            onChange={(ms) => {
+              const rounded = Math.round(ms);
+              onChangeStyle({ transitionMs: rounded, fadeMs: rounded });
+            }}
+          />
         )}
 
         {showInactiveControls && (
-          <label className="block space-y-1">
-            <div className="flex justify-between text-[11px] text-neutral-400">
-              <span>Prev / Next Opacity</span>
-              <span className="font-mono text-neutral-200">
-                {Math.round(style.inactiveOpacity * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.2}
-              max={0.75}
-              step={0.05}
-              value={style.inactiveOpacity}
-              onChange={(e) =>
-                onChangeStyle({ inactiveOpacity: Number.parseFloat(e.target.value) })
-              }
-              className="w-full"
-            />
-          </label>
+          <SliderInput
+            label="Prev / Next Opacity"
+            value={style.inactiveOpacity}
+            min={0.2}
+            max={0.75}
+            step={0.05}
+            displayScale={100}
+            suffix="%"
+            onChange={(inactiveOpacity) => onChangeStyle({ inactiveOpacity })}
+          />
         )}
       </section>
 
@@ -412,21 +392,15 @@ export function StylePanel({
           </select>
         </label>
 
-        <label className="block space-y-1">
-          <div className="flex justify-between text-[11px] text-neutral-400">
-            <span>Font Size</span>
-            <span className="font-mono text-neutral-200">{style.fontSizePx}px</span>
-          </div>
-          <input
-            type="range"
-            min={28}
-            max={96}
-            step={2}
-            value={style.fontSizePx}
-            onChange={(e) => onChangeStyle({ fontSizePx: Number.parseInt(e.target.value, 10) })}
-            className="w-full"
-          />
-        </label>
+        <SliderInput
+          label="Font Size"
+          value={style.fontSizePx}
+          min={28}
+          max={96}
+          step={2}
+          suffix="px"
+          onChange={(fontSizePx) => onChangeStyle({ fontSizePx: Math.round(fontSizePx) })}
+        />
 
         <div className="flex items-center justify-between gap-2">
           <button
@@ -467,21 +441,16 @@ export function StylePanel({
           </div>
         </div>
 
-        <label className="block space-y-1">
-          <div className="flex justify-between text-[11px] text-neutral-400">
-            <span>Max Text Width</span>
-            <span className="font-mono text-neutral-200">{Math.round(style.maxWidthPct * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0.4}
-            max={0.94}
-            step={0.02}
-            value={style.maxWidthPct}
-            onChange={(e) => onChangeStyle({ maxWidthPct: Number.parseFloat(e.target.value) })}
-            className="w-full"
-          />
-        </label>
+        <SliderInput
+          label="Max Text Width"
+          value={style.maxWidthPct}
+          min={0.4}
+          max={0.94}
+          step={0.02}
+          displayScale={100}
+          suffix="%"
+          onChange={(maxWidthPct) => onChangeStyle({ maxWidthPct })}
+        />
       </section>
 
       {/* 4. Lyrics Color, Stroke & Shadow */}
@@ -540,39 +509,27 @@ export function StylePanel({
           </label>
         </div>
 
-        <label className="block space-y-1">
-          <div className="flex justify-between text-[11px] text-neutral-400">
-            <span>Stroke Width</span>
-            <span className="font-mono text-neutral-200">{style.outlineWidth}</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={8}
-            step={0.5}
-            value={style.outlineWidth}
-            onChange={(e) => onChangeStyle({ outlineWidth: Number.parseFloat(e.target.value) })}
-            className="w-full"
-          />
-        </label>
+        <SliderInput
+          label="Stroke Width"
+          value={style.outlineWidth}
+          min={0}
+          max={8}
+          step={0.5}
+          decimals={2}
+          nudgeStep={0.5}
+          onChange={(outlineWidth) => onChangeStyle({ outlineWidth })}
+        />
 
-        <label className="block space-y-1">
-          <div className="flex justify-between text-[11px] text-neutral-400">
-            <span>Drop Shadow</span>
-            <span className="font-mono text-neutral-200">
-              {style.shadowDepth === 0 ? "Off" : style.shadowDepth}
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={8}
-            step={0.5}
-            value={style.shadowDepth}
-            onChange={(e) => onChangeStyle({ shadowDepth: Number.parseFloat(e.target.value) })}
-            className="w-full"
-          />
-        </label>
+        <SliderInput
+          label="Drop Shadow"
+          value={style.shadowDepth}
+          min={0}
+          max={8}
+          step={0.5}
+          decimals={2}
+          nudgeStep={0.5}
+          onChange={(shadowDepth) => onChangeStyle({ shadowDepth })}
+        />
 
         {/* Optional background box */}
         <div className="border-t border-[#3b3b3b] pt-2.5">
@@ -597,25 +554,16 @@ export function StylePanel({
                 />
                 <span className="font-mono text-[11px] text-neutral-300">{style.boxColor}</span>
               </div>
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Box Opacity</span>
-                  <span className="font-mono text-neutral-200">
-                    {Math.round(style.boxOpacity * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={1}
-                  step={0.05}
-                  value={style.boxOpacity}
-                  onChange={(e) =>
-                    onChangeStyle({ boxOpacity: Number.parseFloat(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Box Opacity"
+                value={style.boxOpacity}
+                min={0.1}
+                max={1}
+                step={0.05}
+                displayScale={100}
+                suffix="%"
+                onChange={(boxOpacity) => onChangeStyle({ boxOpacity })}
+              />
             </div>
           )}
         </div>
@@ -698,66 +646,41 @@ export function StylePanel({
             />
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Width</span>
-                  <span className="font-mono text-neutral-200">
-                    {Math.round(visualizer.widthPct * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.2}
-                  max={1}
-                  step={0.01}
-                  value={visualizer.widthPct}
-                  onChange={(e) =>
-                    onChangeVisualizer({ widthPct: Number.parseFloat(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Width"
+                value={visualizer.widthPct}
+                min={0.2}
+                max={1}
+                step={0.01}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(widthPct) => onChangeVisualizer({ widthPct })}
+              />
 
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Height</span>
-                  <span className="font-mono text-neutral-200">
-                    {Math.round(visualizer.heightPct * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={0.35}
-                  step={0.01}
-                  value={visualizer.heightPct}
-                  onChange={(e) =>
-                    onChangeVisualizer({ heightPct: Number.parseFloat(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Height"
+                value={visualizer.heightPct}
+                min={0.05}
+                max={0.35}
+                step={0.01}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(heightPct) => onChangeVisualizer({ heightPct })}
+              />
             </div>
 
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] text-neutral-400">
-                <span>Opacity</span>
-                <span className="font-mono text-neutral-200">
-                  {Math.round(visualizer.opacity * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.1}
-                max={1}
-                step={0.05}
-                value={visualizer.opacity}
-                onChange={(e) =>
-                  onChangeVisualizer({ opacity: Number.parseFloat(e.target.value) })
-                }
-                className="w-full"
-              />
-            </label>
+            <SliderInput
+              label="Opacity"
+              value={visualizer.opacity}
+              min={0.1}
+              max={1}
+              step={0.05}
+              displayScale={100}
+              suffix="%"
+              onChange={(opacity) => onChangeVisualizer({ opacity })}
+            />
 
             <PositionControls
               x={visualizer.x}

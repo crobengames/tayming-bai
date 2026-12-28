@@ -7,6 +7,7 @@ import {
   type LogoConfig,
   type MediaAsset,
 } from "../shared/types";
+import { SliderInput } from "./SliderInput";
 
 interface LogoControlsProps {
   logoAsset: MediaAsset | null;
@@ -78,37 +79,29 @@ export function LogoControls({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] text-neutral-400">
-                <span>Size</span>
-                <span className="font-mono text-neutral-200">{Math.round(logo.widthPct * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0.05}
-                max={0.4}
-                step={0.01}
-                value={logo.widthPct}
-                onChange={(e) => onChangeLogo({ widthPct: Number.parseFloat(e.target.value) })}
-                className="w-full"
-              />
-            </label>
+            <SliderInput
+              label="Size"
+              value={logo.widthPct}
+              min={0.05}
+              max={0.4}
+              step={0.01}
+              displayScale={100}
+              suffix="%"
+              inputWidthClass="w-11"
+              onChange={(widthPct) => onChangeLogo({ widthPct })}
+            />
 
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] text-neutral-400">
-                <span>Opacity</span>
-                <span className="font-mono text-neutral-200">{Math.round(logo.opacity * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0.1}
-                max={1}
-                step={0.05}
-                value={logo.opacity}
-                onChange={(e) => onChangeLogo({ opacity: Number.parseFloat(e.target.value) })}
-                className="w-full"
-              />
-            </label>
+            <SliderInput
+              label="Opacity"
+              value={logo.opacity}
+              min={0.1}
+              max={1}
+              step={0.05}
+              displayScale={100}
+              suffix="%"
+              inputWidthClass="w-11"
+              onChange={(opacity) => onChangeLogo({ opacity })}
+            />
           </div>
 
           {/* Position sliders (supports negative & >100% for padded logos) */}
@@ -131,37 +124,29 @@ export function LogoControls({
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Horiz (X)</span>
-                  <span className="font-mono text-neutral-200">{Math.round(logo.x * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={LOGO_POS_MIN}
-                  max={LOGO_POS_MAX}
-                  step={0.01}
-                  value={logo.x}
-                  onChange={(e) => onChangeLogo({ x: Number.parseFloat(e.target.value) })}
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Horiz (X)"
+                value={logo.x}
+                min={LOGO_POS_MIN}
+                max={LOGO_POS_MAX}
+                step={0.01}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(x) => onChangeLogo({ x })}
+              />
 
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Vert (Y)</span>
-                  <span className="font-mono text-neutral-200">{Math.round(logo.y * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={LOGO_POS_MIN}
-                  max={LOGO_POS_MAX}
-                  step={0.01}
-                  value={logo.y}
-                  onChange={(e) => onChangeLogo({ y: Number.parseFloat(e.target.value) })}
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Vert (Y)"
+                value={logo.y}
+                min={LOGO_POS_MIN}
+                max={LOGO_POS_MAX}
+                step={0.01}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(y) => onChangeLogo({ y })}
+              />
             </div>
 
             <div className="flex gap-1 text-[10px]">

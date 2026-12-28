@@ -19,6 +19,7 @@ import {
   type BackgroundOverlayMode,
   type MediaAsset,
 } from "../shared/types";
+import { SliderInput } from "./SliderInput";
 
 interface BackgroundControlsProps {
   bgAsset: MediaAsset | null;
@@ -226,68 +227,42 @@ export function BackgroundControls({
               )}
             </div>
 
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] text-neutral-400">
-                <span>Scale</span>
-                <span className="font-mono text-neutral-200">
-                  {Math.round(background.scale * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={BG_SCALE_MIN}
-                max={BG_SCALE_MAX}
-                step={0.05}
-                value={background.scale}
-                onChange={(e) =>
-                  onChangeBackground({ scale: Number.parseFloat(e.target.value) })
-                }
-                className="w-full"
-              />
-            </label>
+            <SliderInput
+              label="Scale"
+              value={background.scale}
+              min={BG_SCALE_MIN}
+              max={BG_SCALE_MAX}
+              step={0.05}
+              displayScale={100}
+              suffix="%"
+              inputWidthClass="w-12"
+              onChange={(scale) => onChangeBackground({ scale })}
+            />
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Horiz (X)</span>
-                  <span className="font-mono text-neutral-200">
-                    {background.offsetX > 0 ? "+" : ""}
-                    {Math.round(background.offsetX * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={BG_OFFSET_MIN}
-                  max={BG_OFFSET_MAX}
-                  step={0.01}
-                  value={background.offsetX}
-                  onChange={(e) =>
-                    onChangeBackground({ offsetX: Number.parseFloat(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Horiz (X)"
+                value={background.offsetX}
+                min={BG_OFFSET_MIN}
+                max={BG_OFFSET_MAX}
+                step={0.01}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(offsetX) => onChangeBackground({ offsetX })}
+              />
 
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Vert (Y)</span>
-                  <span className="font-mono text-neutral-200">
-                    {background.offsetY > 0 ? "+" : ""}
-                    {Math.round(background.offsetY * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={BG_OFFSET_MIN}
-                  max={BG_OFFSET_MAX}
-                  step={0.01}
-                  value={background.offsetY}
-                  onChange={(e) =>
-                    onChangeBackground({ offsetY: Number.parseFloat(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Vert (Y)"
+                value={background.offsetY}
+                min={BG_OFFSET_MIN}
+                max={BG_OFFSET_MAX}
+                step={0.01}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(offsetY) => onChangeBackground({ offsetY })}
+              />
             </div>
           </div>
 
@@ -316,25 +291,16 @@ export function BackgroundControls({
               background.effect === "blur" ||
               background.effect === "invert" ||
               background.effect === "high-contrast") && (
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>{background.effect === "blur" ? "Blur Amount" : "Intensity"}</span>
-                  <span className="font-mono text-neutral-200">
-                    {Math.round(background.effectIntensity * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={background.effectIntensity}
-                  onChange={(e) =>
-                    onChangeBackground({ effectIntensity: Number.parseFloat(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label={background.effect === "blur" ? "Blur Amount" : "Intensity"}
+                value={background.effectIntensity}
+                min={0}
+                max={1}
+                step={0.05}
+                displayScale={100}
+                suffix="%"
+                onChange={(effectIntensity) => onChangeBackground({ effectIntensity })}
+              />
             )}
 
             {background.effect === "color-tint" && (
@@ -354,46 +320,29 @@ export function BackgroundControls({
                     className="w-full rounded border border-[#434343] bg-[#161616] px-2 py-1 font-mono text-[11px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
                   />
                 </div>
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-[11px] text-neutral-400">
-                    <span>Strength</span>
-                    <span className="font-mono text-neutral-200">
-                      {Math.round(background.effectIntensity * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={background.effectIntensity}
-                    onChange={(e) =>
-                      onChangeBackground({ effectIntensity: Number.parseFloat(e.target.value) })
-                    }
-                    className="w-full"
-                  />
-                </label>
+                <SliderInput
+                  label="Strength"
+                  value={background.effectIntensity}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  displayScale={100}
+                  suffix="%"
+                  onChange={(effectIntensity) => onChangeBackground({ effectIntensity })}
+                />
               </div>
             )}
 
             {background.effect === "hue-shift" && (
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Hue Angle</span>
-                  <span className="font-mono text-neutral-200">{background.hueDegrees}°</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={360}
-                  step={5}
-                  value={background.hueDegrees}
-                  onChange={(e) =>
-                    onChangeBackground({ hueDegrees: Number.parseInt(e.target.value, 10) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Hue Angle"
+                value={background.hueDegrees}
+                min={0}
+                max={360}
+                step={5}
+                suffix="°"
+                onChange={(hueDegrees) => onChangeBackground({ hueDegrees: Math.round(hueDegrees) })}
+              />
             )}
 
             {background.effect === "duotone" && (
@@ -430,46 +379,29 @@ export function BackgroundControls({
                     </div>
                   </label>
                 </div>
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-[11px] text-neutral-400">
-                    <span>Intensity</span>
-                    <span className="font-mono text-neutral-200">
-                      {Math.round(background.effectIntensity * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={background.effectIntensity}
-                    onChange={(e) =>
-                      onChangeBackground({ effectIntensity: Number.parseFloat(e.target.value) })
-                    }
-                    className="w-full"
-                  />
-                </label>
+                <SliderInput
+                  label="Intensity"
+                  value={background.effectIntensity}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  displayScale={100}
+                  suffix="%"
+                  onChange={(effectIntensity) => onChangeBackground({ effectIntensity })}
+                />
               </div>
             )}
 
             {background.effect === "mosaic" && (
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Block Size</span>
-                  <span className="font-mono text-neutral-200">{background.mosaicSize}px</span>
-                </div>
-                <input
-                  type="range"
-                  min={BG_MOSAIC_MIN}
-                  max={BG_MOSAIC_MAX}
-                  step={2}
-                  value={background.mosaicSize}
-                  onChange={(e) =>
-                    onChangeBackground({ mosaicSize: Number.parseInt(e.target.value, 10) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Block Size"
+                value={background.mosaicSize}
+                min={BG_MOSAIC_MIN}
+                max={BG_MOSAIC_MAX}
+                step={2}
+                suffix="px"
+                onChange={(mosaicSize) => onChangeBackground({ mosaicSize: Math.round(mosaicSize) })}
+              />
             )}
 
             {background.effect === "mirror" && (
@@ -492,45 +424,30 @@ export function BackgroundControls({
             )}
 
             {background.effect === "tile" && (
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Grid Density</span>
-                  <span className="font-mono text-neutral-200">
-                    {background.tileCount}×{background.tileCount}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={BG_TILE_MIN}
-                  max={BG_TILE_MAX}
-                  step={1}
-                  value={background.tileCount}
-                  onChange={(e) =>
-                    onChangeBackground({ tileCount: Number.parseInt(e.target.value, 10) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Grid Density"
+                value={background.tileCount}
+                min={BG_TILE_MIN}
+                max={BG_TILE_MAX}
+                step={1}
+                suffix={`×${background.tileCount}`}
+                inputWidthClass="w-10"
+                onChange={(tileCount) => onChangeBackground({ tileCount: Math.round(tileCount) })}
+              />
             )}
 
             {background.effect === "posterize" && (
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-400">
-                  <span>Color Levels</span>
-                  <span className="font-mono text-neutral-200">{background.posterizeLevels}</span>
-                </div>
-                <input
-                  type="range"
-                  min={BG_POSTERIZE_MIN}
-                  max={BG_POSTERIZE_MAX}
-                  step={1}
-                  value={background.posterizeLevels}
-                  onChange={(e) =>
-                    onChangeBackground({ posterizeLevels: Number.parseInt(e.target.value, 10) })
-                  }
-                  className="w-full"
-                />
-              </label>
+              <SliderInput
+                label="Color Levels"
+                value={background.posterizeLevels}
+                min={BG_POSTERIZE_MIN}
+                max={BG_POSTERIZE_MAX}
+                step={1}
+                inputWidthClass="w-11"
+                onChange={(posterizeLevels) =>
+                  onChangeBackground({ posterizeLevels: Math.round(posterizeLevels) })
+                }
+              />
             )}
           </div>
 
@@ -583,48 +500,28 @@ export function BackgroundControls({
                   />
                 </div>
 
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-[11px] text-neutral-400">
-                    <span>
-                      {background.overlayMode === "vignette" ? "Vignette Strength" : "Dim Strength"}
-                    </span>
-                    <span className="font-mono text-neutral-200">
-                      {Math.round(background.overlayOpacity * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={0.9}
-                    step={0.05}
-                    value={background.overlayOpacity}
-                    onChange={(e) =>
-                      handleChangeOverlayOpacity(Number.parseFloat(e.target.value))
-                    }
-                    className="w-full"
-                  />
-                </label>
+                <SliderInput
+                  label={background.overlayMode === "vignette" ? "Vignette Strength" : "Dim Strength"}
+                  value={background.overlayOpacity}
+                  min={0}
+                  max={0.9}
+                  step={0.05}
+                  displayScale={100}
+                  suffix="%"
+                  onChange={handleChangeOverlayOpacity}
+                />
 
                 {background.overlayMode === "vignette" && (
-                  <label className="block space-y-1">
-                    <div className="flex justify-between text-[11px] text-neutral-400">
-                      <span>Softness / Spread</span>
-                      <span className="font-mono text-neutral-200">
-                        {Math.round(background.vignetteSoftness * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.15}
-                      max={0.95}
-                      step={0.05}
-                      value={background.vignetteSoftness}
-                      onChange={(e) =>
-                        onChangeBackground({ vignetteSoftness: Number.parseFloat(e.target.value) })
-                      }
-                      className="w-full"
-                    />
-                  </label>
+                  <SliderInput
+                    label="Softness / Spread"
+                    value={background.vignetteSoftness}
+                    min={0.15}
+                    max={0.95}
+                    step={0.05}
+                    displayScale={100}
+                    suffix="%"
+                    onChange={(vignetteSoftness) => onChangeBackground({ vignetteSoftness })}
+                  />
                 )}
               </div>
             )}
