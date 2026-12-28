@@ -10,6 +10,7 @@ export type {
   BackgroundMirrorMode,
   BackgroundOverlayMode,
   LogoCornerPreset,
+  PositionPreset,
 } from "./backgroundConfig.js";
 export {
   BACKGROUND_EFFECT_OPTIONS,
@@ -26,9 +27,13 @@ export {
   BG_TILE_MIN,
   LOGO_POS_MAX,
   LOGO_POS_MIN,
+  VERTICAL_SAFE_BOTTOM,
+  VERTICAL_SAFE_TOP,
   computeBackgroundImageRect,
   computeLogoCornerPresets,
+  computeLyricsPositionPresets,
   computeVignetteAlpha,
+  computeVisualizerPositionPresets,
   normalizeBackgroundConfig,
   normalizeHexColor,
   normalizeLogoConfig,

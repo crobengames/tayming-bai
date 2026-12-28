@@ -1565,6 +1565,7 @@ export default function App() {
               <StylePanel
                 style={style}
                 visualizer={visualizer}
+                aspectRatio={exportConfig.aspectRatio}
                 onChangeStyle={(patch) => setStyle((prev) => ({ ...prev, ...patch }))}
                 onChangeVisualizer={(patch) => setVisualizer((prev) => ({ ...prev, ...patch }))}
               />

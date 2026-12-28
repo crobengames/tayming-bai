@@ -43,6 +43,8 @@ export function LogoControls({
   );
 
   const defaultTopRight = cornerPresets[1];
+  const standardPresets = cornerPresets.filter((p) => !p.isSafeArea);
+  const safePresets = cornerPresets.filter((p) => p.isSafeArea);
 
   return (
     <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
@@ -166,7 +168,7 @@ export function LogoControls({
             </div>
 
             <div className="flex gap-1 text-[10px]">
-              {cornerPresets.map((preset) => (
+              {standardPresets.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
@@ -178,6 +180,22 @@ export function LogoControls({
                 </button>
               ))}
             </div>
+
+            {safePresets.length > 0 && (
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
+                {safePresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onChangeLogo({ x: preset.x, y: preset.y })}
+                    title={`${preset.title || preset.label} (X: ${Math.round(preset.x * 100)}%, Y: ${Math.round(preset.y * 100)}%)`}
+                    className="rounded border border-[#FF6600]/45 bg-[#FF6600]/10 py-1 font-medium text-amber-200 hover:border-[#FF6600] hover:bg-[#FF6600]/20 hover:text-white"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       ) : (

@@ -64,19 +64,36 @@ export function CueEditor({
   };
 
   const splitCue = (cue: LyricCue) => {
-    const words = cue.text.trim().split(/\s+/);
-    const mid = Math.max(1, Math.floor(words.length / 2));
     const midTime = Number(((cue.startSec + cue.endSec) / 2).toFixed(3));
+    const explicitLines = cue.text
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let firstText: string;
+    let secondText: string;
+    if (explicitLines.length >= 2) {
+      firstText = explicitLines[0];
+      secondText = explicitLines.slice(1).join("\n");
+    } else {
+      const words = cue.text.trim().split(/\s+/);
+      const mid = Math.max(1, Math.floor(words.length / 2));
+      firstText = words.slice(0, mid).join(" ");
+      secondText = words.slice(mid).join(" ") || "...";
+    }
+
     const first: LyricCue = {
       ...cue,
       endSec: midTime,
-      text: words.slice(0, mid).join(" "),
+      text: firstText,
     };
     const second: LyricCue = {
       id: createCueId(),
       startSec: midTime,
       endSec: cue.endSec,
-      text: words.slice(mid).join(" ") || "...",
+      text: secondText,
     };
     const idx = cues.findIndex((c) => c.id === cue.id);
     if (idx === -1) return;
@@ -246,9 +263,10 @@ export function CueEditor({
 
                 <div className="flex items-start gap-1.5">
                   <textarea
-                    rows={1}
+                    rows={Math.min(4, Math.max(1, cue.text.split("\n").length))}
                     value={cue.text}
                     onChange={(e) => updateCue(cue.id, { text: e.target.value })}
+                    title="Press Enter to insert a manual line break"
                     className="flex-1 resize-none rounded border border-[#3d3d3d] bg-[#1a1a1a] px-2 py-1 text-xs leading-snug text-neutral-100 focus:border-[#3771C8] focus:outline-none"
                   />
                   <div className="flex shrink-0 flex-col gap-1">

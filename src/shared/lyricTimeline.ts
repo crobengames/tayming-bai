@@ -1,7 +1,12 @@
 import type { DisplayMode, LyricCue } from "./types.js";
+import {
+  computeNextCenterOffsetUnits,
+  computePrevCenterOffsetUnits,
+  INACTIVE_SCALE,
+} from "./lyricLayout.js";
 
+export { INACTIVE_SCALE };
 export const SHORT_GAP_THRESHOLD_SEC = 3.0;
-export const INACTIVE_SCALE = 0.78;
 
 export interface LyricWindow {
   index: number;
@@ -22,6 +27,8 @@ export interface ScrollSlotTrack {
   endSec: number;
   fromSlot: number; // -1 = previous, 0 = current, +1 = upcoming
   toSlot: number;
+  fromYUnits: number; // exact vertical center offset in multiples of activeFontSize
+  toYUnits: number;
   fromScale: number;
   toScale: number;
   fromOpacity: number;
@@ -36,6 +43,7 @@ export interface EvaluatedSlot {
   role: SlotRole;
   text: string;
   slotOffset: number;
+  yUnits: number;
   scale: number;
   opacity: number;
 }
@@ -80,7 +88,8 @@ export function buildScrollSlotTracks(
   windows: LyricWindow[],
   displayMode: DisplayMode,
   transitionMs: number,
-  inactiveOpacity: number
+  inactiveOpacity: number,
+  lineCounts?: number[]
 ): ScrollSlotTrack[] {
   const tracks: ScrollSlotTrack[] = [];
   if (windows.length === 0) return tracks;
@@ -89,6 +98,16 @@ export function buildScrollSlotTracks(
   const dimOp = Math.max(0.15, Math.min(0.85, inactiveOpacity));
   const showPrev = displayMode === "three-line";
   const showNext = displayMode === "current-next" || displayMode === "three-line";
+
+  const linesAt = (idx: number): number => Math.max(1, lineCounts?.[idx] ?? 1);
+  const prevYAt = (idx: number): number =>
+    idx > 0
+      ? computePrevCenterOffsetUnits(linesAt(idx), linesAt(idx - 1))
+      : computePrevCenterOffsetUnits(linesAt(idx), 1);
+  const nextYAt = (idx: number): number =>
+    idx < windows.length - 1
+      ? computeNextCenterOffsetUnits(linesAt(idx), linesAt(idx + 1))
+      : computeNextCenterOffsetUnits(linesAt(idx), 1);
 
   for (let i = 0; i < windows.length; i++) {
     const win = windows[i];
@@ -99,7 +118,10 @@ export function buildScrollSlotTracks(
     const exitFadeSec = win.continuesToNext ? 0 : round3(Math.min(baseAnimSec * 0.85, dur * 0.4));
     const enterFadeSec = win.continuesFromPrev ? 0 : round3(Math.min(baseAnimSec * 0.7, dur * 0.4));
 
-    // 1. Active (Current) line: glides from Upcoming (+1) -> Current (0) if continuing, or gentle entry (+0.32 -> 0)
+    const prevTargetY = prevYAt(i);
+    const nextTargetY = nextYAt(i);
+
+    // 1. Active (Current) line: glides from Upcoming (+1) -> Current (0) if continuing, or gentle entry
     tracks.push({
       key: `act_${i}`,
       role: "active",
@@ -108,6 +130,8 @@ export function buildScrollSlotTracks(
       endSec,
       fromSlot: win.continuesFromPrev ? 1 : 0.32,
       toSlot: 0,
+      fromYUnits: win.continuesFromPrev && i > 0 ? nextYAt(i - 1) : 0.48,
+      toYUnits: 0,
       fromScale: win.continuesFromPrev ? INACTIVE_SCALE : 0.94,
       toScale: 1,
       fromOpacity: win.continuesFromPrev ? dimOp : 0,
@@ -129,6 +153,8 @@ export function buildScrollSlotTracks(
           endSec,
           fromSlot: 0,
           toSlot: -1,
+          fromYUnits: 0,
+          toYUnits: prevTargetY,
           fromScale: 1,
           toScale: INACTIVE_SCALE,
           fromOpacity: 1,
@@ -147,6 +173,8 @@ export function buildScrollSlotTracks(
           endSec: round3(Math.min(endSec, startSec + animDurSec)),
           fromSlot: 0,
           toSlot: -0.75,
+          fromYUnits: 0,
+          toYUnits: prevTargetY * 0.85,
           fromScale: 1,
           toScale: INACTIVE_SCALE,
           fromOpacity: 1,
@@ -158,8 +186,9 @@ export function buildScrollSlotTracks(
       }
     }
 
-    // 3. Exiting Previous line in 3-line mode (glides from -1 to -1.7 and fades out)
+    // 3. Exiting Previous line in 3-line mode (glides upward from previous window's prevY and fades out)
     if (showPrev && i > 1 && win.continuesFromPrev && windows[i - 1].continuesFromPrev) {
+      const prevWindowPrevY = prevYAt(i - 1);
       tracks.push({
         key: `exit_prev_${i}`,
         role: "exit",
@@ -168,6 +197,8 @@ export function buildScrollSlotTracks(
         endSec: round3(Math.min(endSec, startSec + animDurSec)),
         fromSlot: -1,
         toSlot: -1.7,
+        fromYUnits: prevWindowPrevY,
+        toYUnits: prevWindowPrevY - 1.05,
         fromScale: INACTIVE_SCALE,
         toScale: INACTIVE_SCALE * 0.9,
         fromOpacity: dimOp,
@@ -188,6 +219,8 @@ export function buildScrollSlotTracks(
         endSec,
         fromSlot: win.continuesFromPrev ? 1.7 : 1.35,
         toSlot: 1,
+        fromYUnits: nextTargetY + (win.continuesFromPrev ? 1.05 : 0.52),
+        toYUnits: nextTargetY,
         fromScale: INACTIVE_SCALE * 0.9,
         toScale: INACTIVE_SCALE,
         fromOpacity: 0,
@@ -224,6 +257,7 @@ export function evaluateScrollTracksAtTime(
     const eased = easeOutCubic(rawT);
 
     const slotOffset = tr.fromSlot + (tr.toSlot - tr.fromSlot) * eased;
+    const yUnits = tr.fromYUnits + (tr.toYUnits - tr.fromYUnits) * eased;
     const scale = tr.fromScale + (tr.toScale - tr.fromScale) * eased;
     let opacity = tr.fromOpacity + (tr.toOpacity - tr.fromOpacity) * eased;
 
@@ -242,6 +276,7 @@ export function evaluateScrollTracksAtTime(
       role: tr.role,
       text: tr.text,
       slotOffset,
+      yUnits,
       scale,
       opacity: Math.max(0, Math.min(1, opacity)),
     });

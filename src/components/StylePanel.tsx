@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   Activity,
   AlignCenter,
@@ -13,9 +14,13 @@ import {
   DEFAULT_VISUALIZER_CONFIG,
   FONT_OPTIONS,
   MAX_GRADIENT_COLORS,
+  computeLyricsPositionPresets,
+  computeVisualizerPositionPresets,
+  type AspectRatio,
   type DisplayMode,
   type GradientDirection,
   type LyricsStyleConfig,
+  type PositionPreset,
   type TextAlign,
   type TransitionEffect,
   type VisualizerConfig,
@@ -26,6 +31,7 @@ import { SliderInput } from "./SliderInput";
 interface StylePanelProps {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  aspectRatio: AspectRatio;
   onChangeStyle: (patch: Partial<LyricsStyleConfig>) => void;
   onChangeVisualizer: (patch: Partial<VisualizerConfig>) => void;
 }
@@ -222,25 +228,45 @@ function ColorFillControl({
 interface PositionControlsProps {
   x: number;
   y: number;
-  presets: Array<{ label: string; x: number; y: number }>;
+  presets: PositionPreset[];
   onChange: (pos: { x?: number; y?: number }) => void;
 }
 
 function PositionControls({ x, y, presets, onChange }: PositionControlsProps) {
+  const standardPresets = presets.filter((p) => !p.isSafeArea);
+  const safePresets = presets.filter((p) => p.isSafeArea);
+
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-3 gap-1 text-[10px]">
-        {presets.map((preset) => (
+        {standardPresets.map((preset) => (
           <button
-            key={preset.label}
+            key={preset.id}
             type="button"
             onClick={() => onChange({ x: preset.x, y: preset.y })}
+            title={`${preset.label} (X: ${Math.round(preset.x * 100)}%, Y: ${Math.round(preset.y * 100)}%)`}
             className="rounded border border-[#434343] bg-[#1c1c1c] py-1 text-neutral-300 hover:border-[#FF6600] hover:text-white"
           >
             {preset.label}
           </button>
         ))}
       </div>
+
+      {safePresets.length > 0 && (
+        <div className="grid grid-cols-2 gap-1 text-[10px]">
+          {safePresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onChange({ x: preset.x, y: preset.y })}
+              title={`${preset.title || preset.label} (X: ${Math.round(preset.x * 100)}%, Y: ${Math.round(preset.y * 100)}%)`}
+              className="rounded border border-[#FF6600]/45 bg-[#FF6600]/10 py-1 font-medium text-amber-200 hover:border-[#FF6600] hover:bg-[#FF6600]/20 hover:text-white"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <SliderInput
@@ -274,10 +300,30 @@ function PositionControls({ x, y, presets, onChange }: PositionControlsProps) {
 export function StylePanel({
   style,
   visualizer,
+  aspectRatio,
   onChangeStyle,
   onChangeVisualizer,
 }: StylePanelProps) {
   const showInactiveControls = style.displayMode !== "single";
+
+  const lyricsPresets = useMemo(
+    () =>
+      computeLyricsPositionPresets({
+        aspectRatio,
+        displayMode: style.displayMode,
+        fontSizePx: style.fontSizePx,
+      }),
+    [aspectRatio, style.displayMode, style.fontSizePx]
+  );
+
+  const visualizerPresets = useMemo(
+    () =>
+      computeVisualizerPositionPresets({
+        aspectRatio,
+        heightPct: visualizer.heightPct,
+      }),
+    [aspectRatio, visualizer.heightPct]
+  );
 
   return (
     <div className="h-full min-h-0 space-y-4 overflow-y-auto pr-1 text-xs">
@@ -578,11 +624,7 @@ export function StylePanel({
         <PositionControls
           x={style.x}
           y={style.y}
-          presets={[
-            { label: "Top", x: 0.5, y: 0.18 },
-            { label: "Center", x: 0.5, y: 0.5 },
-            { label: "Bottom", x: 0.5, y: 0.8 },
-          ]}
+          presets={lyricsPresets}
           onChange={(pos) => onChangeStyle(pos)}
         />
       </section>
@@ -685,11 +727,7 @@ export function StylePanel({
             <PositionControls
               x={visualizer.x}
               y={visualizer.y}
-              presets={[
-                { label: "Top", x: 0.5, y: 0.14 },
-                { label: "Center", x: 0.5, y: 0.5 },
-                { label: "Bottom", x: 0.5, y: 0.88 },
-              ]}
+              presets={visualizerPresets}
               onChange={(pos) => onChangeVisualizer(pos)}
             />
           </div>

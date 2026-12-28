@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { Eye, EyeOff, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import {
   LOGO_POS_MAX,
   LOGO_POS_MIN,
+  VERTICAL_SAFE_BOTTOM,
+  VERTICAL_SAFE_TOP,
+  computeLogoCornerPresets,
+  computeLyricsPositionPresets,
+  computeVisualizerPositionPresets,
   type AspectRatio,
   type BackgroundConfig,
   type LogoConfig,
@@ -18,6 +23,13 @@ import {
   findDisplayContextIndex,
   formatTimestamp,
 } from "../shared/subtitles";
+import {
+  ACTIVE_LINE_HEIGHT_MULT,
+  computeMaxCharsPerLine,
+  computeNextCenterOffsetUnits,
+  computePrevCenterOffsetUnits,
+  wrapLyricText,
+} from "../shared/lyricLayout";
 import {
   buildLyricWindows,
   buildScrollSlotTracks,
@@ -127,7 +139,8 @@ export function PreviewCanvas({
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const [snapX, setSnapX] = useState(false);
-  const [snapY, setSnapY] = useState(false);
+  const [snapYTarget, setSnapYTarget] = useState<"center" | "safe-top" | "safe-bottom" | null>(null);
+  const [showSafeArea, setShowSafeArea] = useState(true);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const dragStartOffset = useRef({ dx: 0, dy: 0 });
@@ -309,16 +322,90 @@ export function PreviewCanvas({
     [cues, offsetMs, duration]
   );
 
+  const refWidth = aspectRatio === "9:16" ? 1080 : 1920;
+  const refHeight = aspectRatio === "9:16" ? 1920 : 1080;
+  const maxCharsPerLine = useMemo(
+    () =>
+      computeMaxCharsPerLine({
+        width: refWidth,
+        height: refHeight,
+        fontSizePx: style.fontSizePx,
+        maxWidthPct: style.maxWidthPct,
+        bold: style.bold,
+        fontFamily: style.fontFamily,
+      }),
+    [refWidth, refHeight, style.fontSizePx, style.maxWidthPct, style.bold, style.fontFamily]
+  );
+
+  const wrappedShiftedCues = useMemo(
+    () =>
+      shiftedCues.map((cue) => {
+        const lines = wrapLyricText(cue.text, maxCharsPerLine);
+        return {
+          cue: { ...cue, text: lines.join("\n") },
+          lineCount: Math.max(1, lines.length),
+        };
+      }),
+    [shiftedCues, maxCharsPerLine]
+  );
+
   const scrollTracks = useMemo(() => {
     if (style.transitionEffect !== "scroll") return [];
-    const windows = buildLyricWindows(shiftedCues);
+    const windows = buildLyricWindows(wrappedShiftedCues.map((w) => w.cue));
     return buildScrollSlotTracks(
       windows,
       style.displayMode,
       style.transitionMs ?? style.fadeMs ?? 280,
-      style.inactiveOpacity ?? 0.42
+      style.inactiveOpacity ?? 0.42,
+      wrappedShiftedCues.map((w) => w.lineCount)
     );
-  }, [shiftedCues, style.transitionEffect, style.displayMode, style.transitionMs, style.fadeMs, style.inactiveOpacity]);
+  }, [
+    wrappedShiftedCues,
+    style.transitionEffect,
+    style.displayMode,
+    style.transitionMs,
+    style.fadeMs,
+    style.inactiveOpacity,
+  ]);
+
+  const safeSnapTargets = useMemo(() => {
+    if (aspectRatio !== "9:16") return null;
+    const findSafeY = (presets: Array<{ id: string; y: number }>) => ({
+      top: presets.find((p) => p.id === "safe-top")?.y,
+      bottom: presets.find((p) => p.id === "safe-bottom")?.y,
+    });
+    return {
+      logo: findSafeY(
+        computeLogoCornerPresets({
+          widthPct: logo.widthPct,
+          aspectRatio,
+          logoWidth: logoAsset?.width,
+          logoHeight: logoAsset?.height,
+        })
+      ),
+      visualizer: findSafeY(
+        computeVisualizerPositionPresets({
+          aspectRatio,
+          heightPct: visualizer.heightPct,
+        })
+      ),
+      lyrics: findSafeY(
+        computeLyricsPositionPresets({
+          aspectRatio,
+          displayMode: style.displayMode,
+          fontSizePx: style.fontSizePx,
+        })
+      ),
+    };
+  }, [
+    aspectRatio,
+    logo.widthPct,
+    logoAsset?.width,
+    logoAsset?.height,
+    visualizer.heightPct,
+    style.displayMode,
+    style.fontSizePx,
+  ]);
 
   const activeIdx = findActiveCueIndex(shiftedCues, currentTime);
   const contextIdx = isPlaying ? activeIdx : findDisplayContextIndex(shiftedCues, currentTime);
@@ -337,7 +424,6 @@ export function PreviewCanvas({
   const scaleFactor = shortEdge / 1080;
   const activeFontSize = Math.max(10, style.fontSizePx * scaleFactor);
   const dimFontSize = Math.max(8, activeFontSize * INACTIVE_SCALE);
-  const lineSpacingPx = activeFontSize * 1.48;
   const scaledOutline = Math.max(0, style.outlineWidth * scaleFactor);
   const scaledShadow = Math.max(0, style.shadowDepth * scaleFactor);
 
@@ -373,13 +459,18 @@ export function PreviewCanvas({
 
   const renderActiveTextSpan = (text: string) => {
     if (!useTextGradient || !textGradientCss) {
-      return <span style={boxStyle}>{text}</span>;
+      return (
+        <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
+          {text}
+        </span>
+      );
     }
     return (
-      <span style={boxStyle} className="inline-block max-w-full">
-        <span className="relative inline-block max-w-full">
+      <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
+        <span className="relative inline-block max-w-full whitespace-pre-line">
           <span
             aria-hidden="true"
+            className="whitespace-pre-line"
             style={{
               color: "transparent",
               textShadow: textShadow || "none",
@@ -388,7 +479,7 @@ export function PreviewCanvas({
             {text}
           </span>
           <span
-            className="pointer-events-none absolute inset-0"
+            className="pointer-events-none absolute inset-0 whitespace-pre-line"
             style={{
               backgroundImage: textGradientCss,
               WebkitBackgroundClip: "text",
@@ -461,11 +552,24 @@ export function PreviewCanvas({
     ny = Math.max(minPos, Math.min(maxPos, ny));
 
     const snappedX = Math.abs(nx - 0.5) < 0.025;
-    const snappedY = Math.abs(ny - 0.5) < 0.025;
     if (snappedX) nx = 0.5;
-    if (snappedY) ny = 0.5;
     setSnapX(snappedX);
-    setSnapY(snappedY);
+
+    let nextSnapY: "center" | "safe-top" | "safe-bottom" | null = null;
+    if (Math.abs(ny - 0.5) < 0.025) {
+      ny = 0.5;
+      nextSnapY = "center";
+    } else if (safeSnapTargets) {
+      const targetBounds = safeSnapTargets[dragTarget];
+      if (targetBounds.top !== undefined && Math.abs(ny - targetBounds.top) < 0.02) {
+        ny = targetBounds.top;
+        nextSnapY = "safe-top";
+      } else if (targetBounds.bottom !== undefined && Math.abs(ny - targetBounds.bottom) < 0.02) {
+        ny = targetBounds.bottom;
+        nextSnapY = "safe-bottom";
+      }
+    }
+    setSnapYTarget(nextSnapY);
 
     const roundedX = Number(nx.toFixed(4));
     const roundedY = Number(ny.toFixed(4));
@@ -482,28 +586,67 @@ export function PreviewCanvas({
   const handlePointerUp = () => {
     setDragTarget(null);
     setSnapX(false);
-    setSnapY(false);
+    setSnapYTarget(null);
   };
 
   const showPrevSlot = style.displayMode === "three-line";
   const showNextSlot = style.displayMode === "current-next" || style.displayMode === "three-line";
   const inactiveOp = style.inactiveOpacity ?? 0.42;
 
+  const placeholderActiveLines = isPlaceholderPreview
+    ? wrapLyricText("Your timed lyrics appear here", maxCharsPerLine)
+    : [];
+  const placeholderPrevLines = isPlaceholderPreview
+    ? wrapLyricText("Previous line (dimmed)", maxCharsPerLine)
+    : [];
+  const placeholderNextLines = isPlaceholderPreview
+    ? wrapLyricText("Upcoming line (dimmed)", maxCharsPerLine)
+    : [];
+
   const activeText = isPlaceholderPreview
-    ? "Your timed lyrics appear here"
+    ? placeholderActiveLines.join("\n")
     : previewCueIdx !== -1
-      ? shiftedCues[previewCueIdx].text
+      ? wrappedShiftedCues[previewCueIdx].cue.text
       : "";
+  const activeLineCount = isPlaceholderPreview
+    ? Math.max(1, placeholderActiveLines.length)
+    : previewCueIdx !== -1
+      ? wrappedShiftedCues[previewCueIdx].lineCount
+      : 1;
+
   const prevText = isPlaceholderPreview
-    ? "Previous line (dimmed)"
+    ? placeholderPrevLines.join("\n")
     : previewCueIdx > 0
-      ? shiftedCues[previewCueIdx - 1].text
+      ? wrappedShiftedCues[previewCueIdx - 1].cue.text
       : "";
+  const prevLineCount = isPlaceholderPreview
+    ? Math.max(1, placeholderPrevLines.length)
+    : previewCueIdx > 0
+      ? wrappedShiftedCues[previewCueIdx - 1].lineCount
+      : 1;
+
   const nextText = isPlaceholderPreview
-    ? "Upcoming line (dimmed)"
-    : previewCueIdx !== -1 && previewCueIdx < shiftedCues.length - 1
-      ? shiftedCues[previewCueIdx + 1].text
+    ? placeholderNextLines.join("\n")
+    : previewCueIdx !== -1 && previewCueIdx < wrappedShiftedCues.length - 1
+      ? wrappedShiftedCues[previewCueIdx + 1].cue.text
       : "";
+  const nextLineCount = isPlaceholderPreview
+    ? Math.max(1, placeholderNextLines.length)
+    : previewCueIdx !== -1 && previewCueIdx < wrappedShiftedCues.length - 1
+      ? wrappedShiftedCues[previewCueIdx + 1].lineCount
+      : 1;
+
+  const prevCenterOffsetPx =
+    computePrevCenterOffsetUnits(activeLineCount, prevLineCount) * activeFontSize;
+  const nextCenterOffsetPx =
+    computeNextCenterOffsetUnits(activeLineCount, nextLineCount) * activeFontSize;
+
+  const staticHitHeightPx = Math.max(
+    activeFontSize * (activeLineCount * ACTIVE_LINE_HEIGHT_MULT + 1.2),
+    (showPrevSlot ? Math.abs(prevCenterOffsetPx) + prevLineCount * dimFontSize * ACTIVE_LINE_HEIGHT_MULT * 0.6 : 0) +
+      (showNextSlot ? Math.abs(nextCenterOffsetPx) + nextLineCount * dimFontSize * ACTIVE_LINE_HEIGHT_MULT * 0.6 : 0) +
+      activeFontSize * 0.8
+  );
 
   const evaluatedScrollSlots =
     style.transitionEffect === "scroll" && !isPlaceholderPreview && shiftedCues.length > 0
@@ -563,6 +706,22 @@ export function PreviewCanvas({
     <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
       {/* Canvas viewport */}
       <div className="relative flex flex-1 items-center justify-center overflow-hidden p-5">
+        {aspectRatio === "9:16" && (
+          <button
+            type="button"
+            onClick={() => setShowSafeArea((v) => !v)}
+            className={`absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+              showSafeArea
+                ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
+                : "border-[#434343] bg-[#222]/90 text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
+            }`}
+            title="Toggle 9:16 vertical safe-area guide (preview only — never exported)"
+          >
+            {showSafeArea ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            <span>Safe Area</span>
+          </button>
+        )}
+
         <div
           ref={stageRef}
           onPointerMove={handlePointerMove}
@@ -584,10 +743,10 @@ export function PreviewCanvas({
 
           {/* Snap guides while dragging */}
           {dragTarget && snapX && (
-            <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px -translate-x-1/2 bg-[#FF6600]/90" />
+            <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 z-20 w-px -translate-x-1/2 bg-[#FF6600]/90" />
           )}
-          {dragTarget && snapY && (
-            <div className="pointer-events-none absolute right-0 left-0 top-1/2 h-px -translate-y-1/2 bg-[#FF6600]/90" />
+          {dragTarget && snapYTarget === "center" && (
+            <div className="pointer-events-none absolute right-0 left-0 top-1/2 z-20 h-px -translate-y-1/2 bg-[#FF6600]/90" />
           )}
 
           {/* Optional draggable Audio Visualizer (rendered below lyrics) */}
@@ -646,7 +805,7 @@ export function PreviewCanvas({
                 left: `${style.x * 100}%`,
                 top: `${style.y * 100}%`,
                 width: `${style.maxWidthPct * 100}%`,
-                height: `${lineSpacingPx * 3.4}px`,
+                height: `${Math.max(activeFontSize * 5.2, staticHitHeightPx)}px`,
                 textAlign: style.align,
                 fontFamily: `"${style.fontFamily}", sans-serif`,
               }}
@@ -666,7 +825,7 @@ export function PreviewCanvas({
                       position: "absolute",
                       left: 0,
                       right: 0,
-                      top: `calc(50% + ${slot.slotOffset * lineSpacingPx}px)`,
+                      top: `calc(50% + ${slot.yUnits * activeFontSize}px)`,
                       transform: `translateY(-50%) scale(${slot.scale})`,
                       transformOrigin:
                         style.align === "left"
@@ -678,7 +837,8 @@ export function PreviewCanvas({
                       fontWeight: style.bold && isActive ? 700 : 400,
                       color: style.textColor,
                       opacity: slot.opacity,
-                      lineHeight: 1.2,
+                      lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+                      whiteSpace: "pre-line",
                       textShadow:
                         isActive && useTextGradient
                           ? "none"
@@ -689,7 +849,13 @@ export function PreviewCanvas({
                               : "0 1px 4px rgba(0,0,0,0.6)",
                     }}
                   >
-                    {isActive ? renderActiveTextSpan(slot.text) : <span style={boxStyle}>{slot.text}</span>}
+                    {isActive ? (
+                      renderActiveTextSpan(slot.text)
+                    ) : (
+                      <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
+                        {slot.text}
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -702,39 +868,52 @@ export function PreviewCanvas({
                   left: `${style.x * 100}%`,
                   top: `${style.y * 100}%`,
                   width: `${style.maxWidthPct * 100}%`,
+                  height: `${staticHitHeightPx}px`,
                   textAlign: style.align,
                   fontFamily: `"${style.fontFamily}", sans-serif`,
                   opacity: isPlaceholderPreview ? 0.85 : fadeAlpha,
                 }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 py-1 active:cursor-grabbing ${
+                className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${
                   dragTarget === "lyrics"
                     ? "ring-2 ring-[#FF6600]"
                     : "hover:ring-1 hover:ring-dashed hover:ring-[#FF6600]/60"
                 }`}
                 title="Drag to reposition lyrics"
               >
-                {showPrevSlot && (
+                {showPrevSlot && prevText && (
                   <div
                     style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `calc(50% + ${prevCenterOffsetPx}px)`,
+                      transform: "translateY(-50%)",
                       fontSize: `${dimFontSize}px`,
                       color: hexToRgba(style.textColor, inactiveOp),
-                      lineHeight: 1.25,
-                      minHeight: `${dimFontSize * 1.25}px`,
-                      marginBottom: `${Math.max(2, activeFontSize * 0.18)}px`,
+                      lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+                      whiteSpace: "pre-line",
                       textShadow: style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
                     }}
                   >
-                    {prevText && <span style={boxStyle}>{prevText}</span>}
+                    <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
+                      {prevText}
+                    </span>
                   </div>
                 )}
 
                 {activeText && (
                   <div
                     style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: "50%",
+                      transform: "translateY(-50%)",
                       fontSize: `${activeFontSize}px`,
                       fontWeight: style.bold ? 700 : 400,
                       color: style.textColor,
-                      lineHeight: 1.2,
+                      lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+                      whiteSpace: "pre-line",
                       textShadow: useTextGradient ? "none" : textShadow,
                     }}
                   >
@@ -742,23 +921,73 @@ export function PreviewCanvas({
                   </div>
                 )}
 
-                {showNextSlot && (
+                {showNextSlot && nextText && (
                   <div
                     style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `calc(50% + ${nextCenterOffsetPx}px)`,
+                      transform: "translateY(-50%)",
                       fontSize: `${dimFontSize}px`,
                       color: hexToRgba(style.textColor, inactiveOp),
-                      lineHeight: 1.25,
-                      minHeight: `${dimFontSize * 1.25}px`,
-                      marginTop: `${Math.max(2, activeFontSize * 0.18)}px`,
+                      lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+                      whiteSpace: "pre-line",
                       textShadow: style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
                     }}
                   >
-                    {nextText && <span style={boxStyle}>{nextText}</span>}
+                    <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
+                      {nextText}
+                    </span>
                   </div>
                 )}
               </div>
             )
           )}
+
+          {/* 9:16 Vertical Safe Area Overlay (preview-only — never exported) */}
+          {aspectRatio === "9:16" &&
+            (showSafeArea || snapYTarget === "safe-top" || snapYTarget === "safe-bottom") && (
+              <>
+                <div
+                  style={{ height: `${VERTICAL_SAFE_TOP * 100}%` }}
+                  className={`pointer-events-none absolute top-0 right-0 left-0 z-10 flex items-end justify-center pb-1 transition-colors ${
+                    snapYTarget === "safe-top"
+                      ? "border-b-2 border-[#FF6600] bg-[#FF6600]/15"
+                      : "border-b border-dashed border-amber-400/55 bg-black/25"
+                  }`}
+                >
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide ${
+                      snapYTarget === "safe-top"
+                        ? "bg-[#FF6600] text-black"
+                        : "bg-black/55 text-amber-200/80"
+                    }`}
+                  >
+                    SAFE TOP ({Math.round(VERTICAL_SAFE_TOP * 100)}%)
+                  </span>
+                </div>
+
+                <div
+                  style={{ height: `${(1 - VERTICAL_SAFE_BOTTOM) * 100}%` }}
+                  className={`pointer-events-none absolute right-0 bottom-0 left-0 z-10 flex items-start justify-center pt-1 transition-colors ${
+                    snapYTarget === "safe-bottom"
+                      ? "border-t-2 border-[#FF6600] bg-[#FF6600]/15"
+                      : "border-t border-dashed border-amber-400/55 bg-black/25"
+                  }`}
+                >
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide ${
+                      snapYTarget === "safe-bottom"
+                        ? "bg-[#FF6600] text-black"
+                        : "bg-black/55 text-amber-200/80"
+                    }`}
+                  >
+                    SAFE BOTTOM ({Math.round((1 - VERTICAL_SAFE_BOTTOM) * 100)}%)
+                  </span>
+                </div>
+              </>
+            )}
 
           {/* Subtle helper hint when empty */}
           {!audioAsset && (

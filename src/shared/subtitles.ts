@@ -91,7 +91,10 @@ export function sanitizeCues(
 ): LyricCue[] {
   const cleaned = cues
     .map((c) => {
-      const text = String(c.text ?? "").trim();
+      const text = String(c.text ?? "")
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .trim();
       const startSec = Number.isFinite(c.startSec) ? Math.max(0, c.startSec) : 0;
       const rawEnd = Number.isFinite(c.endSec) ? c.endSec : startSec + 2;
       const endSec = Math.max(startSec + 0.15, rawEnd);
@@ -236,7 +239,7 @@ export function parseSrt(content: string): LyricCue[] {
     const endSec = parseTimestamp(endRaw);
     if (startSec === null || endSec === null) continue;
 
-    const text = lines.slice(timeIdx + 1).join(" ").trim();
+    const text = lines.slice(timeIdx + 1).join("\n").trim();
     if (!text) continue;
 
     cues.push({ id: createCueId(), startSec, endSec, text });
@@ -308,7 +311,7 @@ export function formatSrt(cues: LyricCue[], offsetMs = 0, maxDurationSec?: numbe
 export function formatLrc(cues: LyricCue[], offsetMs = 0, maxDurationSec?: number): string {
   const shifted = applyOffset(sanitizeCues(cues, maxDurationSec), offsetMs, maxDurationSec);
   return shifted
-    .map((cue) => `[${toLrcTime(cue.startSec)}]${cue.text}`)
+    .map((cue) => `[${toLrcTime(cue.startSec)}]${cue.text.replace(/\s*\n+\s*/g, " ").trim()}`)
     .join("\n") + (shifted.length > 0 ? "\n" : "");
 }
 

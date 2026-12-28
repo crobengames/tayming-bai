@@ -91,6 +91,20 @@ describe("SRT & LRC round trips", () => {
     expect(parsed[1].endSec).toBeCloseTo(19.45, 2);
   });
 
+  it("preserves explicit multi-line breaks in SRT and flattens them safely for LRC", () => {
+    const cues = [
+      { id: "a", startSec: 1.0, endSec: 4.0, text: "Sa matag adlaw\nIkaw akong makita" },
+    ];
+    const srt = formatSrt(cues, 0);
+    expect(srt).toContain("Sa matag adlaw\nIkaw akong makita");
+    const parsed = parseSrt(srt);
+    expect(parsed[0].text).toBe("Sa matag adlaw\nIkaw akong makita");
+
+    const lrc = formatLrc(cues, 0);
+    expect(lrc).toContain("[00:01.00]Sa matag adlaw Ikaw akong makita");
+    expect(lrc.trim().split("\n")).toHaveLength(1);
+  });
+
   it("formats and parses LRC timestamps accurately", () => {
     const cues = [
       { id: "a", startSec: 10.2, endSec: 13.0, text: "Line one" },

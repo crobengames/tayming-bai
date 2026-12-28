@@ -1,6 +1,12 @@
 import type { LyricCue, LyricsStyleConfig, TextAlign } from "../../src/shared/types.js";
 import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
 import {
+  computeMaxCharsPerLine,
+  computeNextCenterOffsetUnits,
+  computePrevCenterOffsetUnits,
+  wrapLyricText,
+} from "../../src/shared/lyricLayout.js";
+import {
   buildLyricWindows,
   buildScrollSlotTracks,
   INACTIVE_SCALE,
@@ -68,49 +74,6 @@ function getAnchorX(width: number, style: LyricsStyleConfig): number {
   if (style.align === "left") return Math.round(Math.max(16, centerX - maxW / 2));
   if (style.align === "right") return Math.round(Math.min(width - 16, centerX + maxW / 2));
   return Math.round(centerX);
-}
-
-function wrapTextLines(text: string, maxCharsPerLine: number): string {
-  const words = text.trim().split(/\s+/);
-  if (words.length <= 1 || text.length <= maxCharsPerLine) return text;
-
-  const lines: string[] = [];
-  let current = "";
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length > maxCharsPerLine && current) {
-      lines.push(current);
-      current = word;
-    } else {
-      current = candidate;
-    }
-  }
-  if (current) lines.push(current);
-
-  if (
-    lines.length === 2 &&
-    lines[1].split(/\s+/).length === 1 &&
-    lines[1].length <= 4 &&
-    words.length >= 4
-  ) {
-    const totalLen = text.length;
-    let bestIdx = 1;
-    let bestDiff = Number.POSITIVE_INFINITY;
-    for (let i = 1; i < words.length; i++) {
-      const leftLen = words.slice(0, i).join(" ").length;
-      const rightLen = totalLen - leftLen - 1;
-      const diff = Math.abs(leftLen - rightLen);
-      if (diff < bestDiff && leftLen <= maxCharsPerLine && rightLen <= maxCharsPerLine) {
-        bestDiff = diff;
-        bestIdx = i;
-      }
-    }
-    if (bestDiff < Number.POSITIVE_INFINITY) {
-      return `${words.slice(0, bestIdx).join(" ")}\n${words.slice(bestIdx).join(" ")}`;
-    }
-  }
-
-  return lines.join("\n");
 }
 
 /**
@@ -199,11 +162,25 @@ export function generateAssSubtitle(opts: AssOptions): string {
 
   const anchorX = getAnchorX(width, style);
   const anchorY = Math.round(height * style.y);
-  const lineSpacingY = Math.round(activeFontSize * 1.48);
 
-  const maxWidthPx = width * style.maxWidthPct;
-  const approxCharWidth = activeFontSize * 0.49;
-  const maxChars = Math.max(14, Math.floor(maxWidthPx / approxCharWidth));
+  const maxChars = computeMaxCharsPerLine({
+    width,
+    height,
+    fontSizePx: style.fontSizePx,
+    maxWidthPct: style.maxWidthPct,
+    bold: style.bold,
+    fontFamily: style.fontFamily,
+  });
+
+  // Pre-wrap every cue once so line breaks stay identical across Next -> Active -> Prev
+  const wrappedCues = cues.map((cue) => {
+    const lines = wrapLyricText(cue.text, maxChars);
+    return {
+      cue: { ...cue, text: lines.join("\n") },
+      lineCount: Math.max(1, lines.length),
+    };
+  });
+  const lineCounts = wrappedCues.map((w) => w.lineCount);
 
   const header = [
     "[Script Info]",
@@ -228,12 +205,13 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const events: string[] = [];
 
   if (transitionEffect === "scroll") {
-    const windows = buildLyricWindows(cues);
+    const windows = buildLyricWindows(wrappedCues.map((w) => w.cue));
     const tracks = buildScrollSlotTracks(
       windows,
       style.displayMode,
       transitionMs,
-      inactiveOp
+      inactiveOp,
+      lineCounts
     );
 
     for (const tr of tracks) {
@@ -244,8 +222,8 @@ export function generateAssSubtitle(opts: AssOptions): string {
       const start = formatAssTime(tr.startSec);
       const end = formatAssTime(tr.endSec);
       const animMs = Math.max(1, Math.round(tr.animDurSec * 1000));
-      const y1 = Math.max(16, Math.min(height - 16, Math.round(anchorY + tr.fromSlot * lineSpacingY)));
-      const y2 = Math.max(16, Math.min(height - 16, Math.round(anchorY + tr.toSlot * lineSpacingY)));
+      const y1 = Math.max(16, Math.min(height - 16, Math.round(anchorY + tr.fromYUnits * activeFontSize)));
+      const y2 = Math.max(16, Math.min(height - 16, Math.round(anchorY + tr.toYUnits * activeFontSize)));
 
       const scale1 = Math.round(tr.fromScale * 100);
       const scale2 = Math.round(tr.toScale * 100);
@@ -257,8 +235,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
       const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
 
       const layer = isActiveTrack ? 2 : tr.role === "context" ? 1 : 0;
-      const charBudget = isActiveTrack ? maxChars : Math.round(maxChars * 1.18);
-      const wrapped = escapeAssText(wrapTextLines(tr.text, charBudget));
+      const wrapped = escapeAssText(tr.text);
 
       const moveTag =
         y1 === y2 ? `\\pos(${anchorX},${y2})` : `\\move(${anchorX},${y1},${anchorX},${y2},0,${animMs})`;
@@ -292,28 +269,32 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const showNext =
     !isGradientMask && (style.displayMode === "current-next" || style.displayMode === "three-line");
 
-  for (let i = 0; i < cues.length; i++) {
-    const cue = cues[i];
-    const start = formatAssTime(cue.startSec);
-    const end = formatAssTime(cue.endSec);
+  for (let i = 0; i < wrappedCues.length; i++) {
+    const curr = wrappedCues[i];
+    const start = formatAssTime(curr.cue.startSec);
+    const end = formatAssTime(curr.cue.endSec);
 
     if (!isGradientBase || hasBaseActiveDecoration) {
-      const activeWrapped = escapeAssText(wrapTextLines(cue.text, maxChars));
+      const activeWrapped = escapeAssText(curr.cue.text);
       events.push(
         `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})}${activeWrapped}`
       );
     }
 
     if (showPrev && i > 0) {
-      const prevText = escapeAssText(wrapTextLines(cues[i - 1].text, Math.round(maxChars * 1.18)));
-      const prevY = Math.max(Math.round(dimFontSize), anchorY - lineSpacingY);
+      const prev = wrappedCues[i - 1];
+      const prevText = escapeAssText(prev.cue.text);
+      const prevOffsetY = computePrevCenterOffsetUnits(curr.lineCount, prev.lineCount) * activeFontSize;
+      const prevY = Math.max(Math.round(dimFontSize), Math.round(anchorY + prevOffsetY));
       events.push(
         `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${prevY})}${prevText}`
       );
     }
-    if (showNext && i < cues.length - 1) {
-      const nextText = escapeAssText(wrapTextLines(cues[i + 1].text, Math.round(maxChars * 1.18)));
-      const nextY = Math.min(height - Math.round(dimFontSize), anchorY + lineSpacingY);
+    if (showNext && i < wrappedCues.length - 1) {
+      const next = wrappedCues[i + 1];
+      const nextText = escapeAssText(next.cue.text);
+      const nextOffsetY = computeNextCenterOffsetUnits(curr.lineCount, next.lineCount) * activeFontSize;
+      const nextY = Math.min(height - Math.round(dimFontSize), Math.round(anchorY + nextOffsetY));
       events.push(
         `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${nextY})}${nextText}`
       );

@@ -72,4 +72,28 @@ describe("lyricTimeline", () => {
     expect(prevEnd?.slotOffset).toBe(-1);
     expect(prevEnd?.opacity).toBeCloseTo(0.4, 2);
   });
+
+  it("expands vertical yUnits dynamically for multi-line cues with seamless handoff between windows", () => {
+    const cues = [
+      { id: "1", startSec: 0, endSec: 2, text: "Line 1a\nLine 1b" },
+      { id: "2", startSec: 2.2, endSec: 5, text: "Line 2a\nLine 2b" },
+      { id: "3", startSec: 5.2, endSec: 8, text: "Line 3a\nLine 3b\nLine 3c" },
+    ];
+    const windows = buildLyricWindows(cues);
+    const singleTracks = buildScrollSlotTracks(windows, "three-line", 300, 0.4, [1, 1, 1]);
+    const multiTracks = buildScrollSlotTracks(windows, "three-line", 300, 0.4, [2, 2, 3]);
+
+    const singlePrev1 = singleTracks.find((t) => t.key === "prev_1")!;
+    const multiPrev1 = multiTracks.find((t) => t.key === "prev_1")!;
+    expect(Math.abs(multiPrev1.toYUnits)).toBeGreaterThan(Math.abs(singlePrev1.toYUnits) + 0.8);
+
+    // Seamless handoff: cue 2 starts active at the exact yUnits where it sat as next_0
+    const next0 = multiTracks.find((t) => t.key === "next_0")!;
+    const act1 = multiTracks.find((t) => t.key === "act_1")!;
+    expect(act1.fromYUnits).toBeCloseTo(next0.toYUnits, 5);
+
+    // Seamless exit: cue 1 exits from exact prev_1 settled yUnits
+    const exitPrev2 = multiTracks.find((t) => t.key === "exit_prev_2")!;
+    expect(exitPrev2.fromYUnits).toBeCloseTo(multiPrev1.toYUnits, 5);
+  });
 });

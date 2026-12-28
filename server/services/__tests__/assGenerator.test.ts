@@ -184,4 +184,48 @@ describe("assGenerator", () => {
     // Only the 2 active tracks appear in the mask
     expect(maskAss.match(/^Dialogue:/gm)).toHaveLength(2);
   });
+
+  it("wraps long 9:16 cues into balanced lines and expands Prev/Next Y offsets so lines never overlap", () => {
+    const cues = [
+      { id: "1", startSec: 0, endSec: 3, text: "Sa matag adlaw nga ikaw akong makita sa kabuntagon" },
+      { id: "2", startSec: 3.2, endSec: 6, text: "Ang akong kalibutan mas nindot ug mas hayag na gyud" },
+      { id: "3", startSec: 6.2, endSec: 9, text: "Ikaw gihapon ang akong pilion hangtod sa katapusan" },
+    ];
+
+    const fadeAss = generateAssSubtitle({
+      cues,
+      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "three-line", transitionEffect: "fade", fontSizePx: 52 },
+      width: 1080,
+      height: 1920,
+      offsetMs: 0,
+    });
+
+    // Long cues wrap with ASS \N break
+    expect(fadeAss).toContain("\\N");
+
+    // Extract Cue 2's Active, Prev, and Next \pos(x,y) coordinates
+    const cue2Lines = fadeAss
+      .split("\n")
+      .filter((l) => l.startsWith("Dialogue:") && l.includes("0:00:03.20,0:00:06.00"));
+    const ys = cue2Lines.map((l) => {
+      const m = l.match(/\\pos\(\d+,(\d+)\)/);
+      return m ? Number.parseInt(m[1], 10) : 0;
+    });
+    expect(ys).toHaveLength(3);
+    const [activeY, prevY, nextY] = ys;
+    // Active is at 50% of 1920 = 960; 2-line active + 2-line context needs > 125px center-to-center spacing
+    expect(activeY).toBe(960);
+    expect(activeY - prevY).toBeGreaterThan(125);
+    expect(nextY - activeY).toBeGreaterThan(125);
+
+    const scrollAss = generateAssSubtitle({
+      cues,
+      style: { ...DEFAULT_LYRICS_STYLE, displayMode: "three-line", transitionEffect: "scroll", fontSizePx: 52 },
+      width: 1080,
+      height: 1920,
+      offsetMs: 0,
+    });
+    expect(scrollAss).toContain("\\N");
+    expect(scrollAss).toContain("\\move(");
+  });
 });

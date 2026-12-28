@@ -1,4 +1,20 @@
-import type { AspectRatio, BackgroundConfig, BackgroundFit, LogoConfig } from "./types.js";
+import type {
+  AspectRatio,
+  BackgroundConfig,
+  BackgroundFit,
+  DisplayMode,
+  LogoConfig,
+} from "./types.js";
+import {
+  ACTIVE_LINE_HEIGHT_MULT,
+  INACTIVE_LINE_HEIGHT_MULT,
+  SLOT_GAP_MULT,
+} from "./lyricLayout.js";
+
+/** Vertical (9:16) safe-area boundaries clearing Reels / TikTok / Shorts top & bottom UI chrome. */
+export const VERTICAL_SAFE_TOP = 0.15;
+export const VERTICAL_SAFE_BOTTOM = 0.75;
+const VERTICAL_SAFE_PAD = 0.005;
 
 export type BackgroundOverlayMode = "none" | "dim" | "vignette";
 
@@ -244,17 +260,31 @@ export function normalizeLogoConfig(raw?: Partial<LogoConfig> | null): LogoConfi
   };
 }
 
-export interface LogoCornerPreset {
-  id: "top-left" | "top-right" | "center" | "bottom-left" | "bottom-right";
+export interface PositionPreset {
+  id: string;
   label: string;
   x: number;
   y: number;
+  isSafeArea?: boolean;
+  title?: string;
+}
+
+export interface LogoCornerPreset extends PositionPreset {
+  id:
+    | "top-left"
+    | "top-right"
+    | "center"
+    | "bottom-left"
+    | "bottom-right"
+    | "safe-top"
+    | "safe-bottom";
 }
 
 /**
  * Computes scale- and aspect-ratio-aware corner presets for the logo overlay so the logo's
  * outer edge sits cleanly inside each corner with a uniform ~0.89% short-edge (~10px at 1080p) margin.
- * Example: 9% square logo on 16:9 -> X: 5% / 95%, Y: 9% / 91%.
+ * In 9:16 vertical mode, also appends Safe Top and Safe Bot presets centered horizontally inside
+ * [VERTICAL_SAFE_TOP, VERTICAL_SAFE_BOTTOM].
  */
 export function computeLogoCornerPresets(params: {
   widthPct: number;
@@ -282,13 +312,163 @@ export function computeLogoCornerPresets(params: {
   const yTop = Number(Math.min(0.5, Math.max(0, halfH + marginY)).toFixed(4));
   const yBottom = Number((1 - yTop).toFixed(4));
 
-  return [
+  const presets: LogoCornerPreset[] = [
     { id: "top-left", label: "Top L", x: xLeft, y: yTop },
     { id: "top-right", label: "Top R", x: xRight, y: yTop },
     { id: "center", label: "Center", x: 0.5, y: 0.5 },
     { id: "bottom-left", label: "Bot L", x: xLeft, y: yBottom },
     { id: "bottom-right", label: "Bot R", x: xRight, y: yBottom },
   ];
+
+  if (params.aspectRatio === "9:16") {
+    const safeTopY = Number(
+      Math.min(0.5, Math.max(VERTICAL_SAFE_TOP, VERTICAL_SAFE_TOP + halfH + marginY)).toFixed(4)
+    );
+    const safeBotY = Number(
+      Math.max(0.5, Math.min(VERTICAL_SAFE_BOTTOM, VERTICAL_SAFE_BOTTOM - halfH - marginY)).toFixed(4)
+    );
+    presets.push(
+      {
+        id: "safe-top",
+        label: "Safe Top",
+        x: 0.5,
+        y: safeTopY,
+        isSafeArea: true,
+        title: "Safe Center Top — clears 9:16 top UI (15%)",
+      },
+      {
+        id: "safe-bottom",
+        label: "Safe Bot",
+        x: 0.5,
+        y: safeBotY,
+        isSafeArea: true,
+        title: "Safe Center Bottom — clears 9:16 bottom UI (25%)",
+      }
+    );
+  }
+
+  return presets;
+}
+
+/**
+ * Computes position presets for the Audio Visualizer.
+ * In 9:16, appends element-height-aware Safe Top and Safe Bot centered presets.
+ */
+export function computeVisualizerPositionPresets(params: {
+  aspectRatio: AspectRatio;
+  heightPct: number;
+}): PositionPreset[] {
+  const presets: PositionPreset[] = [
+    { id: "top", label: "Top", x: 0.5, y: 0.14 },
+    { id: "center", label: "Center", x: 0.5, y: 0.5 },
+    { id: "bottom", label: "Bottom", x: 0.5, y: 0.88 },
+  ];
+
+  if (params.aspectRatio === "9:16") {
+    const halfH = clampNumber(params.heightPct, 0.04, 0.4, 0.12) / 2;
+    const safeTopY = Number(
+      Math.min(0.5, Math.max(VERTICAL_SAFE_TOP, VERTICAL_SAFE_TOP + halfH + VERTICAL_SAFE_PAD)).toFixed(4)
+    );
+    const safeBotY = Number(
+      Math.max(
+        0.5,
+        Math.min(VERTICAL_SAFE_BOTTOM, VERTICAL_SAFE_BOTTOM - halfH - VERTICAL_SAFE_PAD)
+      ).toFixed(4)
+    );
+    presets.push(
+      {
+        id: "safe-top",
+        label: "Safe Top",
+        x: 0.5,
+        y: safeTopY,
+        isSafeArea: true,
+        title: "Safe Center Top — clears 9:16 top UI (15%)",
+      },
+      {
+        id: "safe-bottom",
+        label: "Safe Bot",
+        x: 0.5,
+        y: safeBotY,
+        isSafeArea: true,
+        title: "Safe Center Bottom — clears 9:16 bottom UI (25%)",
+      }
+    );
+  }
+
+  return presets;
+}
+
+/**
+ * Computes position presets for the Lyrics block.
+ * In 9:16, appends Safe Top and Safe Bot centered presets sized to keep the full active +
+ * context block (accounting for displayMode, fontSizePx, and 2-line wrapping) strictly inside
+ * [VERTICAL_SAFE_TOP, VERTICAL_SAFE_BOTTOM].
+ */
+export function computeLyricsPositionPresets(params: {
+  aspectRatio: AspectRatio;
+  displayMode: DisplayMode;
+  fontSizePx: number;
+  activeLines?: number;
+  contextLines?: number;
+}): PositionPreset[] {
+  const presets: PositionPreset[] = [
+    { id: "top", label: "Top", x: 0.5, y: 0.18 },
+    { id: "center", label: "Center", x: 0.5, y: 0.5 },
+    { id: "bottom", label: "Bottom", x: 0.5, y: 0.8 },
+  ];
+
+  if (params.aspectRatio === "9:16") {
+    const refHeight = 1920;
+    const fontPx = clampNumber(params.fontSizePx, 20, 120, 52);
+    const activeLines = Math.max(1, params.activeLines ?? 2);
+    const contextLines = Math.max(1, params.contextLines ?? 2);
+
+    const activeHalfPx = (activeLines * ACTIVE_LINE_HEIGHT_MULT * fontPx) / 2;
+    const contextExtraPx =
+      SLOT_GAP_MULT * fontPx + contextLines * INACTIVE_LINE_HEIGHT_MULT * fontPx;
+
+    const topExtentPx =
+      params.displayMode === "three-line" ? activeHalfPx + contextExtraPx : activeHalfPx;
+    const bottomExtentPx =
+      params.displayMode === "single" ? activeHalfPx : activeHalfPx + contextExtraPx;
+
+    const safeTopY = Number(
+      Math.min(
+        0.5,
+        Math.max(VERTICAL_SAFE_TOP, VERTICAL_SAFE_TOP + topExtentPx / refHeight + VERTICAL_SAFE_PAD)
+      ).toFixed(4)
+    );
+    const safeBotY = Number(
+      Math.max(
+        0.5,
+        Math.min(
+          VERTICAL_SAFE_BOTTOM,
+          VERTICAL_SAFE_BOTTOM - bottomExtentPx / refHeight - VERTICAL_SAFE_PAD
+        )
+      ).toFixed(4)
+    );
+
+    presets.push(
+      {
+        id: "safe-top",
+        label: "Safe Top",
+        x: 0.5,
+        y: safeTopY,
+        isSafeArea: true,
+        title: "Safe Center Top — clears 9:16 top UI (15%)",
+      },
+      {
+        id: "safe-bottom",
+        label: "Safe Bot",
+        x: 0.5,
+        y: safeBotY,
+        isSafeArea: true,
+        title: "Safe Center Bottom — clears 9:16 bottom UI (25%)",
+      }
+    );
+  }
+
+  return presets;
 }
 
 export interface BackgroundImageRect {

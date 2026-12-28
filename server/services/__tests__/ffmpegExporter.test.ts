@@ -477,5 +477,19 @@ describe("generateGradientPpmBuffer", () => {
       textGradientDirection: "horizontal",
     });
     expect(span).toEqual({ start: 480, end: 1440 });
+
+    const vert1 = getLyricsGradientSpan(
+      1080,
+      1920,
+      { ...DEFAULT_LYRICS_STYLE, y: 0.5, fontSizePx: 52, textGradientDirection: "vertical" },
+      1
+    );
+    const vert2 = getLyricsGradientSpan(
+      1080,
+      1920,
+      { ...DEFAULT_LYRICS_STYLE, y: 0.5, fontSizePx: 52, textGradientDirection: "vertical" },
+      2
+    );
+    expect(vert2.end - vert2.start).toBeGreaterThan((vert1.end - vert1.start) * 1.8);
   });
 });

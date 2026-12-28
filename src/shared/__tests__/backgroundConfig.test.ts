@@ -7,9 +7,13 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   LOGO_POS_MAX,
   LOGO_POS_MIN,
+  VERTICAL_SAFE_BOTTOM,
+  VERTICAL_SAFE_TOP,
   computeBackgroundImageRect,
   computeLogoCornerPresets,
+  computeLyricsPositionPresets,
   computeVignetteAlpha,
+  computeVisualizerPositionPresets,
   normalizeBackgroundConfig,
   normalizeLogoConfig,
 } from "../types.js";
@@ -160,5 +164,66 @@ describe("computeLogoCornerPresets", () => {
     expect(vertTopL.y).toBeLessThan(vertTopL.x); // taller frame means smaller vertical %
     expect(vertBotR.x).toBeCloseTo(1 - vertTopL.x, 4);
     expect(vertBotR.y).toBeCloseTo(1 - vertTopL.y, 4);
+  });
+
+  it("adds centered 9:16 Safe Top & Safe Bot presets for Logo, Visualizer, and Lyrics inside [0.15, 0.75]", () => {
+    // 16:9 has no safe-area presets
+    const logo169 = computeLogoCornerPresets({ widthPct: 0.12, aspectRatio: "16:9" });
+    expect(logo169.some((p) => p.isSafeArea)).toBe(false);
+    expect(
+      computeVisualizerPositionPresets({ aspectRatio: "16:9", heightPct: 0.12 }).some((p) => p.isSafeArea)
+    ).toBe(false);
+    expect(
+      computeLyricsPositionPresets({
+        aspectRatio: "16:9",
+        displayMode: "three-line",
+        fontSizePx: 52,
+      }).some((p) => p.isSafeArea)
+    ).toBe(false);
+
+    // 9:16 Logo safe presets keep logo outer edges strictly within [0.15, 0.75]
+    const logo916 = computeLogoCornerPresets({
+      widthPct: 0.16,
+      aspectRatio: "9:16",
+      logoWidth: 500,
+      logoHeight: 500,
+    });
+    const logoSafeTop = logo916.find((p) => p.id === "safe-top")!;
+    const logoSafeBot = logo916.find((p) => p.id === "safe-bottom")!;
+    const logoHalfH = (0.16 * (9 / 16)) / 2;
+    expect(logoSafeTop.x).toBe(0.5);
+    expect(logoSafeBot.x).toBe(0.5);
+    expect(logoSafeTop.y - logoHalfH).toBeGreaterThanOrEqual(VERTICAL_SAFE_TOP);
+    expect(logoSafeBot.y + logoHalfH).toBeLessThanOrEqual(VERTICAL_SAFE_BOTTOM);
+
+    // 9:16 Visualizer safe presets keep visualizer outer edges strictly within [0.15, 0.75]
+    const viz916 = computeVisualizerPositionPresets({ aspectRatio: "9:16", heightPct: 0.14 });
+    const vizSafeTop = viz916.find((p) => p.id === "safe-top")!;
+    const vizSafeBot = viz916.find((p) => p.id === "safe-bottom")!;
+    expect(vizSafeTop.x).toBe(0.5);
+    expect(vizSafeBot.x).toBe(0.5);
+    expect(vizSafeTop.y - 0.07).toBeGreaterThanOrEqual(VERTICAL_SAFE_TOP);
+    expect(vizSafeBot.y + 0.07).toBeLessThanOrEqual(VERTICAL_SAFE_BOTTOM);
+
+    // 9:16 Lyrics safe presets adapt to displayMode (three-line needs more inset than single)
+    const lyricsSingle = computeLyricsPositionPresets({
+      aspectRatio: "9:16",
+      displayMode: "single",
+      fontSizePx: 52,
+    });
+    const lyricsThree = computeLyricsPositionPresets({
+      aspectRatio: "9:16",
+      displayMode: "three-line",
+      fontSizePx: 52,
+    });
+    const singleTop = lyricsSingle.find((p) => p.id === "safe-top")!;
+    const threeTop = lyricsThree.find((p) => p.id === "safe-top")!;
+    const singleBot = lyricsSingle.find((p) => p.id === "safe-bottom")!;
+    const threeBot = lyricsThree.find((p) => p.id === "safe-bottom")!;
+    expect(threeTop.x).toBe(0.5);
+    expect(threeTop.y).toBeGreaterThan(singleTop.y);
+    expect(threeBot.y).toBeLessThan(singleBot.y);
+    expect(singleTop.y).toBeGreaterThan(VERTICAL_SAFE_TOP);
+    expect(singleBot.y).toBeLessThan(VERTICAL_SAFE_BOTTOM);
   });
 });

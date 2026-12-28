@@ -20,6 +20,11 @@ import {
   type VisualizerGradientDirection,
 } from "../../src/shared/types.js";
 import { getOutputDimensions } from "../../src/shared/subtitles.js";
+import {
+  ACTIVE_LINE_HEIGHT_MULT,
+  computeMaxCharsPerLine,
+  wrapLyricText,
+} from "../../src/shared/lyricLayout.js";
 import { generateAssSubtitle } from "./assGenerator.js";
 import {
   buildBackgroundFilterGraph,
@@ -166,14 +171,19 @@ export function generateGradientPpmBuffer(
 export function getLyricsGradientSpan(
   width: number,
   height: number,
-  style: LyricsStyleConfig
+  style: LyricsStyleConfig,
+  maxActiveLines = 1
 ): { start: number; end: number } {
   const direction = style.textGradientDirection || "horizontal";
   if (direction === "vertical") {
     const scaleFactor = Math.min(width, height) / 1080;
     const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
     const anchorY = Math.round(height * style.y);
-    const halfH = Math.max(8, Math.round(activeFontSize * 0.55));
+    const lines = Math.max(1, maxActiveLines);
+    const halfH = Math.max(
+      8,
+      Math.round(activeFontSize * ACTIVE_LINE_HEIGHT_MULT * lines * 0.5)
+    );
     return {
       start: Math.max(0, anchorY - halfH),
       end: Math.min(height - 1, anchorY + halfH),
@@ -597,7 +607,19 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     writeFileSync(path.join(jobDir, lyricsGradientMaskAssFileName), maskAssContent, "utf8");
 
     lyricsGradientFileName = "lyrics_gradient.ppm";
-    const span = getLyricsGradientSpan(width, height, params.style);
+    const maxChars = computeMaxCharsPerLine({
+      width,
+      height,
+      fontSizePx: params.style.fontSizePx,
+      maxWidthPct: params.style.maxWidthPct,
+      bold: params.style.bold,
+      fontFamily: params.style.fontFamily,
+    });
+    const maxActiveLines = params.cues.reduce(
+      (max, c) => Math.max(max, wrapLyricText(c.text, maxChars).length),
+      1
+    );
+    const span = getLyricsGradientSpan(width, height, params.style, maxActiveLines);
     const lyricPpm = generateGradientPpmBuffer(
       width,
       height,
