@@ -276,8 +276,12 @@ export interface LogoCornerPreset extends PositionPreset {
     | "center"
     | "bottom-left"
     | "bottom-right"
+    | "safe-top-left"
     | "safe-top"
-    | "safe-bottom";
+    | "safe-top-right"
+    | "safe-bottom-left"
+    | "safe-bottom"
+    | "safe-bottom-right";
 }
 
 /**
@@ -329,6 +333,14 @@ export function computeLogoCornerPresets(params: {
     );
     presets.push(
       {
+        id: "safe-top-left",
+        label: "Safe Top L",
+        x: xLeft,
+        y: safeTopY,
+        isSafeArea: true,
+        title: "Safe Top Left — clears 9:16 top UI (15%)",
+      },
+      {
         id: "safe-top",
         label: "Safe Top",
         x: 0.5,
@@ -337,12 +349,36 @@ export function computeLogoCornerPresets(params: {
         title: "Safe Center Top — clears 9:16 top UI (15%)",
       },
       {
+        id: "safe-top-right",
+        label: "Safe Top R",
+        x: xRight,
+        y: safeTopY,
+        isSafeArea: true,
+        title: "Safe Top Right — clears 9:16 top UI (15%)",
+      },
+      {
+        id: "safe-bottom-left",
+        label: "Safe Bot L",
+        x: xLeft,
+        y: safeBotY,
+        isSafeArea: true,
+        title: "Safe Bottom Left — clears 9:16 bottom UI (25%)",
+      },
+      {
         id: "safe-bottom",
         label: "Safe Bot",
         x: 0.5,
         y: safeBotY,
         isSafeArea: true,
         title: "Safe Center Bottom — clears 9:16 bottom UI (25%)",
+      },
+      {
+        id: "safe-bottom-right",
+        label: "Safe Bot R",
+        x: xRight,
+        y: safeBotY,
+        isSafeArea: true,
+        title: "Safe Bottom Right — clears 9:16 bottom UI (25%)",
       }
     );
   }

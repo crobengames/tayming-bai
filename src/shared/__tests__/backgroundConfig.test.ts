@@ -181,20 +181,28 @@ describe("computeLogoCornerPresets", () => {
       }).some((p) => p.isSafeArea)
     ).toBe(false);
 
-    // 9:16 Logo safe presets keep logo outer edges strictly within [0.15, 0.75]
+    // 9:16 Logo safe presets include all 6 anchors (Top L/C/R + Bot L/C/R) within [0.15, 0.75]
     const logo916 = computeLogoCornerPresets({
       widthPct: 0.16,
       aspectRatio: "9:16",
       logoWidth: 500,
       logoHeight: 500,
     });
-    const logoSafeTop = logo916.find((p) => p.id === "safe-top")!;
-    const logoSafeBot = logo916.find((p) => p.id === "safe-bottom")!;
+    const byId = Object.fromEntries(logo916.map((p) => [p.id, p]));
     const logoHalfH = (0.16 * (9 / 16)) / 2;
-    expect(logoSafeTop.x).toBe(0.5);
-    expect(logoSafeBot.x).toBe(0.5);
-    expect(logoSafeTop.y - logoHalfH).toBeGreaterThanOrEqual(VERTICAL_SAFE_TOP);
-    expect(logoSafeBot.y + logoHalfH).toBeLessThanOrEqual(VERTICAL_SAFE_BOTTOM);
+    expect(logo916.filter((p) => p.isSafeArea)).toHaveLength(6);
+    expect(byId["safe-top-left"].x).toBe(byId["top-left"].x);
+    expect(byId["safe-top-right"].x).toBe(byId["top-right"].x);
+    expect(byId["safe-bottom-left"].x).toBe(byId["bottom-left"].x);
+    expect(byId["safe-bottom-right"].x).toBe(byId["bottom-right"].x);
+    expect(byId["safe-top"].x).toBe(0.5);
+    expect(byId["safe-bottom"].x).toBe(0.5);
+    expect(byId["safe-top-left"].y).toBe(byId["safe-top"].y);
+    expect(byId["safe-top-right"].y).toBe(byId["safe-top"].y);
+    expect(byId["safe-bottom-left"].y).toBe(byId["safe-bottom"].y);
+    expect(byId["safe-bottom-right"].y).toBe(byId["safe-bottom"].y);
+    expect(byId["safe-top"].y - logoHalfH).toBeGreaterThanOrEqual(VERTICAL_SAFE_TOP);
+    expect(byId["safe-bottom"].y + logoHalfH).toBeLessThanOrEqual(VERTICAL_SAFE_BOTTOM);
 
     // 9:16 Visualizer safe presets keep visualizer outer edges strictly within [0.15, 0.75]
     const viz916 = computeVisualizerPositionPresets({ aspectRatio: "9:16", heightPct: 0.14 });

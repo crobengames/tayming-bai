@@ -182,7 +182,7 @@ export function LogoControls({
             </div>
 
             {safePresets.length > 0 && (
-              <div className="grid grid-cols-2 gap-1 text-[10px]">
+              <div className="grid grid-cols-3 gap-1 text-[10px]">
                 {safePresets.map((preset) => (
                   <button
                     key={preset.id}
