@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Local media & runtime temp files
+sample/
+server/tmp/
+exports/
+*.mp4
+*.log
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Other AI agent tool folders (keep shared AGENTS.md and .agents/ tracked)
+.claude/
+.cursor/
+.codex/
+.windsurf/
+.gemini/
+.agent/

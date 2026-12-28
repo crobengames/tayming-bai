@@ -1,0 +1,13 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Generated / heavy / temp directories
+node_modules/
+dist/
+build/
+server/tmp/
+exports/
+*.mp4
+*.log
