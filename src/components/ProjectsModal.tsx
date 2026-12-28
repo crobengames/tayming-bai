@@ -1,15 +1,32 @@
 import { useEffect, useState } from "react";
-import { Copy, FilePlus2, FolderOpen, Loader2, Save, Trash2, X } from "lucide-react";
+import {
+  Copy,
+  FilePlus2,
+  Folder,
+  FolderOpen,
+  Loader2,
+  RotateCcw,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { ProjectSummary } from "../shared/types";
 
 interface ProjectsModalProps {
   open: boolean;
   projects: ProjectSummary[];
+  projectsDir: string;
+  defaultProjectsDir: string;
+  recentDirs: string[];
   activeProjectId: string | null;
   activeProjectName: string | null;
   isLoading: boolean;
   isSaving: boolean;
+  isBrowsingDir: boolean;
   suggestedSaveName: string;
+  onChangeProjectsDir: (dir: string) => void;
+  onBrowseProjectsDir: () => void;
+  onResetProjectsDir: () => void;
   onSaveAs: (name: string) => void;
   onOpenProject: (id: string) => void;
   onDuplicateProject: (id: string) => void;
@@ -35,11 +52,18 @@ function formatUpdatedAt(iso: string): string {
 export function ProjectsModal({
   open,
   projects,
+  projectsDir,
+  defaultProjectsDir,
+  recentDirs,
   activeProjectId,
   activeProjectName,
   isLoading,
   isSaving,
+  isBrowsingDir,
   suggestedSaveName,
+  onChangeProjectsDir,
+  onBrowseProjectsDir,
+  onResetProjectsDir,
   onSaveAs,
   onOpenProject,
   onDuplicateProject,
@@ -48,20 +72,27 @@ export function ProjectsModal({
   onClose,
 }: ProjectsModalProps) {
   const [saveAsName, setSaveAsName] = useState(suggestedSaveName || "My Lyric Video");
+  const [dirInput, setDirInput] = useState(projectsDir);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setSaveAsName(suggestedSaveName || "My Lyric Video");
+      setDirInput(projectsDir);
       setConfirmDeleteId(null);
     }
-  }, [open, suggestedSaveName]);
+  }, [open, suggestedSaveName, projectsDir]);
 
   if (!open) return null;
 
+  const isCustomDir =
+    Boolean(projectsDir && defaultProjectsDir) &&
+    projectsDir.toLowerCase() !== defaultProjectsDir.toLowerCase();
+  const dirChanged = dirInput.trim() !== "" && dirInput.trim() !== projectsDir;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-[#434343] bg-[#242424] shadow-2xl">
+      <div className="flex max-h-[88vh] w-full max-w-xl flex-col rounded-xl border border-[#434343] bg-[#242424] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#434343] px-4 py-3">
           <div className="flex items-center gap-2">
@@ -93,6 +124,95 @@ export function ProjectsModal({
               <X className="h-4 w-4" />
             </button>
           </div>
+        </div>
+
+        {/* Save Folder Selector */}
+        <div className="space-y-2 border-b border-[#434343] bg-[#1a1a1a] px-4 py-3 text-xs">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+              <Folder className="h-3.5 w-3.5 text-[#FF6600]" />
+              <span>Save Location</span>
+            </div>
+            {isCustomDir && (
+              <button
+                type="button"
+                onClick={onResetProjectsDir}
+                className="flex items-center gap-1 text-[10px] text-neutral-400 hover:text-white"
+                title="Reset to default projects folder"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Use Default
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={dirInput}
+              onChange={(e) => setDirInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && dirChanged) {
+                  e.preventDefault();
+                  onChangeProjectsDir(dirInput.trim());
+                }
+              }}
+              placeholder="Folder path for saved projects..."
+              className="min-w-0 flex-1 rounded border border-[#434343] bg-[#141414] px-2.5 py-1.5 font-mono text-[11px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+            />
+            {dirChanged && (
+              <button
+                type="button"
+                onClick={() => onChangeProjectsDir(dirInput.trim())}
+                className="shrink-0 rounded bg-[#3771C8] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#2f62b0]"
+              >
+                Apply
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isBrowsingDir}
+              onClick={onBrowseProjectsDir}
+              className="flex shrink-0 items-center gap-1 rounded border border-[#434343] bg-[#2a2a2a] px-2.5 py-1.5 text-[11px] font-medium text-neutral-100 hover:border-[#3771C8] hover:text-white disabled:opacity-50"
+              title="Choose folder on your computer"
+            >
+              {isBrowsingDir ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FolderOpen className="h-3.5 w-3.5" />
+              )}
+              <span>Browse...</span>
+            </button>
+          </div>
+
+          {recentDirs.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <span className="text-[10px] text-neutral-500">Recent:</span>
+              {recentDirs.map((dir) => {
+                const isCurrent = dir.toLowerCase() === projectsDir.toLowerCase();
+                const isDef = dir.toLowerCase() === defaultProjectsDir.toLowerCase();
+                const shortName = isDef
+                  ? "Default (projects/)"
+                  : dir.split(/[\\/]/).filter(Boolean).slice(-2).join("\\") || dir;
+                return (
+                  <button
+                    key={dir}
+                    type="button"
+                    disabled={isCurrent}
+                    onClick={() => onChangeProjectsDir(dir)}
+                    title={dir}
+                    className={`max-w-[180px] truncate rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                      isCurrent
+                        ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200"
+                        : "border-[#383838] bg-[#222] text-neutral-400 hover:border-[#555] hover:text-neutral-200"
+                    }`}
+                  >
+                    {shortName}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Save As bar */}
@@ -134,10 +254,10 @@ export function ProjectsModal({
             </div>
           ) : projects.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[#434343] bg-[#1b1b1b] p-8 text-center">
-              <p className="font-medium text-neutral-300">No saved projects yet</p>
+              <p className="font-medium text-neutral-300">No saved projects in this folder</p>
               <p className="mt-1 text-[11px] text-neutral-500">
-                Save your current workspace above to reopen it anytime with all audio, images,
-                lyrics, and styling intact.
+                Save your current workspace above or choose another folder above to open existing
+                projects.
               </p>
             </div>
           ) : (

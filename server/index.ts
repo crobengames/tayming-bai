@@ -38,9 +38,13 @@ import {
 import {
   deleteProject,
   duplicateProject,
+  getProjectsLocationInfo,
+  getProjectsRoot,
   listProjects,
   loadProject,
+  pickFolderNative,
   saveProject,
+  setProjectsRoot,
 } from "./services/projectStore.js";
 
 const app = express();
@@ -345,9 +349,48 @@ app.post("/api/lyrics/align", (req, res) => handleLyricsRequest(req, res, "align
 
 app.get("/api/projects", (_req, res) => {
   try {
-    res.json({ projects: listProjects() });
+    res.json({
+      projects: listProjects(),
+      ...getProjectsLocationInfo(),
+    });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message || "Failed to list projects." });
+  }
+});
+
+app.post("/api/projects/location", (req, res) => {
+  try {
+    const { projectsDir, reset } = (req.body ?? {}) as { projectsDir?: string; reset?: boolean };
+    const info = setProjectsRoot(reset ? null : (projectsDir ?? null));
+    res.json({
+      projects: listProjects(),
+      ...info,
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Invalid projects folder." });
+  }
+});
+
+app.post("/api/projects/browse-folder", async (_req, res) => {
+  try {
+    const picked = await pickFolderNative(getProjectsRoot());
+    if (!picked.cancelled && picked.path) {
+      const info = setProjectsRoot(picked.path);
+      res.json({
+        cancelled: false,
+        supported: picked.supported,
+        projects: listProjects(),
+        ...info,
+      });
+      return;
+    }
+    res.json({
+      cancelled: true,
+      supported: picked.supported,
+      error: picked.error,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to open folder picker." });
   }
 });
 

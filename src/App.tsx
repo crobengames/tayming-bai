@@ -10,6 +10,7 @@ import {
   type LyricJobProgress,
   type LyricsStyleConfig,
   type MediaAsset,
+  type ProjectsListResponse,
   type ProjectSummary,
   type VisualizerConfig,
 } from "./shared/types";
@@ -61,8 +62,12 @@ export default function App() {
   const [activeProjectName, setActiveProjectName] = useState<string | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [savedProjects, setSavedProjects] = useState<ProjectSummary[]>([]);
+  const [projectsDir, setProjectsDir] = useState("");
+  const [defaultProjectsDir, setDefaultProjectsDir] = useState("");
+  const [recentProjectDirs, setRecentProjectDirs] = useState<string[]>([]);
   const [isLoadingProjects, setIsLoadingProjects] = useState(false);
   const [isSavingProject, setIsSavingProject] = useState(false);
+  const [isBrowsingDir, setIsBrowsingDir] = useState(false);
   const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
 
@@ -441,16 +446,61 @@ export default function App() {
     }
   };
 
+  const applyProjectsListResponse = (data: ProjectsListResponse) => {
+    setSavedProjects(data.projects || []);
+    if (data.projectsDir) setProjectsDir(data.projectsDir);
+    if (data.defaultProjectsDir) setDefaultProjectsDir(data.defaultProjectsDir);
+    if (Array.isArray(data.recentDirs)) setRecentProjectDirs(data.recentDirs);
+  };
+
   const refreshProjectsList = async () => {
     setIsLoadingProjects(true);
     try {
       const res = await fetch("/api/projects");
-      const data = await res.json();
-      if (res.ok) setSavedProjects(data.projects || []);
+      const data = (await res.json()) as ProjectsListResponse;
+      if (res.ok) applyProjectsListResponse(data);
     } catch {
       // Ignore transient list errors
     } finally {
       setIsLoadingProjects(false);
+    }
+  };
+
+  const handleChangeProjectsDir = async (dir: string | null) => {
+    setIsLoadingProjects(true);
+    setToastError("");
+    try {
+      const res = await fetch("/api/projects/location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dir === null ? { reset: true } : { projectsDir: dir }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update save folder.");
+      applyProjectsListResponse(data as ProjectsListResponse);
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  };
+
+  const handleBrowseProjectsDir = async () => {
+    setIsBrowsingDir(true);
+    setToastError("");
+    try {
+      const res = await fetch("/api/projects/browse-folder", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to open folder picker.");
+      if (data.error) {
+        setToastError(data.error);
+      } else if (!data.cancelled) {
+        applyProjectsListResponse(data as ProjectsListResponse);
+      }
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsBrowsingDir(false);
     }
   };
 
@@ -971,15 +1021,22 @@ export default function App() {
       <ProjectsModal
         open={projectsOpen}
         projects={savedProjects}
+        projectsDir={projectsDir}
+        defaultProjectsDir={defaultProjectsDir}
+        recentDirs={recentProjectDirs}
         activeProjectId={activeProjectId}
         activeProjectName={activeProjectName}
         isLoading={isLoadingProjects}
         isSaving={isSavingProject}
+        isBrowsingDir={isBrowsingDir}
         suggestedSaveName={
           activeProjectName
             ? `${activeProjectName} (Copy)`
             : exportConfig.outputName || audioAsset?.originalName?.replace(/\.[^.]+$/, "") || "My Lyric Video"
         }
+        onChangeProjectsDir={(dir) => void handleChangeProjectsDir(dir)}
+        onBrowseProjectsDir={() => void handleBrowseProjectsDir()}
+        onResetProjectsDir={() => void handleChangeProjectsDir(null)}
         onSaveAs={(name) => void persistProjectToServer(name, null)}
         onOpenProject={(id) => void handleOpenProject(id)}
         onDuplicateProject={(id) => void handleDuplicateProject(id)}

@@ -12,26 +12,38 @@ import { registerUploadedAsset } from "../mediaStore.js";
 import {
   deleteProject,
   duplicateProject,
+  getDefaultProjectsRoot,
+  getProjectsLocationInfo,
+  getProjectsRoot,
   listProjects,
   loadProject,
   saveProject,
+  setProjectsRoot,
 } from "../projectStore.js";
 
 const TEST_ROOT = path.resolve(process.cwd(), "server", "tmp", "test-projects-suite");
+const TEST_CUSTOM_ROOT = path.resolve(process.cwd(), "server", "tmp", "test-projects-custom");
+const TEST_PREFS_PATH = path.resolve(process.cwd(), "server", "tmp", "test-prefs.json");
 const TEST_FIXTURE_DIR = path.resolve(process.cwd(), "server", "tmp", "test-project-fixtures");
 
 describe("projectStore", () => {
   beforeAll(() => {
     rmSync(TEST_ROOT, { recursive: true, force: true });
+    rmSync(TEST_CUSTOM_ROOT, { recursive: true, force: true });
+    rmSync(TEST_PREFS_PATH, { force: true });
     rmSync(TEST_FIXTURE_DIR, { recursive: true, force: true });
     mkdirSync(TEST_ROOT, { recursive: true });
     mkdirSync(TEST_FIXTURE_DIR, { recursive: true });
     process.env.TAYMING_PROJECTS_DIR = TEST_ROOT;
+    process.env.TAYMING_PREFS_PATH = TEST_PREFS_PATH;
   });
 
   afterAll(() => {
     delete process.env.TAYMING_PROJECTS_DIR;
+    delete process.env.TAYMING_PREFS_PATH;
     rmSync(TEST_ROOT, { recursive: true, force: true });
+    rmSync(TEST_CUSTOM_ROOT, { recursive: true, force: true });
+    rmSync(TEST_PREFS_PATH, { force: true });
     rmSync(TEST_FIXTURE_DIR, { recursive: true, force: true });
   });
 
@@ -118,5 +130,30 @@ describe("projectStore", () => {
   it("rejects invalid / path-traversal project IDs", async () => {
     await expect(loadProject("../secret")).rejects.toThrow("Invalid project ID.");
     expect(() => deleteProject("bad/id")).toThrow("Invalid project ID.");
+  });
+
+  it("remembers custom projects folder and resets cleanly to default", () => {
+    const prevEnv = process.env.TAYMING_PROJECTS_DIR;
+    delete process.env.TAYMING_PROJECTS_DIR;
+    try {
+      expect(getProjectsRoot()).toBe(getDefaultProjectsRoot());
+
+      const updated = setProjectsRoot(TEST_CUSTOM_ROOT);
+      expect(updated.projectsDir).toBe(TEST_CUSTOM_ROOT);
+      expect(getProjectsRoot()).toBe(TEST_CUSTOM_ROOT);
+      expect(updated.recentDirs).toContain(TEST_CUSTOM_ROOT);
+      expect(updated.recentDirs).toContain(getDefaultProjectsRoot());
+      expect(existsSync(TEST_CUSTOM_ROOT)).toBe(true);
+
+      // Re-reading preferences reflects persisted choice
+      expect(getProjectsLocationInfo().projectsDir).toBe(TEST_CUSTOM_ROOT);
+
+      // Reset back to default
+      const reset = setProjectsRoot(null);
+      expect(reset.projectsDir).toBe(getDefaultProjectsRoot());
+      expect(getProjectsRoot()).toBe(getDefaultProjectsRoot());
+    } finally {
+      if (prevEnv) process.env.TAYMING_PROJECTS_DIR = prevEnv;
+    }
   });
 });

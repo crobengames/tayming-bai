@@ -188,6 +188,13 @@ export interface LoadedProjectResponse {
   logoAsset: MediaAsset | null;
 }
 
+export interface ProjectsListResponse {
+  projects: ProjectSummary[];
+  projectsDir: string;
+  defaultProjectsDir: string;
+  recentDirs: string[];
+}
+
 export interface LanguageOption {
   code: string;
   label: string;
