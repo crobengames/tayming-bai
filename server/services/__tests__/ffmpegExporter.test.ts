@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BACKGROUND_EFFECT_OPTIONS,
@@ -15,6 +17,7 @@ import {
   getLyricsGradientSpan,
   getVisualizerPixelSize,
   resolveExportTargetPath,
+  saveExportFileAtomically,
 } from "../ffmpegExporter.js";
 
 describe("buildFfmpegArgs", () => {
@@ -345,6 +348,23 @@ describe("generateVignettePgmBuffer & resolveExportTargetPath", () => {
       explicitPath: "D:\\Custom\\final_cut",
     });
     expect(fromExplicit.fileName).toBe("final_cut.mp4");
+  });
+
+  it("saves export file atomically without leaving temp files behind", async () => {
+    const baseDir = path.resolve(process.cwd(), "server", "tmp", "test-atomic-save");
+    rmSync(baseDir, { recursive: true, force: true });
+    mkdirSync(baseDir, { recursive: true });
+    try {
+      const src = path.join(baseDir, "output.mp4");
+      const dst = path.join(baseDir, "nested", "final.mp4");
+      writeFileSync(src, "mp4-binary-payload", "utf8");
+
+      await saveExportFileAtomically(src, dst);
+      expect(existsSync(dst)).toBe(true);
+      expect(readFileSync(dst, "utf8")).toBe("mp4-binary-payload");
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
   });
 });
 

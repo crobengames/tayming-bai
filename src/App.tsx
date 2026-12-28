@@ -154,6 +154,7 @@ export default function App() {
   const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const exportPollTimerRef = useRef<number | null>(null);
   const lyricsEventSourceRef = useRef<EventSource | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -1014,9 +1015,25 @@ export default function App() {
     }
   };
 
+  const stopExportWatchers = () => {
+    eventSourceRef.current?.close();
+    eventSourceRef.current = null;
+    if (exportPollTimerRef.current !== null) {
+      window.clearInterval(exportPollTimerRef.current);
+      exportPollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopExportWatchers();
+      lyricsEventSourceRef.current?.close();
+    };
+  }, []);
+
   const executeExportJob = async (explicitDestinationPath?: string) => {
     if (!audioAsset) return;
-    eventSourceRef.current?.close();
+    stopExportWatchers();
     setPendingOverwrite(null);
     setRightTab("export");
     setExportState({ status: "running", progress: 0, message: "Preparing FFmpeg job..." });
@@ -1054,6 +1071,86 @@ export default function App() {
         savedPath: targetPath,
       });
 
+      let isTerminal = false;
+      const applyProgressPayload = (payload: {
+        status: ExportState["status"];
+        progress: number;
+        message: string;
+        savedPath?: string;
+        error?: string;
+      }) => {
+        setExportState({
+          status: payload.status,
+          progress: payload.progress,
+          message: payload.message,
+          savedPath: payload.savedPath ?? targetPath,
+          error: payload.error,
+          jobId,
+          downloadName,
+        });
+        if (payload.status !== "running") {
+          isTerminal = true;
+          stopExportWatchers();
+        }
+      };
+
+      const startStatusPollingFallback = () => {
+        if (isTerminal || exportPollTimerRef.current !== null) return;
+        let consecutiveFailures = 0;
+        const pollOnce = async () => {
+          if (isTerminal) {
+            stopExportWatchers();
+            return;
+          }
+          try {
+            const statusRes = await fetch(`/api/export/${encodeURIComponent(jobId)}/status`, {
+              cache: "no-store",
+            });
+            if (statusRes.ok) {
+              consecutiveFailures = 0;
+              const payload = (await statusRes.json()) as {
+                status: ExportState["status"];
+                progress: number;
+                message: string;
+                savedPath?: string;
+                error?: string;
+              };
+              applyProgressPayload(payload);
+              return;
+            }
+            if (statusRes.status === 404) {
+              isTerminal = true;
+              stopExportWatchers();
+              setExportState((prev) => ({
+                ...prev,
+                status: "error",
+                message: "Export session was lost.",
+                error: "The local server restarted before export finished. Please try exporting again.",
+              }));
+              return;
+            }
+            consecutiveFailures += 1;
+          } catch {
+            consecutiveFailures += 1;
+          }
+          if (consecutiveFailures >= 20) {
+            isTerminal = true;
+            stopExportWatchers();
+            setExportState((prev) => ({
+              ...prev,
+              status: "error",
+              message: "Lost connection to local server.",
+              error: "Could not reconnect to the local export server on port 3001.",
+            }));
+          }
+        };
+
+        void pollOnce();
+        exportPollTimerRef.current = window.setInterval(() => {
+          void pollOnce();
+        }, 1500);
+      };
+
       const es = new EventSource(`/api/export/${jobId}/progress`);
       eventSourceRef.current = es;
 
@@ -1066,18 +1163,7 @@ export default function App() {
             savedPath?: string;
             error?: string;
           };
-          setExportState({
-            status: payload.status,
-            progress: payload.progress,
-            message: payload.message,
-            savedPath: payload.savedPath ?? targetPath,
-            error: payload.error,
-            jobId,
-            downloadName,
-          });
-          if (payload.status !== "running") {
-            es.close();
-          }
+          applyProgressPayload(payload);
         } catch {
           // Ignore malformed event
         }
@@ -1085,6 +1171,12 @@ export default function App() {
 
       es.onerror = () => {
         es.close();
+        if (eventSourceRef.current === es) {
+          eventSourceRef.current = null;
+        }
+        if (!isTerminal) {
+          startStatusPollingFallback();
+        }
       };
     } catch (err) {
       setExportState({
@@ -1174,7 +1266,7 @@ export default function App() {
 
   const handleCancelExport = async () => {
     if (!exportState.jobId) return;
-    eventSourceRef.current?.close();
+    stopExportWatchers();
     await fetch(`/api/export/${exportState.jobId}/cancel`, { method: "POST" }).catch(() => {});
     setExportState((prev) => ({
       ...prev,

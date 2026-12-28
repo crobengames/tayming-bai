@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   LOGO_POS_MAX,
@@ -220,19 +221,68 @@ export function resolveExportTargetPath(params: {
   };
 }
 
-function saveExportFileAtomically(sourcePath: string, destinationPath: string): void {
+const TRANSIENT_FS_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function retryFsOp<T>(op: () => Promise<T>, maxAttempts = 8): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await op();
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (!code || !TRANSIENT_FS_CODES.has(code) || attempt === maxAttempts) {
+        throw err;
+      }
+      await delay(Math.min(1500, 150 * attempt));
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Moves or copies the completed MP4 to destinationPath without blocking Node's event loop,
+ * retrying transient Windows EPERM/EBUSY locks (e.g. Explorer or antivirus scans).
+ */
+export async function saveExportFileAtomically(
+  sourcePath: string,
+  destinationPath: string
+): Promise<void> {
   const destDir = path.dirname(destinationPath);
-  mkdirSync(destDir, { recursive: true });
+  await mkdir(destDir, { recursive: true });
+
+  // Fast path: direct same-volume rename avoids copying 100+ MB unnecessarily
+  try {
+    await retryFsOp(() => rename(sourcePath, destinationPath));
+    return;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== "EXDEV") {
+      // Fall through to temp-copy path if rename failed on an existing locked target,
+      // otherwise rethrow non-cross-device errors after attempting fallback only for EXDEV
+      if (!code || !TRANSIENT_FS_CODES.has(code)) {
+        throw err;
+      }
+    }
+  }
+
+  // Cross-volume (EXDEV) or fallback atomic write: copy to temp in destDir, then rename
   const tmpDest = path.join(
     destDir,
     `.tayming_export_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.tmp`
   );
   try {
-    copyFileSync(sourcePath, tmpDest);
-    renameSync(tmpDest, destinationPath);
+    await copyFile(sourcePath, tmpDest);
+    await retryFsOp(() => rename(tmpDest, destinationPath));
   } catch (err) {
     try {
-      if (existsSync(tmpDest)) rmSync(tmpDest, { force: true });
+      if (existsSync(tmpDest)) {
+        await retryFsOp(() => rm(tmpDest, { force: true }), 4);
+      }
     } catch {
       // Ignore temp cleanup errors
     }
@@ -325,25 +375,27 @@ export function buildFfmpegArgs(params: {
   let vizGradInputIdx = -1;
   let lyricGradInputIdx = -1;
 
+  const isStaticSingleFrame = hasBgImage || hasLogo;
+
   if (hasBgImage && backgroundImagePath) {
     bgInputIdx = nextInputIdx++;
-    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", backgroundImagePath);
+    inputArgs.push("-i", backgroundImagePath);
   }
   if (useVignetteMask && vignetteMaskFileName) {
     vignetteMaskInputIdx = nextInputIdx++;
-    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", vignetteMaskFileName);
+    inputArgs.push("-i", vignetteMaskFileName);
   }
   if (hasLogo && logoImagePath) {
     logoInputIdx = nextInputIdx++;
-    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", logoImagePath);
+    inputArgs.push("-i", logoImagePath);
   }
   if (useVizGradient && visualizerGradientFileName) {
     vizGradInputIdx = nextInputIdx++;
-    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", visualizerGradientFileName);
+    inputArgs.push("-i", visualizerGradientFileName);
   }
   if (useLyricsGradient && lyricsGradientFileName) {
     lyricGradInputIdx = nextInputIdx++;
-    inputArgs.push("-loop", "1", "-framerate", String(fps), "-i", lyricsGradientFileName);
+    inputArgs.push("-i", lyricsGradientFileName);
   }
 
   const filters: string[] = [];
@@ -360,11 +412,12 @@ export function buildFfmpegArgs(params: {
     background: normalizedBg,
     imageWidth: backgroundImageWidth,
     imageHeight: backgroundImageHeight,
+    singleFrame: isStaticSingleFrame,
   });
   filters.push(...bgGraph.filters);
   let currentLabel = bgGraph.outputLabel;
 
-  // 3. Optional logo overlay (supports negative/overflow coordinates for padded logos)
+  // 3. Optional logo overlay (composited once on the static frame before looping to fps)
   if (hasLogo) {
     const logoWidth = Math.max(24, Math.round(width * Math.max(0.03, Math.min(0.6, logo.widthPct))));
     const opacity = Math.max(0.05, Math.min(1, logo.opacity)).toFixed(3);
@@ -373,9 +426,14 @@ export function buildFfmpegArgs(params: {
 
     filters.push(
       `[${logoInputIdx}:v]scale=${logoWidth}:-1,format=rgba,colorchannelmixer=aa=${opacity}[logo]`,
-      `[${currentLabel}][logo]overlay=x=W*(${xPct})-w/2:y=H*(${yPct})-h/2:shortest=1[withlogo]`
+      `[${currentLabel}][logo]overlay=x=W*(${xPct})-w/2:y=H*(${yPct})-h/2:shortest=1,format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[withlogo]`
     );
     currentLabel = "withlogo";
+  } else if (isStaticSingleFrame) {
+    filters.push(
+      `[${currentLabel}]format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[bgloop]`
+    );
+    currentLabel = "bgloop";
   }
 
   // 4. Optional Audio Visualizer (underneath lyrics so text stays crisp on top)
@@ -400,7 +458,9 @@ export function buildFfmpegArgs(params: {
     }
 
     if (useVizGradient) {
-      filters.push(`[${vizGradInputIdx}:v]trim=duration=${safeDuration.toFixed(3)},format=rgba[vizfill]`);
+      filters.push(
+        `[${vizGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[vizfill]`
+      );
     } else {
       const vizHex = sanitizeHexColor(visualizer.color);
       filters.push(`color=c=${vizHex}:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=rgba[vizfill]`);
@@ -418,7 +478,7 @@ export function buildFfmpegArgs(params: {
     filters.push(
       `[${currentLabel}]ass=${assFileName}[lyricbase]`,
       `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${lyricsGradientMaskAssFileName},format=gray[lyricmask]`,
-      `[${lyricGradInputIdx}:v]trim=duration=${safeDuration.toFixed(3)},format=rgba[lyricgrad]`,
+      `[${lyricGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[lyricgrad]`,
       `[lyricgrad][lyricmask]alphamerge[lyricfill]`,
       `[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]`
     );
@@ -634,57 +694,66 @@ export function startExportJob(params: ExportJobParams): ExportJob {
   });
 
   proc.on("close", (code) => {
-    if (job.status === "cancelled") {
-      cleanupJobDir(jobDir);
-      job.emitter.emit("progress", {
-        status: "cancelled",
-        progress: job.progress,
-        message: "Export cancelled.",
-      });
-      return;
-    }
-
-    if (code === 0 && existsSync(outputPath)) {
-      if (params.destinationPath) {
-        try {
-          saveExportFileAtomically(outputPath, params.destinationPath);
-          job.savedPath = params.destinationPath;
-          // Clean up temporary render artifacts promptly since final MP4 is safely on disk
-          cleanupJobDir(jobDir);
-        } catch (err) {
-          job.status = "error";
-          job.error = (err as Error).message || "Failed to write exported file to destination.";
-          job.message = "Failed to save exported MP4.";
-          job.emitter.emit("progress", {
-            status: "error",
-            progress: job.progress,
-            message: job.message,
-            error: job.error,
-          });
-          return;
-        }
+    void (async () => {
+      if (job.status === "cancelled") {
+        cleanupJobDir(jobDir);
+        job.emitter.emit("progress", {
+          status: "cancelled",
+          progress: job.progress,
+          message: "Export cancelled.",
+        });
+        return;
       }
 
-      job.status = "done";
-      job.progress = 100;
-      job.message = job.savedPath ? "Export saved!" : "Export complete!";
-      job.emitter.emit("progress", {
-        status: "done",
-        progress: 100,
-        message: job.message,
-        savedPath: job.savedPath,
-      });
-    } else {
-      job.status = "error";
-      job.error = stderrTail.trim() || `FFmpeg exited with code ${code}`;
-      job.message = "FFmpeg render failed.";
-      job.emitter.emit("progress", {
-        status: "error",
-        progress: job.progress,
-        message: job.message,
-        error: job.error,
-      });
-    }
+      if (code === 0 && existsSync(outputPath)) {
+        if (params.destinationPath) {
+          job.progress = 99;
+          job.message = "Finalizing and saving MP4...";
+          job.emitter.emit("progress", {
+            status: "running",
+            progress: 99,
+            message: job.message,
+          });
+          try {
+            await saveExportFileAtomically(outputPath, params.destinationPath);
+            job.savedPath = params.destinationPath;
+            // Clean up temporary render artifacts promptly since final MP4 is safely on disk
+            void cleanupJobDirAsync(jobDir);
+          } catch (err) {
+            job.status = "error";
+            job.error = (err as Error).message || "Failed to write exported file to destination.";
+            job.message = "Failed to save exported MP4.";
+            job.emitter.emit("progress", {
+              status: "error",
+              progress: job.progress,
+              message: job.message,
+              error: job.error,
+            });
+            return;
+          }
+        }
+
+        job.status = "done";
+        job.progress = 100;
+        job.message = job.savedPath ? "Export saved!" : "Export complete!";
+        job.emitter.emit("progress", {
+          status: "done",
+          progress: 100,
+          message: job.message,
+          savedPath: job.savedPath,
+        });
+      } else {
+        job.status = "error";
+        job.error = stderrTail.trim() || `FFmpeg exited with code ${code}`;
+        job.message = "FFmpeg render failed.";
+        job.emitter.emit("progress", {
+          status: "error",
+          progress: job.progress,
+          message: job.message,
+          error: job.error,
+        });
+      }
+    })();
   });
 
   return job;
@@ -707,6 +776,16 @@ export function cleanupJobDir(jobDir: string): void {
   try {
     if (existsSync(jobDir)) {
       rmSync(jobDir, { recursive: true, force: true });
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+async function cleanupJobDirAsync(jobDir: string): Promise<void> {
+  try {
+    if (existsSync(jobDir)) {
+      await retryFsOp(() => rm(jobDir, { recursive: true, force: true }), 5);
     }
   } catch {
     // Ignore cleanup errors

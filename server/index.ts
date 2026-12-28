@@ -281,9 +281,11 @@ app.get("/api/lyrics/jobs/:jobId/progress", (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
 
   const send = (payload: LyricJobProgress) => {
+    if (res.writableEnded || res.destroyed) return;
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
@@ -294,18 +296,30 @@ app.get("/api/lyrics/jobs/:jobId/progress", (req, res) => {
     return;
   }
 
+  const keepAlive = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      clearInterval(keepAlive);
+      return;
+    }
+    res.write(": keepalive\n\n");
+  }, 10_000);
+  keepAlive.unref();
+
+  const cleanup = () => {
+    clearInterval(keepAlive);
+    job.emitter.off("progress", onProgress);
+  };
+
   const onProgress = (payload: LyricJobProgress) => {
     send(payload);
     if (payload.status !== "running") {
-      job.emitter.off("progress", onProgress);
-      res.end();
+      cleanup();
+      if (!res.writableEnded && !res.destroyed) res.end();
     }
   };
 
   job.emitter.on("progress", onProgress);
-  req.on("close", () => {
-    job.emitter.off("progress", onProgress);
-  });
+  req.on("close", cleanup);
 });
 
 app.post("/api/lyrics/jobs/:jobId/cancel", (req, res) => {
@@ -652,6 +666,23 @@ app.post("/api/export", (req, res) => {
   }
 });
 
+app.get("/api/export/:jobId/status", (req, res) => {
+  const job = getExportJob(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: "Export job not found." });
+    return;
+  }
+  res.json({
+    jobId: job.id,
+    status: job.status,
+    progress: job.progress,
+    message: job.message,
+    savedPath: job.savedPath,
+    downloadName: job.downloadName,
+    error: job.error,
+  });
+});
+
 app.get("/api/export/:jobId/progress", (req, res) => {
   const job = getExportJob(req.params.jobId);
   if (!job) {
@@ -662,9 +693,11 @@ app.get("/api/export/:jobId/progress", (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
 
   const send = (payload: Record<string, unknown>) => {
+    if (res.writableEnded || res.destroyed) return;
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
@@ -681,18 +714,30 @@ app.get("/api/export/:jobId/progress", (req, res) => {
     return;
   }
 
+  const keepAlive = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      clearInterval(keepAlive);
+      return;
+    }
+    res.write(": keepalive\n\n");
+  }, 10_000);
+  keepAlive.unref();
+
+  const cleanup = () => {
+    clearInterval(keepAlive);
+    job.emitter.off("progress", onProgress);
+  };
+
   const onProgress = (payload: Record<string, unknown>) => {
     send(payload);
     if (payload.status !== "running") {
-      job.emitter.off("progress", onProgress);
-      res.end();
+      cleanup();
+      if (!res.writableEnded && !res.destroyed) res.end();
     }
   };
 
   job.emitter.on("progress", onProgress);
-  req.on("close", () => {
-    job.emitter.off("progress", onProgress);
-  });
+  req.on("close", cleanup);
 });
 
 app.post("/api/export/:jobId/cancel", (req, res) => {
@@ -720,6 +765,13 @@ app.get("/api/export/:jobId/download", (req, res) => {
   res.setHeader("Content-Disposition", `attachment; filename="${job.downloadName}"`);
 
   const stream = createReadStream(fileToServe);
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Failed to stream export file." });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
   stream.on("close", () => {
     if (!job.savedPath) {
       setTimeout(() => cleanupJobDir(job.jobDir), 60_000).unref();
@@ -737,6 +789,10 @@ if (existsSync(clientDistDir)) {
   });
 }
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Tayming Bai server running at http://localhost:${PORT}`);
 });
+// Prevent Node's 5-minute default requestTimeout from dropping long FFmpeg SSE streams
+server.requestTimeout = 0;
+server.headersTimeout = 60_000;
+server.keepAliveTimeout = 120_000;

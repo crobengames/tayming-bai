@@ -229,6 +229,8 @@ export interface BackgroundFilterGraphParams {
   background: BackgroundConfig;
   imageWidth?: number;
   imageHeight?: number;
+  /** When true, generates a single static frame to be looped once downstream (much faster). */
+  singleFrame?: boolean;
 }
 
 export interface BackgroundFilterGraphResult {
@@ -253,10 +255,14 @@ export function buildBackgroundFilterGraph(
     durationSec,
     imageWidth,
     imageHeight,
+    singleFrame = false,
   } = params;
 
   const bg = normalizeBackgroundConfig(params.background);
   const safeDuration = Math.max(0.5, durationSec).toFixed(3);
+  const colorRate = singleFrame ? 1 : fps;
+  const colorDur = singleFrame ? "1" : safeDuration;
+  const trimSuffix = singleFrame ? "" : `,trim=duration=${safeDuration}`;
   const bgHex = toFfmpegHexColor(bg.color);
   const filters: string[] = [];
   let currentLabel = "bg";
@@ -269,25 +275,25 @@ export function buildBackgroundFilterGraph(
   // 1. Base background + fit + optional scale/reposition transform
   if (!hasBgImage) {
     filters.push(
-      `color=c=${bgHex}:s=${width}x${height}:r=${fps}:d=${safeDuration},format=yuv420p[bg]`
+      `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=yuv420p[bg]`
     );
   } else if (!hasTransform) {
     if (bg.fit === "contain") {
       filters.push(
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-          `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgHex},setsar=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+          `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgHex},setsar=1${trimSuffix},format=yuv420p[bg]`
       );
     } else if (bg.fit === "blur-fill") {
       filters.push(
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
           `crop=${width}:${height},gblur=sigma=28,setsar=1[bgblur]`,
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,setsar=1[bgfg]`,
-        `[bgblur][bgfg]overlay=(W-w)/2:(H-h)/2,trim=duration=${safeDuration},format=yuv420p[bg]`
+        `[bgblur][bgfg]overlay=(W-w)/2:(H-h)/2${trimSuffix},format=yuv420p[bg]`
       );
     } else {
       filters.push(
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-          `crop=${width}:${height},setsar=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+          `crop=${width}:${height},setsar=1${trimSuffix},format=yuv420p[bg]`
       );
     }
   } else {
@@ -295,11 +301,11 @@ export function buildBackgroundFilterGraph(
     if (bg.fit === "blur-fill") {
       filters.push(
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-          `crop=${width}:${height},gblur=sigma=28,setsar=1,trim=duration=${safeDuration}[bgbase]`
+          `crop=${width}:${height},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
       );
     } else {
       filters.push(
-        `color=c=${bgHex}:s=${width}x${height}:r=${fps}:d=${safeDuration},setsar=1[bgbase]`
+        `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},setsar=1[bgbase]`
       );
     }
 
@@ -316,7 +322,7 @@ export function buildBackgroundFilterGraph(
       });
       filters.push(
         `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},setsar=1[bgfg]`,
-        `[bgbase][bgfg]overlay=x=${rect.drawX}:y=${rect.drawY}:shortest=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+        `[bgbase][bgfg]overlay=x=${rect.drawX}:y=${rect.drawY}:shortest=1${trimSuffix},format=yuv420p[bg]`
       );
     } else {
       const scaleExpr = bg.scale.toFixed(4);
@@ -325,7 +331,7 @@ export function buildBackgroundFilterGraph(
       const dy = Math.round(bg.offsetY * height);
       filters.push(
         `[${bgInputIdx}:v]scale='max(2,trunc(iw*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))':'max(2,trunc(ih*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))',setsar=1[bgfg]`,
-        `[bgbase][bgfg]overlay=x='(W-w)/2+(${dx})':y='(H-h)/2+(${dy})':shortest=1,trim=duration=${safeDuration},format=yuv420p[bg]`
+        `[bgbase][bgfg]overlay=x='(W-w)/2+(${dx})':y='(H-h)/2+(${dy})':shortest=1${trimSuffix},format=yuv420p[bg]`
       );
     }
   }
@@ -355,8 +361,8 @@ export function buildBackgroundFilterGraph(
   ) {
     const overlayHex = toFfmpegHexColor(bg.overlayColor);
     filters.push(
-      `color=c=${overlayHex}:s=${width}x${height}:r=${fps}:d=${safeDuration},format=rgba[vigfill]`,
-      `[${vignetteMaskInputIdx}:v]trim=duration=${safeDuration},format=gray[vigmask]`,
+      `color=c=${overlayHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=rgba[vigfill]`,
+      `[${vignetteMaskInputIdx}:v]${singleFrame ? "" : `trim=duration=${safeDuration},`}format=gray[vigmask]`,
       `[vigfill][vigmask]alphamerge[vig]`,
       `[${currentLabel}][vig]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]`
     );
