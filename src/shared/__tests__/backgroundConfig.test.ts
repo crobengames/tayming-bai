@@ -8,6 +8,7 @@ import {
   LOGO_POS_MAX,
   LOGO_POS_MIN,
   computeBackgroundImageRect,
+  computeLogoCornerPresets,
   computeVignetteAlpha,
   normalizeBackgroundConfig,
   normalizeLogoConfig,
@@ -114,5 +115,50 @@ describe("computeVignetteAlpha", () => {
     expect(computeVignetteAlpha(0.6, 0.9, 0.8)).toBeGreaterThan(
       computeVignetteAlpha(0.6, 0.2, 0.8)
     );
+  });
+});
+
+describe("computeLogoCornerPresets", () => {
+  it("matches exact corner percentages for a 9% square logo on 16:9 (5%/95% X, 9%/91% Y)", () => {
+    const presets = computeLogoCornerPresets({
+      widthPct: 0.09,
+      aspectRatio: "16:9",
+      logoWidth: 500,
+      logoHeight: 500,
+    });
+    const byId = Object.fromEntries(presets.map((p) => [p.id, p]));
+    expect(Math.round(byId["top-left"].x * 100)).toBe(5);
+    expect(Math.round(byId["top-left"].y * 100)).toBe(9);
+    expect(Math.round(byId["top-right"].x * 100)).toBe(95);
+    expect(Math.round(byId["top-right"].y * 100)).toBe(9);
+    expect(Math.round(byId["bottom-left"].x * 100)).toBe(5);
+    expect(Math.round(byId["bottom-left"].y * 100)).toBe(91);
+    expect(Math.round(byId["bottom-right"].x * 100)).toBe(95);
+    expect(Math.round(byId["bottom-right"].y * 100)).toBe(91);
+    expect(byId.center).toMatchObject({ x: 0.5, y: 0.5 });
+  });
+
+  it("adapts corner presets to non-square logos and 9:16 vertical aspect ratio", () => {
+    const wide = computeLogoCornerPresets({
+      widthPct: 0.09,
+      aspectRatio: "16:9",
+      logoWidth: 800,
+      logoHeight: 400, // 2:1 landscape logo -> half the vertical height
+    });
+    const wideTopL = wide.find((p) => p.id === "top-left")!;
+    expect(Math.round(wideTopL.x * 100)).toBe(5);
+    expect(Math.round(wideTopL.y * 100)).toBe(5);
+
+    const vertical = computeLogoCornerPresets({
+      widthPct: 0.12,
+      aspectRatio: "9:16",
+      logoWidth: 500,
+      logoHeight: 500,
+    });
+    const vertTopL = vertical.find((p) => p.id === "top-left")!;
+    const vertBotR = vertical.find((p) => p.id === "bottom-right")!;
+    expect(vertTopL.y).toBeLessThan(vertTopL.x); // taller frame means smaller vertical %
+    expect(vertBotR.x).toBeCloseTo(1 - vertTopL.x, 4);
+    expect(vertBotR.y).toBeCloseTo(1 - vertTopL.y, 4);
   });
 });

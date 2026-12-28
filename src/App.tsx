@@ -1337,6 +1337,7 @@ export default function App() {
           logoAsset={logoAsset}
           background={background}
           logo={logo}
+          aspectRatio={exportConfig.aspectRatio}
           languageCode={languageCode}
           customLanguage={customLanguage}
           pastedLyrics={pastedLyrics}

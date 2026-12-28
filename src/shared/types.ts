@@ -5,7 +5,12 @@ import {
   type BackgroundOverlayMode,
 } from "./backgroundConfig.js";
 
-export type { BackgroundEffect, BackgroundMirrorMode, BackgroundOverlayMode };
+export type {
+  BackgroundEffect,
+  BackgroundMirrorMode,
+  BackgroundOverlayMode,
+  LogoCornerPreset,
+} from "./backgroundConfig.js";
 export {
   BACKGROUND_EFFECT_OPTIONS,
   BACKGROUND_MIRROR_OPTIONS,
@@ -22,6 +27,7 @@ export {
   LOGO_POS_MAX,
   LOGO_POS_MIN,
   computeBackgroundImageRect,
+  computeLogoCornerPresets,
   computeVignetteAlpha,
   normalizeBackgroundConfig,
   normalizeHexColor,

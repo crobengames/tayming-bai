@@ -1,9 +1,10 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 import {
-  DEFAULT_LOGO_CONFIG,
   LOGO_POS_MAX,
   LOGO_POS_MIN,
+  computeLogoCornerPresets,
+  type AspectRatio,
   type LogoConfig,
   type MediaAsset,
 } from "../shared/types";
@@ -12,6 +13,7 @@ import { SliderInput } from "./SliderInput";
 interface LogoControlsProps {
   logoAsset: MediaAsset | null;
   logo: LogoConfig;
+  aspectRatio: AspectRatio;
   isUploadingLogo: boolean;
   onUploadLogo: (file: File) => void;
   onRemoveLogo: () => void;
@@ -21,12 +23,26 @@ interface LogoControlsProps {
 export function LogoControls({
   logoAsset,
   logo,
+  aspectRatio,
   isUploadingLogo,
   onUploadLogo,
   onRemoveLogo,
   onChangeLogo,
 }: LogoControlsProps) {
   const logoInputRef = useRef<HTMLInputElement>(null);
+
+  const cornerPresets = useMemo(
+    () =>
+      computeLogoCornerPresets({
+        widthPct: logo.widthPct,
+        aspectRatio,
+        logoWidth: logoAsset?.width,
+        logoHeight: logoAsset?.height,
+      }),
+    [logo.widthPct, aspectRatio, logoAsset?.width, logoAsset?.height]
+  );
+
+  const defaultTopRight = cornerPresets[1];
 
   return (
     <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
@@ -113,10 +129,10 @@ export function LogoControls({
               <button
                 type="button"
                 onClick={() =>
-                  onChangeLogo({ x: DEFAULT_LOGO_CONFIG.x, y: DEFAULT_LOGO_CONFIG.y })
+                  onChangeLogo({ x: defaultTopRight.x, y: defaultTopRight.y })
                 }
                 className="flex items-center gap-1 text-[10px] text-neutral-400 hover:text-white"
-                title="Reset logo position"
+                title="Reset logo position to Top Right"
               >
                 <RotateCcw className="h-3 w-3" />
                 Reset
@@ -150,17 +166,12 @@ export function LogoControls({
             </div>
 
             <div className="flex gap-1 text-[10px]">
-              {[
-                { label: "Top L", x: 0.1, y: 0.12 },
-                { label: "Top R", x: 0.9, y: 0.12 },
-                { label: "Center", x: 0.5, y: 0.5 },
-                { label: "Bot L", x: 0.1, y: 0.88 },
-                { label: "Bot R", x: 0.9, y: 0.88 },
-              ].map((preset) => (
+              {cornerPresets.map((preset) => (
                 <button
-                  key={preset.label}
+                  key={preset.id}
                   type="button"
                   onClick={() => onChangeLogo({ x: preset.x, y: preset.y })}
+                  title={`${preset.label} (X: ${Math.round(preset.x * 100)}%, Y: ${Math.round(preset.y * 100)}%)`}
                   className="flex-1 rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#00AA00] hover:text-white"
                 >
                   {preset.label}

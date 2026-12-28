@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   LANGUAGE_OPTIONS,
+  type AspectRatio,
   type BackgroundConfig,
   type LogoConfig,
   type LyricJobProgress,
@@ -29,6 +30,7 @@ interface MediaPanelProps {
   logoAsset: MediaAsset | null;
   background: BackgroundConfig;
   logo: LogoConfig;
+  aspectRatio: AspectRatio;
   languageCode: string;
   customLanguage: string;
   pastedLyrics: string;
@@ -63,6 +65,7 @@ export function MediaPanel({
   logoAsset,
   background,
   logo,
+  aspectRatio,
   languageCode,
   customLanguage,
   pastedLyrics,
@@ -199,6 +202,7 @@ export function MediaPanel({
       <LogoControls
         logoAsset={logoAsset}
         logo={logo}
+        aspectRatio={aspectRatio}
         isUploadingLogo={isUploadingLogo}
         onUploadLogo={onUploadLogo}
         onRemoveLogo={onRemoveLogo}

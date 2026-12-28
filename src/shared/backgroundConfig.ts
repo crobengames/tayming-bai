@@ -1,4 +1,4 @@
-import type { BackgroundConfig, BackgroundFit, LogoConfig } from "./types.js";
+import type { AspectRatio, BackgroundConfig, BackgroundFit, LogoConfig } from "./types.js";
 
 export type BackgroundOverlayMode = "none" | "dim" | "vignette";
 
@@ -242,6 +242,53 @@ export function normalizeLogoConfig(raw?: Partial<LogoConfig> | null): LogoConfi
     widthPct: clampNumber(src.widthPct ?? 0.12, 0.04, 0.5, 0.12),
     opacity: clampNumber(src.opacity ?? 0.9, 0.05, 1, 0.9),
   };
+}
+
+export interface LogoCornerPreset {
+  id: "top-left" | "top-right" | "center" | "bottom-left" | "bottom-right";
+  label: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * Computes scale- and aspect-ratio-aware corner presets for the logo overlay so the logo's
+ * outer edge sits cleanly inside each corner with a uniform ~0.89% short-edge (~10px at 1080p) margin.
+ * Example: 9% square logo on 16:9 -> X: 5% / 95%, Y: 9% / 91%.
+ */
+export function computeLogoCornerPresets(params: {
+  widthPct: number;
+  aspectRatio: AspectRatio;
+  logoWidth?: number;
+  logoHeight?: number;
+}): LogoCornerPreset[] {
+  const widthPct = clampNumber(params.widthPct, 0.04, 0.5, 0.12);
+  const videoAspect = params.aspectRatio === "9:16" ? 9 / 16 : 16 / 9;
+  const logoAspect =
+    params.logoWidth && params.logoHeight && params.logoWidth > 0 && params.logoHeight > 0
+      ? params.logoHeight / params.logoWidth
+      : 1;
+
+  // Uniform physical edge margin (~9.6px on 1080p regardless of 16:9 or 9:16)
+  const shortEdgeMargin = 0.005 * (16 / 9);
+  const marginX = params.aspectRatio === "9:16" ? shortEdgeMargin : shortEdgeMargin / videoAspect;
+  const marginY = params.aspectRatio === "9:16" ? shortEdgeMargin * videoAspect : shortEdgeMargin;
+
+  const halfW = widthPct / 2;
+  const halfH = (widthPct * videoAspect * logoAspect) / 2;
+
+  const xLeft = Number(Math.min(0.5, Math.max(0, halfW + marginX)).toFixed(4));
+  const xRight = Number((1 - xLeft).toFixed(4));
+  const yTop = Number(Math.min(0.5, Math.max(0, halfH + marginY)).toFixed(4));
+  const yBottom = Number((1 - yTop).toFixed(4));
+
+  return [
+    { id: "top-left", label: "Top L", x: xLeft, y: yTop },
+    { id: "top-right", label: "Top R", x: xRight, y: yTop },
+    { id: "center", label: "Center", x: 0.5, y: 0.5 },
+    { id: "bottom-left", label: "Bot L", x: xLeft, y: yBottom },
+    { id: "bottom-right", label: "Bot R", x: xRight, y: yBottom },
+  ];
 }
 
 export interface BackgroundImageRect {
