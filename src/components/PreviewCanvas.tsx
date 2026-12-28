@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import {
   type AspectRatio,
@@ -7,6 +7,7 @@ import {
   type LyricCue,
   type LyricsStyleConfig,
   type MediaAsset,
+  type VisualizerConfig,
 } from "../shared/types";
 import {
   applyOffset,
@@ -14,6 +15,12 @@ import {
   findDisplayContextIndex,
   formatTimestamp,
 } from "../shared/subtitles";
+import {
+  buildLyricWindows,
+  buildScrollSlotTracks,
+  evaluateScrollTracksAtTime,
+  INACTIVE_SCALE,
+} from "../shared/lyricTimeline";
 
 interface PreviewCanvasProps {
   audioAsset: MediaAsset | null;
@@ -22,6 +29,8 @@ interface PreviewCanvasProps {
   background: BackgroundConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
+  analyserNode: AnalyserNode | null;
   cues: LyricCue[];
   offsetMs: number;
   aspectRatio: AspectRatio;
@@ -37,9 +46,10 @@ interface PreviewCanvasProps {
   onChangeOffset: (offsetMs: number) => void;
   onChangeLogoPos: (x: number, y: number) => void;
   onChangeLyricsPos: (x: number, y: number) => void;
+  onChangeVisualizerPos: (x: number, y: number) => void;
 }
 
-type DragTarget = "logo" | "lyrics" | null;
+type DragTarget = "logo" | "lyrics" | "visualizer" | null;
 
 function hexToRgba(hex: string, alpha: number): string {
   const cleaned = hex.trim().replace(/^#/, "");
@@ -56,6 +66,26 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
+function buildCanvasFillStyle(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  visualizer: VisualizerConfig
+): string | CanvasGradient {
+  if (visualizer.colorMode !== "gradient" || visualizer.gradientColors.length < 2) {
+    return visualizer.color || "#ff6600";
+  }
+  const grad =
+    visualizer.gradientDirection === "vertical"
+      ? ctx.createLinearGradient(0, 0, 0, h)
+      : ctx.createLinearGradient(0, 0, w, 0);
+  const stops = visualizer.gradientColors.slice(0, 8);
+  stops.forEach((col, idx) => {
+    grad.addColorStop(stops.length > 1 ? idx / (stops.length - 1) : 0, col);
+  });
+  return grad;
+}
+
 export function PreviewCanvas({
   audioAsset,
   bgAsset,
@@ -63,6 +93,8 @@ export function PreviewCanvas({
   background,
   logo,
   style,
+  visualizer,
+  analyserNode,
   cues,
   offsetMs,
   aspectRatio,
@@ -78,8 +110,10 @@ export function PreviewCanvas({
   onChangeOffset,
   onChangeLogoPos,
   onChangeLyricsPos,
+  onChangeVisualizerPos,
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const vizCanvasRef = useRef<HTMLCanvasElement>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const [snapX, setSnapX] = useState(false);
@@ -98,7 +132,147 @@ export function PreviewCanvas({
     return () => ro.disconnect();
   }, [aspectRatio]);
 
-  const shiftedCues = applyOffset(cues, offsetMs, duration > 0 ? duration : undefined);
+  // Live Web Audio Visualizer + static idle preview
+  useEffect(() => {
+    if (!visualizer.enabled) return;
+    const canvas = vizCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let rafId = 0;
+    const freqBuf = analyserNode ? new Uint8Array(analyserNode.frequencyBinCount) : null;
+    const timeBuf = analyserNode ? new Uint8Array(analyserNode.fftSize) : null;
+
+    const drawFrame = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(40, Math.round(rect.width * dpr));
+      const h = Math.max(16, Math.round(rect.height * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      ctx.clearRect(0, 0, w, h);
+      const fill = buildCanvasFillStyle(ctx, w, h, visualizer);
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = fill;
+
+      const hasLiveSignal = Boolean(isPlaying && analyserNode && freqBuf && timeBuf);
+
+      if (visualizer.style === "bars") {
+        const barCount = 48;
+        const gap = Math.max(1 * dpr, (w / barCount) * 0.28);
+        const barWidth = Math.max(1.5 * dpr, (w - gap * (barCount - 1)) / barCount);
+
+        if (hasLiveSignal && analyserNode && freqBuf) {
+          analyserNode.getByteFrequencyData(freqBuf);
+        }
+
+        for (let i = 0; i < barCount; i++) {
+          let norm = 0.14;
+          if (hasLiveSignal && freqBuf) {
+            // Log-like frequency mapping
+            const frac = i / (barCount - 1);
+            const binIdx = Math.min(
+              freqBuf.length - 1,
+              Math.floor(Math.pow(frac, 1.75) * (freqBuf.length * 0.65))
+            );
+            norm = Math.max(0.06, Math.sqrt(freqBuf[binIdx] / 255));
+          } else {
+            // Stylized idle preview wave
+            norm = 0.18 + 0.55 * Math.abs(Math.sin(i * 0.34 + 0.8) * Math.cos(i * 0.13));
+          }
+
+          const barH = Math.max(2 * dpr, norm * h * 0.92);
+          const x = i * (barWidth + gap);
+          const y = h - barH;
+          ctx.fillRect(x, y, barWidth, barH);
+        }
+      } else if (visualizer.style === "wave") {
+        const cols = 64;
+        const stepW = w / cols;
+        if (hasLiveSignal && analyserNode && timeBuf) {
+          analyserNode.getByteTimeDomainData(timeBuf);
+        }
+        const midY = h / 2;
+        for (let i = 0; i < cols; i++) {
+          let amp = 0.2;
+          if (hasLiveSignal && timeBuf) {
+            const idx = Math.min(timeBuf.length - 1, Math.floor((i / cols) * timeBuf.length));
+            amp = Math.min(1, Math.abs(timeBuf[idx] - 128) / 96);
+          } else {
+            amp = 0.16 + 0.52 * Math.abs(Math.sin(i * 0.28) * Math.cos(i * 0.11));
+          }
+          const barH = Math.max(2 * dpr, amp * h * 0.92);
+          ctx.fillRect(i * stepW + stepW * 0.15, midY - barH / 2, Math.max(1, stepW * 0.7), barH);
+        }
+      } else {
+        // Smooth line
+        if (hasLiveSignal && analyserNode && timeBuf) {
+          analyserNode.getByteTimeDomainData(timeBuf);
+        }
+        const pts = 96;
+        ctx.lineWidth = Math.max(1.5 * dpr, h * 0.045);
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (let i = 0; i < pts; i++) {
+          const x = (i / (pts - 1)) * w;
+          let normY = 0;
+          if (hasLiveSignal && timeBuf) {
+            const idx = Math.min(timeBuf.length - 1, Math.floor((i / pts) * timeBuf.length));
+            normY = (timeBuf[idx] - 128) / 128;
+          } else {
+            normY = 0.45 * Math.sin(i * 0.25) * Math.sin((i / pts) * Math.PI);
+          }
+          const y = h / 2 + normY * (h * 0.42);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      if (isPlaying && analyserNode) {
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    drawFrame();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [
+    visualizer.enabled,
+    visualizer.style,
+    visualizer.color,
+    visualizer.colorMode,
+    visualizer.gradientColors,
+    visualizer.gradientDirection,
+    visualizer.widthPct,
+    visualizer.heightPct,
+    stageSize,
+    isPlaying,
+    analyserNode,
+  ]);
+
+  const shiftedCues = useMemo(
+    () => applyOffset(cues, offsetMs, duration > 0 ? duration : undefined),
+    [cues, offsetMs, duration]
+  );
+
+  const scrollTracks = useMemo(() => {
+    if (style.transitionEffect !== "scroll") return [];
+    const windows = buildLyricWindows(shiftedCues);
+    return buildScrollSlotTracks(
+      windows,
+      style.displayMode,
+      style.transitionMs ?? style.fadeMs ?? 280,
+      style.inactiveOpacity ?? 0.42
+    );
+  }, [shiftedCues, style.transitionEffect, style.displayMode, style.transitionMs, style.fadeMs, style.inactiveOpacity]);
+
   const activeIdx = findActiveCueIndex(shiftedCues, currentTime);
   const contextIdx = isPlaying ? activeIdx : findDisplayContextIndex(shiftedCues, currentTime);
 
@@ -115,11 +289,11 @@ export function PreviewCanvas({
   const shortEdge = Math.min(stageSize.width, stageSize.height);
   const scaleFactor = shortEdge / 1080;
   const activeFontSize = Math.max(10, style.fontSizePx * scaleFactor);
-  const dimFontSize = Math.max(8, activeFontSize * 0.78);
+  const dimFontSize = Math.max(8, activeFontSize * INACTIVE_SCALE);
+  const lineSpacingPx = activeFontSize * 1.48;
   const scaledOutline = Math.max(0, style.outlineWidth * scaleFactor);
   const scaledShadow = Math.max(0, style.shadowDepth * scaleFactor);
 
-  // Build crisp text-shadow matching ASS outline + drop shadow
   const textShadowParts: string[] = [];
   if (!style.boxEnabled && scaledOutline > 0) {
     const o = scaledOutline;
@@ -136,7 +310,9 @@ export function PreviewCanvas({
     );
   }
   if (!style.boxEnabled && scaledShadow > 0) {
-    textShadowParts.push(`${scaledShadow}px ${scaledShadow}px ${scaledShadow * 1.4}px rgba(0,0,0,0.65)`);
+    textShadowParts.push(
+      `${scaledShadow}px ${scaledShadow}px ${scaledShadow * 1.4}px rgba(0,0,0,0.65)`
+    );
   }
   const textShadow = textShadowParts.join(", ");
 
@@ -148,16 +324,20 @@ export function PreviewCanvas({
       }
     : undefined;
 
-  // Fade opacity calculation for active cue
+  const transitionMs = style.transitionMs ?? style.fadeMs ?? 280;
   let fadeAlpha = 1;
-  if (activeIdx !== -1 && style.fadeMs > 0) {
-    const cue = shiftedCues[activeIdx];
-    const fadeSec = style.fadeMs / 1000;
-    const sinceStart = currentTime - cue.startSec;
-    const untilEnd = cue.endSec - currentTime;
-    if (sinceStart < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, sinceStart / fadeSec));
-    if (untilEnd < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, untilEnd / fadeSec));
-  } else if (previewCueIdx !== -1 && activeIdx === -1 && isPlaying) {
+  if (style.transitionEffect === "fade") {
+    if (activeIdx !== -1 && transitionMs > 0) {
+      const cue = shiftedCues[activeIdx];
+      const fadeSec = transitionMs / 1000;
+      const sinceStart = currentTime - cue.startSec;
+      const untilEnd = cue.endSec - currentTime;
+      if (sinceStart < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, sinceStart / fadeSec));
+      if (untilEnd < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, untilEnd / fadeSec));
+    } else if (previewCueIdx !== -1 && activeIdx === -1 && isPlaying) {
+      fadeAlpha = 0;
+    }
+  } else if (style.transitionEffect === "none" && activeIdx === -1 && isPlaying) {
     fadeAlpha = 0;
   }
 
@@ -168,7 +348,12 @@ export function PreviewCanvas({
     if (!rect) return;
     const pointerX = (e.clientX - rect.left) / rect.width;
     const pointerY = (e.clientY - rect.top) / rect.height;
-    const current = target === "logo" ? { x: logo.x, y: logo.y } : { x: style.x, y: style.y };
+    const current =
+      target === "logo"
+        ? { x: logo.x, y: logo.y }
+        : target === "visualizer"
+          ? { x: visualizer.x, y: visualizer.y }
+          : { x: style.x, y: style.y };
     dragStartOffset.current = { dx: pointerX - current.x, dy: pointerY - current.y };
     setDragTarget(target);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -191,10 +376,15 @@ export function PreviewCanvas({
     setSnapX(snappedX);
     setSnapY(snappedY);
 
+    const roundedX = Number(nx.toFixed(4));
+    const roundedY = Number(ny.toFixed(4));
+
     if (dragTarget === "logo") {
-      onChangeLogoPos(Number(nx.toFixed(4)), Number(ny.toFixed(4)));
+      onChangeLogoPos(roundedX, roundedY);
+    } else if (dragTarget === "visualizer") {
+      onChangeVisualizerPos(roundedX, roundedY);
     } else {
-      onChangeLyricsPos(Number(nx.toFixed(4)), Number(ny.toFixed(4)));
+      onChangeLyricsPos(roundedX, roundedY);
     }
   };
 
@@ -205,6 +395,10 @@ export function PreviewCanvas({
   };
 
   const hasBgImage = background.mode === "image" && Boolean(bgAsset?.url);
+  const showPrevSlot = style.displayMode === "three-line";
+  const showNextSlot = style.displayMode === "current-next" || style.displayMode === "three-line";
+  const inactiveOp = style.inactiveOpacity ?? 0.42;
+
   const activeText = isPlaceholderPreview
     ? "Your timed lyrics appear here"
     : previewCueIdx !== -1
@@ -216,10 +410,20 @@ export function PreviewCanvas({
       ? shiftedCues[previewCueIdx - 1].text
       : "";
   const nextText = isPlaceholderPreview
-    ? "Next line (dimmed)"
+    ? "Upcoming line (dimmed)"
     : previewCueIdx !== -1 && previewCueIdx < shiftedCues.length - 1
       ? shiftedCues[previewCueIdx + 1].text
       : "";
+
+  const evaluatedScrollSlots =
+    style.transitionEffect === "scroll" && !isPlaceholderPreview && shiftedCues.length > 0
+      ? evaluateScrollTracksAtTime(scrollTracks, currentTime)
+      : [];
+
+  // When paused on Scroll Up outside active windows (e.g. t=0 intro), show preview cue cleanly
+  const useStaticPreviewInScroll =
+    style.transitionEffect === "scroll" &&
+    (isPlaceholderPreview || (evaluatedScrollSlots.length === 0 && !isPlaying && previewCueIdx !== -1));
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
@@ -284,6 +488,28 @@ export function PreviewCanvas({
             <div className="pointer-events-none absolute right-0 left-0 top-1/2 h-px -translate-y-1/2 bg-[#FF6600]/90" />
           )}
 
+          {/* Optional draggable Audio Visualizer (rendered below lyrics) */}
+          {visualizer.enabled && (
+            <div
+              onPointerDown={(e) => handlePointerDown("visualizer", e)}
+              style={{
+                left: `${visualizer.x * 100}%`,
+                top: `${visualizer.y * 100}%`,
+                width: `${visualizer.widthPct * 100}%`,
+                height: `${visualizer.heightPct * 100}%`,
+                opacity: visualizer.opacity,
+              }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded active:cursor-grabbing ${
+                dragTarget === "visualizer"
+                  ? "ring-2 ring-[#3771C8]"
+                  : "hover:ring-1 hover:ring-dashed hover:ring-[#3771C8]/70"
+              }`}
+              title="Drag to move audio visualizer"
+            >
+              <canvas ref={vizCanvasRef} className="pointer-events-none block h-full w-full" />
+            </div>
+          )}
+
           {/* Optional draggable Logo */}
           {logo.enabled && logoAsset && (
             <div
@@ -311,74 +537,124 @@ export function PreviewCanvas({
           )}
 
           {/* Draggable Lyrics block */}
-          {(activeText || prevText || nextText) && (
+          {style.transitionEffect === "scroll" && !useStaticPreviewInScroll ? (
             <div
               onPointerDown={(e) => handlePointerDown("lyrics", e)}
               style={{
                 left: `${style.x * 100}%`,
                 top: `${style.y * 100}%`,
                 width: `${style.maxWidthPct * 100}%`,
+                height: `${lineSpacingPx * 3.4}px`,
                 textAlign: style.align,
                 fontFamily: `"${style.fontFamily}", sans-serif`,
-                opacity: isPlaceholderPreview ? 0.85 : fadeAlpha,
               }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 py-1 active:cursor-grabbing ${
+              className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${
                 dragTarget === "lyrics"
                   ? "ring-2 ring-[#FF6600]"
                   : "hover:ring-1 hover:ring-dashed hover:ring-[#FF6600]/60"
               }`}
               title="Drag to reposition lyrics"
             >
-              {style.displayMode === "three-line" && (
-                <div
-                  style={{
-                    fontSize: `${dimFontSize}px`,
-                    color: hexToRgba(style.textColor, 0.44),
-                    lineHeight: 1.25,
-                    minHeight: `${dimFontSize * 1.25}px`,
-                    marginBottom: `${Math.max(2, activeFontSize * 0.18)}px`,
-                    textShadow: style.boxEnabled ? "none" : `0 1px 4px rgba(0,0,0,0.6)`,
-                  }}
-                >
-                  {prevText && <span style={boxStyle}>{prevText}</span>}
-                </div>
-              )}
-
-              {activeText && (
-                <div
-                  style={{
-                    fontSize: `${activeFontSize}px`,
-                    fontWeight: style.bold ? 700 : 400,
-                    color: style.textColor,
-                    lineHeight: 1.2,
-                    textShadow,
-                  }}
-                >
-                  <span style={boxStyle}>{activeText}</span>
-                </div>
-              )}
-
-              {style.displayMode === "three-line" && (
-                <div
-                  style={{
-                    fontSize: `${dimFontSize}px`,
-                    color: hexToRgba(style.textColor, 0.44),
-                    lineHeight: 1.25,
-                    minHeight: `${dimFontSize * 1.25}px`,
-                    marginTop: `${Math.max(2, activeFontSize * 0.18)}px`,
-                    textShadow: style.boxEnabled ? "none" : `0 1px 4px rgba(0,0,0,0.6)`,
-                  }}
-                >
-                  {nextText && <span style={boxStyle}>{nextText}</span>}
-                </div>
-              )}
+              {evaluatedScrollSlots.map((slot) => {
+                const isActive = slot.role === "active";
+                return (
+                  <div
+                    key={slot.key}
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `calc(50% + ${slot.slotOffset * lineSpacingPx}px)`,
+                      transform: `translateY(-50%) scale(${slot.scale})`,
+                      transformOrigin:
+                        style.align === "left"
+                          ? "left center"
+                          : style.align === "right"
+                            ? "right center"
+                            : "center center",
+                      fontSize: `${activeFontSize}px`,
+                      fontWeight: style.bold && isActive ? 700 : 400,
+                      color: style.textColor,
+                      opacity: slot.opacity,
+                      lineHeight: 1.2,
+                      textShadow: isActive ? textShadow : style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
+                    }}
+                  >
+                    <span style={boxStyle}>{slot.text}</span>
+                  </div>
+                );
+              })}
             </div>
+          ) : (
+            (activeText || prevText || nextText) && (
+              <div
+                onPointerDown={(e) => handlePointerDown("lyrics", e)}
+                style={{
+                  left: `${style.x * 100}%`,
+                  top: `${style.y * 100}%`,
+                  width: `${style.maxWidthPct * 100}%`,
+                  textAlign: style.align,
+                  fontFamily: `"${style.fontFamily}", sans-serif`,
+                  opacity: isPlaceholderPreview ? 0.85 : fadeAlpha,
+                }}
+                className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 py-1 active:cursor-grabbing ${
+                  dragTarget === "lyrics"
+                    ? "ring-2 ring-[#FF6600]"
+                    : "hover:ring-1 hover:ring-dashed hover:ring-[#FF6600]/60"
+                }`}
+                title="Drag to reposition lyrics"
+              >
+                {showPrevSlot && (
+                  <div
+                    style={{
+                      fontSize: `${dimFontSize}px`,
+                      color: hexToRgba(style.textColor, inactiveOp),
+                      lineHeight: 1.25,
+                      minHeight: `${dimFontSize * 1.25}px`,
+                      marginBottom: `${Math.max(2, activeFontSize * 0.18)}px`,
+                      textShadow: style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
+                    }}
+                  >
+                    {prevText && <span style={boxStyle}>{prevText}</span>}
+                  </div>
+                )}
+
+                {activeText && (
+                  <div
+                    style={{
+                      fontSize: `${activeFontSize}px`,
+                      fontWeight: style.bold ? 700 : 400,
+                      color: style.textColor,
+                      lineHeight: 1.2,
+                      textShadow,
+                    }}
+                  >
+                    <span style={boxStyle}>{activeText}</span>
+                  </div>
+                )}
+
+                {showNextSlot && (
+                  <div
+                    style={{
+                      fontSize: `${dimFontSize}px`,
+                      color: hexToRgba(style.textColor, inactiveOp),
+                      lineHeight: 1.25,
+                      minHeight: `${dimFontSize * 1.25}px`,
+                      marginTop: `${Math.max(2, activeFontSize * 0.18)}px`,
+                      textShadow: style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
+                    }}
+                  >
+                    {nextText && <span style={boxStyle}>{nextText}</span>}
+                  </div>
+                )}
+              </div>
+            )
           )}
 
           {/* Subtle helper hint when empty */}
           {!audioAsset && (
             <div className="pointer-events-none absolute top-3 left-3 rounded bg-black/60 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">
-              Upload audio on the left to begin • Drag text/logo to position
+              Upload audio on the left to begin • Drag text, visualizer &amp; logo to position
             </div>
           )}
         </div>

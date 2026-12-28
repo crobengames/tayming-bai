@@ -5,12 +5,14 @@ import {
   DEFAULT_LANGUAGE_CODE,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  DEFAULT_VISUALIZER_CONFIG,
   type AlignmentSpeed,
   type BackgroundConfig,
   type ExportConfig,
   type LogoConfig,
   type LyricCue,
   type LyricsStyleConfig,
+  type VisualizerConfig,
 } from "../shared/types";
 
 const DRAFT_KEY = "tayming-bai:draft:v1";
@@ -24,6 +26,7 @@ export interface ProjectDraft {
   background: BackgroundConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
   exportConfig: ExportConfig;
 }
 
@@ -34,7 +37,7 @@ export interface ClientSettings {
   enableFallback: boolean;
 }
 
-const DEFAULT_DRAFT: ProjectDraft = {
+export const DEFAULT_DRAFT: ProjectDraft = {
   cues: [],
   pastedLyrics: "",
   languageCode: DEFAULT_LANGUAGE_CODE,
@@ -42,6 +45,7 @@ const DEFAULT_DRAFT: ProjectDraft = {
   background: DEFAULT_BACKGROUND_CONFIG,
   logo: DEFAULT_LOGO_CONFIG,
   style: DEFAULT_LYRICS_STYLE,
+  visualizer: DEFAULT_VISUALIZER_CONFIG,
   exportConfig: DEFAULT_EXPORT_CONFIG,
 };
 
@@ -50,6 +54,7 @@ export function loadInitialDraft(): ProjectDraft {
     const raw = localStorage.getItem(DRAFT_KEY);
     if (!raw) return DEFAULT_DRAFT;
     const parsed = JSON.parse(raw) as Partial<ProjectDraft>;
+    const legacyFade = parsed.style?.fadeMs;
     return {
       cues: Array.isArray(parsed.cues) ? parsed.cues : [],
       pastedLyrics: typeof parsed.pastedLyrics === "string" ? parsed.pastedLyrics : "",
@@ -58,20 +63,33 @@ export function loadInitialDraft(): ProjectDraft {
       background: {
         ...DEFAULT_BACKGROUND_CONFIG,
         ...(parsed.background ?? {}),
-        // Clear stale server asset IDs on fresh reload (user re-uploads image)
         imageAssetId: undefined,
         mode: parsed.background?.mode === "image" ? "color" : parsed.background?.mode || "color",
       },
       logo: {
         ...DEFAULT_LOGO_CONFIG,
         ...(parsed.logo ?? {}),
-        // Clear stale server asset IDs on fresh reload
         assetId: undefined,
         enabled: false,
       },
       style: {
         ...DEFAULT_LYRICS_STYLE,
         ...(parsed.style ?? {}),
+        transitionEffect: parsed.style?.transitionEffect || "fade",
+        transitionMs:
+          typeof parsed.style?.transitionMs === "number"
+            ? parsed.style.transitionMs
+            : typeof legacyFade === "number"
+              ? legacyFade
+              : DEFAULT_LYRICS_STYLE.transitionMs,
+        inactiveOpacity:
+          typeof parsed.style?.inactiveOpacity === "number"
+            ? parsed.style.inactiveOpacity
+            : DEFAULT_LYRICS_STYLE.inactiveOpacity,
+      },
+      visualizer: {
+        ...DEFAULT_VISUALIZER_CONFIG,
+        ...(parsed.visualizer ?? {}),
       },
       exportConfig: {
         ...DEFAULT_EXPORT_CONFIG,

@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Film, ListMusic, Palette, Settings } from "lucide-react";
+import { Film, FolderOpen, ListMusic, Loader2, Palette, Save, Settings } from "lucide-react";
 import {
   type AppServerConfig,
   type BackgroundConfig,
   type ExportConfig,
+  type LoadedProjectResponse,
   type LogoConfig,
   type LyricCue,
   type LyricJobProgress,
   type LyricsStyleConfig,
   type MediaAsset,
+  type ProjectSummary,
+  type VisualizerConfig,
 } from "./shared/types";
 import { parseLrc, parseSrt } from "./shared/subtitles";
 import {
+  DEFAULT_DRAFT,
   loadInitialDraft,
   useClientSettings,
   useDebouncedDraftSave,
@@ -22,6 +26,7 @@ import { CueEditor } from "./components/CueEditor";
 import { StylePanel } from "./components/StylePanel";
 import { ExportPanel, type ExportState } from "./components/ExportPanel";
 import { SettingsModal } from "./components/SettingsModal";
+import { ProjectsModal } from "./components/ProjectsModal";
 
 type RightTab = "lyrics" | "style" | "export";
 
@@ -48,7 +53,18 @@ export default function App() {
   const [background, setBackground] = useState<BackgroundConfig>(initialDraft.background);
   const [logo, setLogo] = useState<LogoConfig>(initialDraft.logo);
   const [style, setStyle] = useState<LyricsStyleConfig>(initialDraft.style);
+  const [visualizer, setVisualizer] = useState<VisualizerConfig>(initialDraft.visualizer);
   const [exportConfig, setExportConfig] = useState<ExportConfig>(initialDraft.exportConfig);
+
+  // Saved project tracking
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeProjectName, setActiveProjectName] = useState<string | null>(null);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [savedProjects, setSavedProjects] = useState<ProjectSummary[]>([]);
+  const [isLoadingProjects, setIsLoadingProjects] = useState(false);
+  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
+  const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
 
   const [rightTab, setRightTab] = useState<RightTab>("lyrics");
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
@@ -65,8 +81,11 @@ export default function App() {
     message: "",
   });
 
-  // Audio playback state
+  // Audio playback + Web Audio analyser state
   const audioRef = useRef<HTMLAudioElement>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const lyricsEventSourceRef = useRef<EventSource | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -85,11 +104,30 @@ export default function App() {
       background,
       logo,
       style,
+      visualizer,
       exportConfig,
     }),
-    [cues, pastedLyrics, languageCode, customLanguage, background, logo, style, exportConfig]
+    [cues, pastedLyrics, languageCode, customLanguage, background, logo, style, visualizer, exportConfig]
   );
   useDebouncedDraftSave(draftSnapshot);
+
+  const currentFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        ...draftSnapshot,
+        audioId: audioAsset?.id ?? null,
+        bgId: bgAsset?.id ?? null,
+        logoId: logoAsset?.id ?? null,
+      }),
+    [draftSnapshot, audioAsset?.id, bgAsset?.id, logoAsset?.id]
+  );
+
+  const isDirty = useMemo(() => {
+    if (!activeProjectId || !lastSavedFingerprint) {
+      return Boolean(audioAsset || cues.length > 0 || pastedLyrics.trim());
+    }
+    return currentFingerprint !== lastSavedFingerprint;
+  }, [activeProjectId, lastSavedFingerprint, currentFingerprint, audioAsset, cues.length, pastedLyrics]);
 
   // Fetch local server config on load
   useEffect(() => {
@@ -101,12 +139,18 @@ export default function App() {
       });
   }, []);
 
-  // Auto-clear toast error after 7 seconds
+  // Auto-clear toast error & save success after a short delay
   useEffect(() => {
     if (!toastError) return;
     const t = window.setTimeout(() => setToastError(""), 7000);
     return () => window.clearTimeout(t);
   }, [toastError]);
+
+  useEffect(() => {
+    if (!saveSuccessNotice) return;
+    const t = window.setTimeout(() => setSaveSuccessNotice(""), 3000);
+    return () => window.clearTimeout(t);
+  }, [saveSuccessNotice]);
 
   // Sync volume & mute to audio element
   useEffect(() => {
@@ -116,9 +160,14 @@ export default function App() {
     el.muted = isMuted;
   }, [volume, isMuted]);
 
-  // Spacebar play/pause shortcut when not typing in inputs
+  // Spacebar play/pause + Ctrl+S save shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void handleQuickSave();
+        return;
+      }
       if (e.code !== "Space") return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -356,14 +405,214 @@ export default function App() {
     importSubtitleContent(text, file.name);
   };
 
+  const ensureAudioAnalyser = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    try {
+      if (!audioCtxRef.current) {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new Ctx();
+        const source = ctx.createMediaElementSource(el);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.78;
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+        audioCtxRef.current = ctx;
+        sourceNodeRef.current = source;
+        setAnalyserNode(analyser);
+      }
+      if (audioCtxRef.current.state === "suspended") {
+        void audioCtxRef.current.resume();
+      }
+    } catch {
+      // Ignore Web Audio initialization errors if browser restricts audio context
+    }
+  };
+
   const handleTogglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
     if (el.paused) {
+      ensureAudioAnalyser();
       el.play().catch((err) => setToastError((err as Error).message));
     } else {
       el.pause();
     }
+  };
+
+  const refreshProjectsList = async () => {
+    setIsLoadingProjects(true);
+    try {
+      const res = await fetch("/api/projects");
+      const data = await res.json();
+      if (res.ok) setSavedProjects(data.projects || []);
+    } catch {
+      // Ignore transient list errors
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  };
+
+  const applyLoadedProject = (loaded: LoadedProjectResponse) => {
+    const { project, audioAsset: a, bgAsset: b, logoAsset: l } = loaded;
+    setActiveProjectId(project.id);
+    setActiveProjectName(project.name);
+    setAudioAsset(a);
+    setBgAsset(b);
+    setLogoAsset(l);
+    setCues(project.cues || []);
+    setPastedLyrics(project.pastedLyrics || "");
+    setLanguageCode(project.languageCode || DEFAULT_DRAFT.languageCode);
+    setCustomLanguage(project.customLanguage || "");
+
+    const nextBg: BackgroundConfig = {
+      ...project.background,
+      imageAssetId: b?.id,
+    };
+    const nextLogo: LogoConfig = {
+      ...project.logo,
+      assetId: l?.id,
+      enabled: Boolean(project.logo.enabled && l),
+    };
+    setBackground(nextBg);
+    setLogo(nextLogo);
+    setStyle(project.style);
+    setVisualizer(project.visualizer);
+    setExportConfig(project.exportConfig);
+    setCurrentTime(0);
+    setDuration(a?.durationSec || 0);
+    setIsPlaying(false);
+    setLyricsStatusMessage(`Loaded project "${project.name}".`);
+
+    const fp = JSON.stringify({
+      cues: project.cues || [],
+      pastedLyrics: project.pastedLyrics || "",
+      languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
+      customLanguage: project.customLanguage || "",
+      background: nextBg,
+      logo: nextLogo,
+      style: project.style,
+      visualizer: project.visualizer,
+      exportConfig: project.exportConfig,
+      audioId: a?.id ?? null,
+      bgId: b?.id ?? null,
+      logoId: l?.id ?? null,
+    });
+    setLastSavedFingerprint(fp);
+  };
+
+  const persistProjectToServer = async (name: string, targetId: string | null) => {
+    setIsSavingProject(true);
+    setToastError("");
+    try {
+      const payload = {
+        name,
+        languageCode,
+        customLanguage,
+        pastedLyrics,
+        cues,
+        background,
+        logo,
+        style,
+        visualizer,
+        exportConfig,
+        audioAssetId: audioAsset?.id,
+      };
+      const url = targetId ? `/api/projects/${targetId}` : "/api/projects";
+      const method = targetId ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save project.");
+
+      applyLoadedProject(data as LoadedProjectResponse);
+      setSaveSuccessNotice(`Saved "${(data as LoadedProjectResponse).project.name}"`);
+      void refreshProjectsList();
+      setProjectsOpen(false);
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsSavingProject(false);
+    }
+  };
+
+  const handleQuickSave = async () => {
+    if (isSavingProject) return;
+    if (activeProjectId && activeProjectName) {
+      await persistProjectToServer(activeProjectName, activeProjectId);
+    } else {
+      void refreshProjectsList();
+      setProjectsOpen(true);
+    }
+  };
+
+  const handleOpenProject = async (id: string) => {
+    setIsLoadingProjects(true);
+    setToastError("");
+    try {
+      const res = await fetch(`/api/projects/${id}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to open project.");
+      applyLoadedProject(data as LoadedProjectResponse);
+      setProjectsOpen(false);
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  };
+
+  const handleDuplicateProject = async (id: string) => {
+    try {
+      const res = await fetch(`/api/projects/${id}/duplicate`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to duplicate project.");
+      void refreshProjectsList();
+      setSaveSuccessNotice(`Duplicated "${(data as LoadedProjectResponse).project.name}"`);
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleDeleteProject = async (id: string) => {
+    try {
+      const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete project.");
+      if (activeProjectId === id) {
+        setActiveProjectId(null);
+        setActiveProjectName(null);
+        setLastSavedFingerprint(null);
+      }
+      void refreshProjectsList();
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleNewBlankProject = () => {
+    setActiveProjectId(null);
+    setActiveProjectName(null);
+    setLastSavedFingerprint(null);
+    setAudioAsset(null);
+    setBgAsset(null);
+    setLogoAsset(null);
+    setCues([]);
+    setPastedLyrics("");
+    setLanguageCode(DEFAULT_DRAFT.languageCode);
+    setCustomLanguage("");
+    setBackground(DEFAULT_DRAFT.background);
+    setLogo(DEFAULT_DRAFT.logo);
+    setStyle(DEFAULT_DRAFT.style);
+    setVisualizer(DEFAULT_DRAFT.visualizer);
+    setExportConfig(DEFAULT_DRAFT.exportConfig);
+    setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(false);
+    setLyricsStatusMessage("");
   };
 
   const handleSeek = (sec: number) => {
@@ -388,6 +637,7 @@ export default function App() {
           background,
           logo,
           style,
+          visualizer,
           exportConfig,
           cues,
         }),
@@ -485,9 +735,58 @@ export default function App() {
           <span className="ml-2 rounded border border-[#434343] bg-[#2b2b2b] px-2 py-0.5 font-mono text-[10px] text-neutral-300">
             {exportConfig.resolution} • {exportConfig.aspectRatio}
           </span>
+
+          {activeProjectName && (
+            <span className="flex items-center gap-1.5 rounded border border-[#434343] bg-[#181818] px-2 py-0.5 text-[11px] text-neutral-200">
+              <span className="max-w-[150px] truncate font-medium">{activeProjectName}</span>
+              {isDirty && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-[#FF6600]"
+                  title="Unsaved changes"
+                />
+              )}
+            </span>
+          )}
+
+          {saveSuccessNotice && (
+            <span className="rounded bg-[#00AA00]/20 px-2 py-0.5 text-[11px] font-medium text-[#00AA00]">
+              {saveSuccessNotice}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              void refreshProjectsList();
+              setProjectsOpen(true);
+            }}
+            className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2.5 py-1.5 text-xs text-neutral-200 hover:border-[#3771C8] hover:text-white"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>Projects</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isSavingProject}
+            onClick={() => void handleQuickSave()}
+            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+              isDirty
+                ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
+                : "border-[#434343] bg-[#2b2b2b] text-neutral-200 hover:border-[#3771C8] hover:text-white"
+            }`}
+            title="Save project (Ctrl+S)"
+          >
+            {isSavingProject ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            <span>Save</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -574,6 +873,8 @@ export default function App() {
           background={background}
           logo={logo}
           style={style}
+          visualizer={visualizer}
+          analyserNode={analyserNode}
           cues={cues}
           offsetMs={exportConfig.offsetMs}
           aspectRatio={exportConfig.aspectRatio}
@@ -592,6 +893,7 @@ export default function App() {
           onChangeOffset={(ms) => setExportConfig((prev) => ({ ...prev, offsetMs: ms }))}
           onChangeLogoPos={(x, y) => setLogo((prev) => ({ ...prev, x, y }))}
           onChangeLyricsPos={(x, y) => setStyle((prev) => ({ ...prev, x, y }))}
+          onChangeVisualizerPos={(x, y) => setVisualizer((prev) => ({ ...prev, x, y }))}
         />
 
         {/* Right: Tabbed Inspector */}
@@ -635,7 +937,9 @@ export default function App() {
             {rightTab === "style" && (
               <StylePanel
                 style={style}
+                visualizer={visualizer}
                 onChangeStyle={(patch) => setStyle((prev) => ({ ...prev, ...patch }))}
+                onChangeVisualizer={(patch) => setVisualizer((prev) => ({ ...prev, ...patch }))}
               />
             )}
             {rightTab === "export" && (
@@ -661,6 +965,27 @@ export default function App() {
         settings={settings}
         onSave={setSettings}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* Saved Projects Modal */}
+      <ProjectsModal
+        open={projectsOpen}
+        projects={savedProjects}
+        activeProjectId={activeProjectId}
+        activeProjectName={activeProjectName}
+        isLoading={isLoadingProjects}
+        isSaving={isSavingProject}
+        suggestedSaveName={
+          activeProjectName
+            ? `${activeProjectName} (Copy)`
+            : exportConfig.outputName || audioAsset?.originalName?.replace(/\.[^.]+$/, "") || "My Lyric Video"
+        }
+        onSaveAs={(name) => void persistProjectToServer(name, null)}
+        onOpenProject={(id) => void handleOpenProject(id)}
+        onDuplicateProject={(id) => void handleDuplicateProject(id)}
+        onDeleteProject={(id) => void handleDeleteProject(id)}
+        onNewProject={handleNewBlankProject}
+        onClose={() => setProjectsOpen(false)}
       />
     </div>
   );
