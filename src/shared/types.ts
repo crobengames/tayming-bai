@@ -181,6 +181,8 @@ export interface ExportConfig {
   fps: 30;
   offsetMs: number;
   outputName: string;
+  artist?: string;
+  title?: string;
 }
 
 export interface SavedMediaMeta {
@@ -362,6 +364,8 @@ export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
   fps: 30,
   offsetMs: 0,
   outputName: "tayming-bai-video",
+  artist: "",
+  title: "",
 };
 
 export interface AppServerConfig {

@@ -38,6 +38,31 @@ describe("buildFfmpegArgs", () => {
     expect(res.filterComplex).not.toContain("drawbox");
     expect(res.filterComplex).toContain("[bg]ass=subtitles.ass[vout]");
     expect(res.args).toContain("0:a:0"); // Explicitly maps audio, ignoring embedded mjpeg cover art
+    expect(res.args).toContain("-map_metadata");
+    expect(res.args).toContain("-1");
+    expect(res.args).not.toContain("-metadata");
+  });
+
+  it("strips inherited audio metadata by default and applies custom artist and title tags when set", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 60,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        artist: "Croben",
+        title: "Ikaw Gihapon",
+      },
+    });
+    const mapMetaIdx = res.args.indexOf("-map_metadata");
+    expect(mapMetaIdx).toBeGreaterThan(-1);
+    expect(res.args[mapMetaIdx + 1]).toBe("-1");
+    expect(res.args).toContain("artist=Croben");
+    expect(res.args).toContain("title=Ikaw Gihapon");
   });
 
   it("includes image blur-fill, dim overlay, and logo overlay when all provided", () => {

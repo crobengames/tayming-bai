@@ -40,6 +40,7 @@ export interface ClientSettings {
   model: string;
   speed: AlignmentSpeed;
   enableFallback: boolean;
+  defaultArtist: string;
 }
 
 export const DEFAULT_DRAFT: ProjectDraft = {
@@ -127,6 +128,8 @@ export function loadInitialDraft(): ProjectDraft {
       exportConfig: {
         ...DEFAULT_EXPORT_CONFIG,
         ...(parsed.exportConfig ?? {}),
+        artist: typeof parsed.exportConfig?.artist === "string" ? parsed.exportConfig.artist : "",
+        title: typeof parsed.exportConfig?.title === "string" ? parsed.exportConfig.title : "",
       },
       audioAssetId:
         typeof parsed.audioAssetId === "string" && parsed.audioAssetId.trim()
@@ -179,12 +182,13 @@ export function useClientSettings(defaultModel: string) {
           model: typeof parsed.model === "string" && parsed.model ? parsed.model : defaultModel,
           speed,
           enableFallback: parsed.enableFallback !== false,
+          defaultArtist: typeof parsed.defaultArtist === "string" ? parsed.defaultArtist : "",
         };
       }
     } catch {
       // Ignore parse errors
     }
-    return { apiKey: "", model: defaultModel, speed: "fast", enableFallback: true };
+    return { apiKey: "", model: defaultModel, speed: "fast", enableFallback: true, defaultArtist: "" };
   });
 
   useEffect(() => {

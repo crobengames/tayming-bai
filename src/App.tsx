@@ -1039,6 +1039,11 @@ export default function App() {
     setExportState({ status: "running", progress: 0, message: "Preparing FFmpeg job..." });
 
     try {
+      const effectiveExportConfig: ExportConfig = {
+        ...exportConfig,
+        artist: (exportConfig.artist ?? "").trim() || settings.defaultArtist.trim(),
+        title: (exportConfig.title ?? "").trim(),
+      };
       const res = await fetch("/api/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1048,7 +1053,7 @@ export default function App() {
           logo,
           style,
           visualizer,
-          exportConfig,
+          exportConfig: effectiveExportConfig,
           cues,
           exportDir: exportDir || undefined,
           destinationPath: explicitDestinationPath,
@@ -1544,6 +1549,7 @@ export default function App() {
             {rightTab === "export" && (
               <ExportPanel
                 exportConfig={exportConfig}
+                defaultArtist={settings.defaultArtist}
                 exportDir={exportDir}
                 defaultExportDir={defaultExportDir}
                 recentExportDirs={recentExportDirs}

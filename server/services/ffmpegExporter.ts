@@ -487,6 +487,16 @@ export function buildFfmpegArgs(params: {
   }
   const filterComplex = filters.join(";");
 
+  const metadataArgs: string[] = ["-map_metadata", "-1"];
+  const cleanArtist = typeof exportConfig.artist === "string" ? exportConfig.artist.trim() : "";
+  const cleanTitle = typeof exportConfig.title === "string" ? exportConfig.title.trim() : "";
+  if (cleanArtist) {
+    metadataArgs.push("-metadata", `artist=${cleanArtist}`);
+  }
+  if (cleanTitle) {
+    metadataArgs.push("-metadata", `title=${cleanTitle}`);
+  }
+
   const args = [
     ...inputArgs,
     "-filter_complex",
@@ -495,6 +505,7 @@ export function buildFfmpegArgs(params: {
     "[vout]",
     "-map",
     "0:a:0",
+    ...metadataArgs,
     "-c:v",
     "libx264",
     "-preset",

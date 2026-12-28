@@ -36,6 +36,7 @@ export interface PendingOverwritePrompt {
 
 interface ExportPanelProps {
   exportConfig: ExportConfig;
+  defaultArtist: string;
   exportDir: string;
   defaultExportDir: string;
   recentExportDirs: string[];
@@ -59,6 +60,7 @@ interface ExportPanelProps {
 
 export function ExportPanel({
   exportConfig,
+  defaultArtist,
   exportDir,
   defaultExportDir,
   recentExportDirs,
@@ -294,6 +296,39 @@ export function ExportPanel({
           </div>
         )}
       </div>
+
+      {/* MP4 Metadata (optional; inherited audio tags are stripped by default) */}
+      <section className="space-y-2 rounded-lg border border-[#434343] bg-[#1d1d1d] p-2.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+          MP4 Metadata (Optional)
+        </div>
+        <label className="block space-y-1">
+          <span className="text-[11px] text-neutral-400">Contributing Artist</span>
+          <input
+            type="text"
+            disabled={isRunning}
+            value={exportConfig.artist ?? ""}
+            onChange={(e) => onChangeExport({ artist: e.target.value })}
+            placeholder={
+              defaultArtist.trim()
+                ? `Default from Settings: ${defaultArtist.trim()}`
+                : "Blank (inherited audio tags stripped)"
+            }
+            className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+          />
+        </label>
+        <label className="block space-y-1">
+          <span className="text-[11px] text-neutral-400">Video Title</span>
+          <input
+            type="text"
+            disabled={isRunning}
+            value={exportConfig.title ?? ""}
+            onChange={(e) => onChangeExport({ title: e.target.value })}
+            placeholder="Blank (optional)"
+            className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+          />
+        </label>
+      </section>
 
       {!ffmpegAvailable && (
         <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-300">

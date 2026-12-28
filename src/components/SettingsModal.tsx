@@ -22,6 +22,7 @@ export function SettingsModal({
   const [model, setModel] = useState(settings.model || serverConfig.defaultModel);
   const [speed, setSpeed] = useState<AlignmentSpeed>(settings.speed || "fast");
   const [enableFallback, setEnableFallback] = useState(settings.enableFallback !== false);
+  const [defaultArtist, setDefaultArtist] = useState(settings.defaultArtist || "");
   const [showKey, setShowKey] = useState(false);
 
   useEffect(() => {
@@ -30,6 +31,7 @@ export function SettingsModal({
       setModel(settings.model || serverConfig.defaultModel);
       setSpeed(settings.speed || "fast");
       setEnableFallback(settings.enableFallback !== false);
+      setDefaultArtist(settings.defaultArtist || "");
     }
   }, [open, settings, serverConfig.defaultModel]);
 
@@ -172,6 +174,24 @@ export function SettingsModal({
               </p>
             </div>
           </label>
+
+          {/* Default MP4 Contributing Artist */}
+          <label className="block space-y-1">
+            <span className="font-medium text-neutral-200">
+              Default Contributing Artist (MP4 Export)
+            </span>
+            <input
+              type="text"
+              value={defaultArtist}
+              onChange={(e) => setDefaultArtist(e.target.value)}
+              placeholder="Leave blank for none (e.g., Croben)"
+              className="w-full rounded border border-[#434343] bg-[#181818] px-2.5 py-2 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none"
+            />
+            <p className="text-[10px] text-neutral-500">
+              Embedded audio tags are stripped on export by default. Set a default artist here or
+              override it per export.
+            </p>
+          </label>
         </div>
 
         <div className="flex justify-end gap-2 border-t border-[#434343] px-4 py-3">
@@ -185,7 +205,13 @@ export function SettingsModal({
           <button
             type="button"
             onClick={() => {
-              onSave({ apiKey: apiKey.trim(), model, speed, enableFallback });
+              onSave({
+                apiKey: apiKey.trim(),
+                model,
+                speed,
+                enableFallback,
+                defaultArtist: defaultArtist.trim(),
+              });
               onClose();
             }}
             className="rounded bg-[#3771C8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2f62b0]"
