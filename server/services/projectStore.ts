@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
 import {
   copyFileSync,
   cpSync,
@@ -9,7 +8,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -17,18 +15,17 @@ import path from "node:path";
 import type {
   LoadedProjectResponse,
   ProjectData,
-  ProjectsListResponse,
   ProjectSummary,
   SavedMediaMeta,
   SaveProjectPayload,
 } from "../../src/shared/types.js";
 import {
-  DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LANGUAGE_CODE,
-  DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
+  normalizeBackgroundConfig,
+  normalizeLogoConfig,
 } from "../../src/shared/types.js";
 import {
   getAsset,
@@ -36,184 +33,25 @@ import {
   toPublicAsset,
   type StoredAsset,
 } from "./mediaStore.js";
+import {
+  getDefaultProjectsRoot,
+  getProjectsLocationInfo,
+  getProjectsRoot,
+  setProjectsRoot,
+} from "./preferencesStore.js";
+import { pickFolderNative as pickFolderDialog } from "./nativeDialogs.js";
 
-const DEFAULT_PROJECTS_ROOT = path.resolve(process.cwd(), "projects");
-const DEFAULT_PREFS_PATH = path.resolve(process.cwd(), "server", "tmp", "preferences.json");
 const PROJECT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
-interface StoredPreferences {
-  projectsDir?: string;
-  recentDirs?: string[];
-}
-
-function getPrefsPath(): string {
-  return process.env.TAYMING_PREFS_PATH
-    ? path.resolve(process.env.TAYMING_PREFS_PATH)
-    : DEFAULT_PREFS_PATH;
-}
-
-function readPreferences(): StoredPreferences {
-  try {
-    const p = getPrefsPath();
-    if (!existsSync(p)) return {};
-    const parsed = JSON.parse(readFileSync(p, "utf8")) as StoredPreferences;
-    return {
-      projectsDir: typeof parsed.projectsDir === "string" ? parsed.projectsDir : undefined,
-      recentDirs: Array.isArray(parsed.recentDirs)
-        ? parsed.recentDirs.filter((d): d is string => typeof d === "string" && d.trim().length > 0)
-        : [],
-    };
-  } catch {
-    return {};
-  }
-}
-
-function writePreferences(prefs: StoredPreferences): void {
-  const p = getPrefsPath();
-  mkdirSync(path.dirname(p), { recursive: true });
-  const tmp = `${p}.tmp`;
-  writeFileSync(tmp, JSON.stringify(prefs, null, 2), "utf8");
-  renameSync(tmp, p);
-}
-
-export function getDefaultProjectsRoot(): string {
-  return DEFAULT_PROJECTS_ROOT;
-}
-
-export function getProjectsRoot(): string {
-  if (process.env.TAYMING_PROJECTS_DIR) {
-    return path.resolve(process.env.TAYMING_PROJECTS_DIR);
-  }
-  const prefs = readPreferences();
-  if (prefs.projectsDir && prefs.projectsDir.trim()) {
-    return path.resolve(prefs.projectsDir);
-  }
-  return DEFAULT_PROJECTS_ROOT;
-}
-
-export function getProjectsLocationInfo(): Omit<ProjectsListResponse, "projects"> {
-  const current = getProjectsRoot();
-  const prefs = readPreferences();
-  const recentSet = new Set<string>([
-    current,
-    DEFAULT_PROJECTS_ROOT,
-    ...(prefs.recentDirs ?? []).map((d) => path.resolve(d)),
-  ]);
-  return {
-    projectsDir: current,
-    defaultProjectsDir: DEFAULT_PROJECTS_ROOT,
-    recentDirs: [...recentSet].slice(0, 6),
-  };
-}
-
-export function setProjectsRoot(dirPath: string | null): Omit<ProjectsListResponse, "projects"> {
-  const target =
-    !dirPath || !dirPath.trim()
-      ? DEFAULT_PROJECTS_ROOT
-      : path.resolve(dirPath.trim());
-
-  if (existsSync(target) && !statSync(target).isDirectory()) {
-    throw new Error("Selected path is a file, not a folder.");
-  }
-  mkdirSync(target, { recursive: true });
-
-  const prefs = readPreferences();
-  const isDefault = path.resolve(target) === path.resolve(DEFAULT_PROJECTS_ROOT);
-  const recent = [
-    target,
-    ...(prefs.recentDirs ?? []).map((d) => path.resolve(d)).filter((d) => d !== target),
-  ].slice(0, 6);
-
-  writePreferences({
-    projectsDir: isDefault ? undefined : target,
-    recentDirs: recent,
-  });
-
-  return getProjectsLocationInfo();
-}
+export { getDefaultProjectsRoot, getProjectsLocationInfo, getProjectsRoot, setProjectsRoot };
 
 export async function pickFolderNative(
   initialDir?: string
 ): Promise<{ cancelled: boolean; path?: string; supported: boolean; error?: string }> {
-  const startDir = initialDir && existsSync(initialDir) ? path.resolve(initialDir) : getProjectsRoot();
-
-  if (process.platform === "win32") {
-    const escapedStart = startDir.replace(/'/g, "''");
-    const psScript = [
-      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
-      "Add-Type -AssemblyName System.Windows.Forms;",
-      "[System.Windows.Forms.Application]::EnableVisualStyles();",
-      "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; WindowState = 'Minimized' };",
-      "$dialog = New-Object System.Windows.Forms.OpenFileDialog;",
-      "$dialog.Title = 'Select folder for Tayming Bai saved projects';",
-      `$dialog.InitialDirectory = '${escapedStart}';`,
-      "$dialog.ValidateNames = $false;",
-      "$dialog.CheckFileExists = $false;",
-      "$dialog.CheckPathExists = $true;",
-      "$dialog.FileName = 'Select Folder';",
-      "$dialog.Filter = 'Folders|*.this.directory';",
-      "$res = $dialog.ShowDialog($owner);",
-      "$owner.Dispose();",
-      "if ($res -eq [System.Windows.Forms.DialogResult]::OK) {",
-      "  $selected = [System.IO.Path]::GetDirectoryName($dialog.FileName);",
-      "  if ([string]::IsNullOrWhiteSpace($selected)) { $selected = $dialog.FileName }",
-      "  Write-Output $selected;",
-      "}",
-    ].join(" ");
-
-    return new Promise((resolve) => {
-      const proc = spawn("powershell.exe", ["-NoProfile", "-STA", "-Command", psScript], {
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let out = "";
-      let err = "";
-      proc.stdout.on("data", (c) => {
-        out += c.toString();
-      });
-      proc.stderr.on("data", (c) => {
-        err += c.toString();
-      });
-      proc.on("error", (e) => resolve({ cancelled: true, supported: false, error: e.message }));
-      proc.on("close", (code) => {
-        const chosen = out.trim();
-        if (code !== 0 && !chosen) {
-          resolve({ cancelled: true, supported: true, error: err.trim() || undefined });
-          return;
-        }
-        if (!chosen) {
-          resolve({ cancelled: true, supported: true });
-          return;
-        }
-        resolve({ cancelled: false, supported: true, path: chosen });
-      });
-    });
-  }
-
-  if (process.platform === "darwin") {
-    return new Promise((resolve) => {
-      const proc = spawn(
-        "osascript",
-        ["-e", 'POSIX path of (choose folder with prompt "Select folder for Tayming Bai projects")'],
-        { stdio: ["ignore", "pipe", "pipe"] }
-      );
-      let out = "";
-      proc.stdout.on("data", (c) => {
-        out += c.toString();
-      });
-      proc.on("error", (e) => resolve({ cancelled: true, supported: false, error: e.message }));
-      proc.on("close", (code) => {
-        const chosen = out.trim();
-        if (code !== 0 || !chosen) resolve({ cancelled: true, supported: true });
-        else resolve({ cancelled: false, supported: true, path: chosen });
-      });
-    });
-  }
-
-  return {
-    cancelled: true,
-    supported: false,
-    error: "Native folder picker is not available on this OS. Paste or type a folder path instead.",
-  };
+  return pickFolderDialog({
+    initialDir: initialDir || getProjectsRoot(),
+    title: "Select folder for Tayming Bai saved projects",
+  });
 }
 
 function assertValidProjectId(id: string): string {
@@ -311,8 +149,14 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
     customLanguage: raw.customLanguage || "",
     pastedLyrics: raw.pastedLyrics || "",
     cues: Array.isArray(raw.cues) ? raw.cues : [],
-    background: { ...DEFAULT_BACKGROUND_CONFIG, ...(raw.background ?? {}) },
-    logo: { ...DEFAULT_LOGO_CONFIG, ...(raw.logo ?? {}) },
+    background: (() => {
+      const { imageAssetId: _bgId, ...normalizedBg } = normalizeBackgroundConfig(raw.background);
+      return normalizedBg;
+    })(),
+    logo: (() => {
+      const { assetId: _logoId, ...normalizedLogo } = normalizeLogoConfig(raw.logo);
+      return normalizedLogo;
+    })(),
     style: {
       ...DEFAULT_LYRICS_STYLE,
       ...(raw.style ?? {}),

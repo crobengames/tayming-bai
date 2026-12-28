@@ -10,6 +10,12 @@ import {
 } from "../../../src/shared/types.js";
 import { registerUploadedAsset, resetMediaStoreCache } from "../mediaStore.js";
 import {
+  getDefaultExportRoot,
+  getExportLocationInfo,
+  getExportRoot,
+  setExportRoot,
+} from "../preferencesStore.js";
+import {
   deleteProject,
   duplicateProject,
   getDefaultProjectsRoot,
@@ -161,6 +167,25 @@ describe("projectStore", () => {
       expect(getProjectsRoot()).toBe(getDefaultProjectsRoot());
     } finally {
       if (prevEnv) process.env.TAYMING_PROJECTS_DIR = prevEnv;
+    }
+  });
+
+  it("remembers custom export folder independently of projects folder and resets cleanly", () => {
+    const prevExportEnv = process.env.TAYMING_EXPORT_DIR;
+    delete process.env.TAYMING_EXPORT_DIR;
+    try {
+      expect(getExportRoot()).toBe(getDefaultExportRoot());
+
+      const updated = setExportRoot(TEST_CUSTOM_ROOT);
+      expect(updated.exportDir).toBe(TEST_CUSTOM_ROOT);
+      expect(getExportRoot()).toBe(TEST_CUSTOM_ROOT);
+      expect(getExportLocationInfo().recentExportDirs).toContain(TEST_CUSTOM_ROOT);
+
+      const reset = setExportRoot(null);
+      expect(reset.exportDir).toBe(getDefaultExportRoot());
+      expect(getExportRoot()).toBe(getDefaultExportRoot());
+    } finally {
+      if (prevExportEnv) process.env.TAYMING_EXPORT_DIR = prevExportEnv;
     }
   });
 });
