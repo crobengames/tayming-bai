@@ -21,6 +21,8 @@ export {
   BG_OFFSET_MIN,
   BG_POSTERIZE_MAX,
   BG_POSTERIZE_MIN,
+  BG_ROTATION_MAX,
+  BG_ROTATION_MIN,
   BG_SCALE_MAX,
   BG_SCALE_MIN,
   BG_TILE_MAX,
@@ -32,12 +34,14 @@ export {
   computeBackgroundImageRect,
   computeLogoCornerPresets,
   computeLyricsPositionPresets,
+  computeRotatedBackdropSize,
   computeVignetteAlpha,
   computeVisualizerPositionPresets,
   normalizeBackgroundConfig,
   normalizeHexColor,
   normalizeLogoConfig,
   parseHexRgb,
+  stepBackgroundRotation,
 } from "./backgroundConfig.js";
 
 export type AspectRatio = "16:9" | "9:16";
@@ -129,6 +133,7 @@ export interface BackgroundConfig {
   scale: number; // 0.25..5.0
   offsetX: number; // -1.0..1.0
   offsetY: number; // -1.0..1.0
+  rotation: number; // -180..180 degrees
 }
 
 export interface LogoConfig {

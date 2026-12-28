@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   BG_OFFSET_MAX,
   BG_OFFSET_MIN,
+  BG_ROTATION_MAX,
+  BG_ROTATION_MIN,
   BG_SCALE_MAX,
   BG_SCALE_MIN,
   DEFAULT_BACKGROUND_CONFIG,
@@ -12,10 +14,12 @@ import {
   computeBackgroundImageRect,
   computeLogoCornerPresets,
   computeLyricsPositionPresets,
+  computeRotatedBackdropSize,
   computeVignetteAlpha,
   computeVisualizerPositionPresets,
   normalizeBackgroundConfig,
   normalizeLogoConfig,
+  stepBackgroundRotation,
 } from "../types.js";
 
 describe("normalizeBackgroundConfig", () => {
@@ -34,6 +38,7 @@ describe("normalizeBackgroundConfig", () => {
     expect(migrated.scale).toBe(1);
     expect(migrated.offsetX).toBe(0);
     expect(migrated.offsetY).toBe(0);
+    expect(migrated.rotation).toBe(0);
   });
 
   it("clamps scale, offsets, mosaic, tile, posterize, and normalizes hex colors", () => {
@@ -64,6 +69,53 @@ describe("normalizeBackgroundConfig", () => {
 
     const smallScale = normalizeBackgroundConfig({ scale: 0.01 });
     expect(smallScale.scale).toBe(BG_SCALE_MIN);
+
+    expect(normalizeBackgroundConfig({ rotation: 450 }).rotation).toBe(BG_ROTATION_MAX);
+    expect(normalizeBackgroundConfig({ rotation: -450 }).rotation).toBe(BG_ROTATION_MIN);
+  });
+});
+
+describe("background rotation helpers", () => {
+  it("steps rotation in 90-degree increments and wraps cleanly inside [-180, 180]", () => {
+    expect(stepBackgroundRotation(0, 90)).toBe(90);
+    expect(stepBackgroundRotation(90, 90)).toBe(180);
+    expect(stepBackgroundRotation(180, 90)).toBe(-90);
+    expect(stepBackgroundRotation(0, -90)).toBe(-90);
+    expect(stepBackgroundRotation(-90, -90)).toBe(-180);
+    expect(stepBackgroundRotation(-180, -90)).toBe(90);
+    expect(stepBackgroundRotation(135, 90)).toBe(-135);
+  });
+
+  it("sizes rotated Blur Fill backdrop to fully cover canvas corners at 0, 45, and 90 degrees", () => {
+    // 1920x1080 landscape photo rotated 90 deg on a 1080x1920 vertical canvas matches 1:1 with overscan
+    const rot90 = computeRotatedBackdropSize({
+      canvasW: 1080,
+      canvasH: 1920,
+      imageW: 1920,
+      imageH: 1080,
+      rotationDeg: 90,
+      overscan: 1,
+    });
+    expect(rot90).toEqual({ drawW: 1920, drawH: 1080 });
+
+    // At 45 deg, diagonal bounding box requires larger draw dimensions than at 0 deg on a square image
+    const rot0Sq = computeRotatedBackdropSize({
+      canvasW: 1080,
+      canvasH: 1080,
+      imageW: 1000,
+      imageH: 1000,
+      rotationDeg: 0,
+      overscan: 1,
+    });
+    const rot45Sq = computeRotatedBackdropSize({
+      canvasW: 1080,
+      canvasH: 1080,
+      imageW: 1000,
+      imageH: 1000,
+      rotationDeg: 45,
+      overscan: 1,
+    });
+    expect(rot45Sq.drawW).toBeGreaterThan(rot0Sq.drawW * 1.35);
   });
 });
 

@@ -324,6 +324,37 @@ describe("buildFfmpegArgs", () => {
     expect(res.filterComplex).toContain("[bgbase][bgfg]overlay=x=-870:y=-648");
   });
 
+  it("supports background image rotation (-180..180 deg) on foreground and Blur Fill backdrop", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      backgroundImageWidth: 1920,
+      backgroundImageHeight: 1080,
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image",
+        fit: "blur-fill",
+        rotation: 90,
+      },
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        aspectRatio: "9:16",
+      },
+    });
+    // Both Blur Fill backdrop and foreground image rotate by 90 deg (1.570796 rad)
+    expect(res.filterComplex).toContain("rotate=1.570796:ow=1080:oh=1920");
+    expect(res.filterComplex).toContain("gblur=sigma=28");
+    expect(res.filterComplex).toContain(
+      "format=rgba,rotate=1.570796:ow=rotw(1.570796):oh=roth(1.570796):c=none"
+    );
+    expect(res.filterComplex).toContain("[bgbase][bgfg]overlay=x='540-w/2':y='960-h/2'");
+  });
+
   it("generates valid FFmpeg filter graphs for all 13 background effects and 4 mirror modes", () => {
     for (const opt of BACKGROUND_EFFECT_OPTIONS) {
       const res = buildFfmpegArgs({

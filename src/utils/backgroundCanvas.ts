@@ -1,5 +1,6 @@
 import {
   computeBackgroundImageRect,
+  computeRotatedBackdropSize,
   computeVignetteAlpha,
   normalizeBackgroundConfig,
   parseHexRgb,
@@ -333,27 +334,31 @@ export function renderBackgroundToCanvas(
   }
 
   const shortEdgeScale = Math.min(width, height) / 1080;
+  const rotationRad = (bg.rotation * Math.PI) / 180;
+  const hasRotation = Math.abs(bg.rotation) > 0.001;
 
-  // 2. Blur-fill backdrop (stays full-bleed while foreground transforms on top)
+  // 2. Blur-fill backdrop (rotates to match foreground and scales to stay full-bleed across all corners)
   if (bg.fit === "blur-fill") {
-    const coverRect = computeBackgroundImageRect({
+    const backdrop = computeRotatedBackdropSize({
       canvasW: width,
       canvasH: height,
       imageW: img.naturalWidth,
       imageH: img.naturalHeight,
-      fit: "cover",
-      scale: 1.08,
-      offsetX: 0,
-      offsetY: 0,
+      rotationDeg: bg.rotation,
+      overscan: 1.08,
     });
     const blurPx = Math.max(4, 28 * shortEdgeScale);
     ctx.save();
     ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
-    ctx.drawImage(img, coverRect.drawX, coverRect.drawY, coverRect.drawW, coverRect.drawH);
+    ctx.translate(width / 2, height / 2);
+    if (hasRotation) {
+      ctx.rotate(rotationRad);
+    }
+    ctx.drawImage(img, -backdrop.drawW / 2, -backdrop.drawH / 2, backdrop.drawW, backdrop.drawH);
     ctx.restore();
   }
 
-  // 3. Foreground image with Fit + Scale (25%-500%) + Position X/Y (-100%..+100%)
+  // 3. Foreground image with Fit + Scale (25%-500%) + Position X/Y (-100%..+100%) + Rotation (-180..+180 deg)
   const rect = computeBackgroundImageRect({
     canvasW: width,
     canvasH: height,
@@ -368,7 +373,15 @@ export function renderBackgroundToCanvas(
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, rect.drawX, rect.drawY, rect.drawW, rect.drawH);
+  if (hasRotation) {
+    const cx = rect.drawX + rect.drawW / 2;
+    const cy = rect.drawY + rect.drawH / 2;
+    ctx.translate(cx, cy);
+    ctx.rotate(rotationRad);
+    ctx.drawImage(img, -rect.drawW / 2, -rect.drawH / 2, rect.drawW, rect.drawH);
+  } else {
+    ctx.drawImage(img, rect.drawX, rect.drawY, rect.drawW, rect.drawH);
+  }
   ctx.restore();
 
   // 4. Image effect

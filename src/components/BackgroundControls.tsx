@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Image as ImageIcon, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Image as ImageIcon, Loader2, RotateCcw, RotateCw, Trash2, Upload } from "lucide-react";
 import {
   BACKGROUND_EFFECT_OPTIONS,
   BACKGROUND_MIRROR_OPTIONS,
@@ -9,10 +9,13 @@ import {
   BG_OFFSET_MIN,
   BG_POSTERIZE_MAX,
   BG_POSTERIZE_MIN,
+  BG_ROTATION_MAX,
+  BG_ROTATION_MIN,
   BG_SCALE_MAX,
   BG_SCALE_MIN,
   BG_TILE_MAX,
   BG_TILE_MIN,
+  stepBackgroundRotation,
   type BackgroundConfig,
   type BackgroundEffect,
   type BackgroundFit,
@@ -53,7 +56,8 @@ export function BackgroundControls({
   const isTransformed =
     Math.abs(background.scale - 1) > 0.001 ||
     Math.abs(background.offsetX) > 0.001 ||
-    Math.abs(background.offsetY) > 0.001;
+    Math.abs(background.offsetY) > 0.001 ||
+    Math.abs(background.rotation ?? 0) > 0.001;
 
   const handleSelectOverlayMode = (mode: BackgroundOverlayMode) => {
     const nextOpacity =
@@ -208,18 +212,20 @@ export function BackgroundControls({
             ))}
           </div>
 
-          {/* Image Transform (Scale + Horizontal/Vertical Reposition) */}
+          {/* Image Transform (Scale, Rotation & Horizontal/Vertical Reposition) */}
           <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#202020] p-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Position &amp; Scale
+                Transform
               </span>
               {isTransformed && (
                 <button
                   type="button"
-                  onClick={() => onChangeBackground({ scale: 1, offsetX: 0, offsetY: 0 })}
+                  onClick={() =>
+                    onChangeBackground({ scale: 1, offsetX: 0, offsetY: 0, rotation: 0 })
+                  }
                   className="flex items-center gap-1 text-[10px] text-neutral-400 hover:text-white"
-                  title="Reset image scale and position"
+                  title="Reset image scale, rotation, and position"
                 >
                   <RotateCcw className="h-3 w-3" />
                   Reset
@@ -238,6 +244,55 @@ export function BackgroundControls({
               inputWidthClass="w-12"
               onChange={(scale) => onChangeBackground({ scale })}
             />
+
+            <div className="space-y-1.5">
+              <SliderInput
+                label="Rotation"
+                value={background.rotation ?? 0}
+                min={BG_ROTATION_MIN}
+                max={BG_ROTATION_MAX}
+                step={1}
+                suffix="°"
+                inputWidthClass="w-12"
+                onChange={(rotation) => onChangeBackground({ rotation: Math.round(rotation) })}
+              />
+              <div className="grid grid-cols-3 gap-1 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeBackground({
+                      rotation: stepBackgroundRotation(background.rotation ?? 0, -90),
+                    })
+                  }
+                  className="flex items-center justify-center gap-1 rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  title="Rotate 90° counter-clockwise"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  -90°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeBackground({ rotation: 0 })}
+                  className="rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  title="Reset rotation to 0°"
+                >
+                  0°
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeBackground({
+                      rotation: stepBackgroundRotation(background.rotation ?? 0, 90),
+                    })
+                  }
+                  className="flex items-center justify-center gap-1 rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  title="Rotate 90° clockwise"
+                >
+                  <RotateCw className="h-2.5 w-2.5" />
+                  +90°
+                </button>
+              </div>
+            </div>
 
             <div className="grid grid-cols-2 gap-2">
               <SliderInput

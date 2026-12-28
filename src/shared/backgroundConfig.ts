@@ -42,6 +42,8 @@ export const BG_SCALE_MIN = 0.25;
 export const BG_SCALE_MAX = 5.0;
 export const BG_OFFSET_MIN = -1.0;
 export const BG_OFFSET_MAX = 1.0;
+export const BG_ROTATION_MIN = -180;
+export const BG_ROTATION_MAX = 180;
 export const BG_MOSAIC_MIN = 4;
 export const BG_MOSAIC_MAX = 64;
 export const BG_TILE_MIN = 2;
@@ -129,6 +131,7 @@ export const DEFAULT_BACKGROUND_EXTRAS = {
   scale: 1,
   offsetX: 0,
   offsetY: 0,
+  rotation: 0,
 };
 
 export function normalizeBackgroundConfig(
@@ -244,6 +247,14 @@ export function normalizeBackgroundConfig(
       BG_OFFSET_MIN,
       BG_OFFSET_MAX,
       DEFAULT_BACKGROUND_EXTRAS.offsetY
+    ),
+    rotation: Math.round(
+      clampNumber(
+        src.rotation ?? DEFAULT_BACKGROUND_EXTRAS.rotation,
+        BG_ROTATION_MIN,
+        BG_ROTATION_MAX,
+        DEFAULT_BACKGROUND_EXTRAS.rotation
+      )
     ),
   };
 }
@@ -547,6 +558,47 @@ export function computeBackgroundImageRect(params: {
   const drawY = Math.round((canvasH - drawH) / 2 + offsetY * canvasH);
 
   return { drawW, drawH, drawX, drawY };
+}
+
+/**
+ * Steps a rotation angle by deltaDeg (e.g. -90 or +90) and wraps cleanly into [-180, 180].
+ */
+export function stepBackgroundRotation(currentDeg: number, deltaDeg: number): number {
+  const safeCurr = Number.isFinite(currentDeg) ? currentDeg : 0;
+  let next = ((((safeCurr + deltaDeg + 180) % 360) + 360) % 360) - 180;
+  if (next === -180 && deltaDeg > 0) next = 180;
+  return Math.round(next);
+}
+
+/**
+ * Computes scaled image dimensions for a full-bleed Blur Fill backdrop rotated by rotationDeg
+ * so all 4 canvas corners remain completely covered at any angle (shared by Canvas2D & FFmpeg).
+ */
+export function computeRotatedBackdropSize(params: {
+  canvasW: number;
+  canvasH: number;
+  imageW: number;
+  imageH: number;
+  rotationDeg: number;
+  overscan?: number;
+}): { drawW: number; drawH: number } {
+  const canvasW = Math.max(1, params.canvasW);
+  const canvasH = Math.max(1, params.canvasH);
+  const imageW = Math.max(1, params.imageW);
+  const imageH = Math.max(1, params.imageH);
+  const overscan = params.overscan ?? 1.08;
+  const rad = (clampNumber(params.rotationDeg, BG_ROTATION_MIN, BG_ROTATION_MAX, 0) * Math.PI) / 180;
+  const absCos = Math.abs(Math.cos(rad));
+  const absSin = Math.abs(Math.sin(rad));
+
+  const reqW = canvasW * absCos + canvasH * absSin;
+  const reqH = canvasW * absSin + canvasH * absCos;
+  const ratio = Math.max(reqW / imageW, reqH / imageH) * overscan;
+
+  return {
+    drawW: Math.max(2, Math.round(imageW * ratio)),
+    drawH: Math.max(2, Math.round(imageH * ratio)),
+  };
 }
 
 /**

@@ -1,5 +1,6 @@
 import {
   computeBackgroundImageRect,
+  computeRotatedBackdropSize,
   computeVignetteAlpha,
   normalizeBackgroundConfig,
   parseHexRgb,
@@ -267,12 +268,14 @@ export function buildBackgroundFilterGraph(
   const filters: string[] = [];
   let currentLabel = "bg";
 
+  const hasRotation = Math.abs(bg.rotation) > 0.001;
   const hasTransform =
+    hasRotation ||
     Math.abs(bg.scale - 1) > 0.001 ||
     Math.abs(bg.offsetX) > 0.001 ||
     Math.abs(bg.offsetY) > 0.001;
 
-  // 1. Base background + fit + optional scale/reposition transform
+  // 1. Base background + fit + optional scale/reposition/rotation transform
   if (!hasBgImage) {
     filters.push(
       `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=yuv420p[bg]`
@@ -297,12 +300,37 @@ export function buildBackgroundFilterGraph(
       );
     }
   } else {
-    // Transformed background image (scale 25%..500% and/or offsetX/Y -100%..+100%)
+    const radStr = ((bg.rotation * Math.PI) / 180).toFixed(6);
+
+    // Transformed background image (scale 25%..500%, offsetX/Y -100%..+100%, rotation -180..+180 deg)
     if (bg.fit === "blur-fill") {
-      filters.push(
-        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-          `crop=${width}:${height},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
-      );
+      if (hasRotation) {
+        if (imageWidth && imageHeight && imageWidth > 0 && imageHeight > 0) {
+          const backdrop = computeRotatedBackdropSize({
+            canvasW: width,
+            canvasH: height,
+            imageW: imageWidth,
+            imageH: imageHeight,
+            rotationDeg: bg.rotation,
+            overscan: 1.08,
+          });
+          filters.push(
+            `[${bgInputIdx}:v]scale=${backdrop.drawW}:${backdrop.drawH},rotate=${radStr}:ow=${width}:oh=${height}:c=${bgHex},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
+          );
+        } else {
+          const rad = (bg.rotation * Math.PI) / 180;
+          const reqW = Math.ceil((width * Math.abs(Math.cos(rad)) + height * Math.abs(Math.sin(rad))) * 1.08);
+          const reqH = Math.ceil((width * Math.abs(Math.sin(rad)) + height * Math.abs(Math.cos(rad))) * 1.08);
+          filters.push(
+            `[${bgInputIdx}:v]scale=${reqW}:${reqH}:force_original_aspect_ratio=increase,rotate=${radStr}:ow=${width}:oh=${height}:c=${bgHex},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
+          );
+        }
+      } else {
+        filters.push(
+          `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
+            `crop=${width}:${height},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
+        );
+      }
     } else {
       filters.push(
         `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},setsar=1[bgbase]`
@@ -320,17 +348,29 @@ export function buildBackgroundFilterGraph(
         offsetX: bg.offsetX,
         offsetY: bg.offsetY,
       });
-      filters.push(
-        `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},setsar=1[bgfg]`,
-        `[bgbase][bgfg]overlay=x=${rect.drawX}:y=${rect.drawY}:shortest=1${trimSuffix},format=yuv420p[bg]`
-      );
+      if (hasRotation) {
+        const cx = Math.round(rect.drawX + rect.drawW / 2);
+        const cy = Math.round(rect.drawY + rect.drawH / 2);
+        filters.push(
+          `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},format=rgba,rotate=${radStr}:ow=rotw(${radStr}):oh=roth(${radStr}):c=none,setsar=1[bgfg]`,
+          `[bgbase][bgfg]overlay=x='${cx}-w/2':y='${cy}-h/2':shortest=1${trimSuffix},format=yuv420p[bg]`
+        );
+      } else {
+        filters.push(
+          `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},setsar=1[bgfg]`,
+          `[bgbase][bgfg]overlay=x=${rect.drawX}:y=${rect.drawY}:shortest=1${trimSuffix},format=yuv420p[bg]`
+        );
+      }
     } else {
       const scaleExpr = bg.scale.toFixed(4);
       const ratioFn = bg.fit === "cover" ? "max" : "min";
       const dx = Math.round(bg.offsetX * width);
       const dy = Math.round(bg.offsetY * height);
+      const rotateSuffix = hasRotation
+        ? `,format=rgba,rotate=${radStr}:ow=rotw(${radStr}):oh=roth(${radStr}):c=none`
+        : "";
       filters.push(
-        `[${bgInputIdx}:v]scale='max(2,trunc(iw*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))':'max(2,trunc(ih*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))',setsar=1[bgfg]`,
+        `[${bgInputIdx}:v]scale='max(2,trunc(iw*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))':'max(2,trunc(ih*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))'${rotateSuffix},setsar=1[bgfg]`,
         `[bgbase][bgfg]overlay=x='(W-w)/2+(${dx})':y='(H-h)/2+(${dy})':shortest=1${trimSuffix},format=yuv420p[bg]`
       );
     }
