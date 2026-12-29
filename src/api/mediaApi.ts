@@ -1,4 +1,8 @@
 import type { AppServerConfig, MediaAsset } from "../shared/types";
+import {
+  deserializeVisualizerTrack,
+  type VisualizerTrackData,
+} from "../shared/visualizerEngine";
 import { apiFetch } from "./client";
 
 export function fetchServerConfig(): Promise<AppServerConfig> {
@@ -41,6 +45,21 @@ export async function fetchMediaWaveform(
       { signal }
     );
     return Array.isArray(data.peaks) && data.peaks.length > 0 ? data.peaks : null;
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") throw err;
+    return null;
+  }
+}
+
+export async function fetchMediaVisualizerTrack(
+  assetId: string,
+  signal?: AbortSignal
+): Promise<VisualizerTrackData | null> {
+  try {
+    const res = await fetch(`/api/media/${encodeURIComponent(assetId)}/visualizer`, { signal });
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    return deserializeVisualizerTrack(buf);
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") throw err;
     return null;

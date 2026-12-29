@@ -68,6 +68,7 @@ import {
 } from "./hooks/useProjectDraft";
 import { useEditorHistory, type CommitOptions } from "./hooks/useEditorHistory";
 import { useAudioPlayback } from "./hooks/useAudioPlayback";
+import { useAudioVisualizerData } from "./hooks/useAudioVisualizerData";
 import { useAudioWaveform } from "./hooks/useAudioWaveform";
 import { useExportManager } from "./hooks/useExportManager";
 import { useLyricsJobs } from "./hooks/useLyricsJobs";
@@ -211,6 +212,7 @@ export default function App() {
   });
 
   const { peaks: waveformPeaks, isLoading: isWaveformLoading } = useAudioWaveform(audioAsset);
+  const { track: visualizerTrack } = useAudioVisualizerData(audioAsset);
 
   // Gemini lyrics generation & alignment jobs
   const handleCuesReady = useCallback(
@@ -1369,7 +1371,7 @@ export default function App() {
           endCardText={endCardText}
           endCardTiming={endCardTiming}
           layerOrder={layerOrder}
-          analyserNode={playback.analyserNode}
+          visualizerTrack={visualizerTrack}
           waveformPeaks={waveformPeaks}
           isWaveformLoading={isWaveformLoading}
           cues={cues}

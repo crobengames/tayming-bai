@@ -16,6 +16,8 @@ import {
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
   FONT_OPTIONS,
+  VISUALIZER_MAX_HEIGHT_PCT,
+  VISUALIZER_STYLE_OPTIONS,
   type AspectRatio,
   type DisplayMode,
   type EndCardConfig,
@@ -26,7 +28,6 @@ import {
   type TitleCardText,
   type TransitionEffect,
   type VisualizerConfig,
-  type VisualizerStyle,
 } from "../shared/types";
 import {
   computeLyricsPositionPresets,
@@ -652,21 +653,16 @@ export const StylePanel = memo(function StylePanel({
         {visualizer.enabled && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-3 gap-1">
-              {(
-                [
-                  { id: "bars", label: "Bars" },
-                  { id: "wave", label: "Wave" },
-                  { id: "line", label: "Line" },
-                ] as Array<{ id: VisualizerStyle; label: string }>
-              ).map((v) => (
+              {VISUALIZER_STYLE_OPTIONS.map((v) => (
                 <button
                   key={v.id}
                   type="button"
                   onClick={() => onChangeVisualizer({ style: v.id })}
-                  className={`rounded border py-1 text-[11px] font-medium ${
+                  title={v.description}
+                  className={`truncate rounded border px-1.5 py-1.5 text-[11px] font-medium transition ${
                     visualizer.style === v.id
                       ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                      : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:text-white"
+                      : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:border-[#5a5a5a] hover:text-white"
                   }`}
                 >
                   {v.label}
@@ -704,7 +700,7 @@ export const StylePanel = memo(function StylePanel({
                 label="Height"
                 value={visualizer.heightPct}
                 min={0.05}
-                max={0.35}
+                max={VISUALIZER_MAX_HEIGHT_PCT}
                 step={0.01}
                 displayScale={100}
                 suffix="%"

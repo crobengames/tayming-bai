@@ -6,7 +6,6 @@ import {
   resolveExportTrimRange,
 } from "../shared/exportTiming";
 import { errorMessage } from "../api/client";
-import { getAudioContextCtor } from "../utils/formatters";
 import { createPlaybackTimeStore, type PlaybackTimeStore } from "./usePlaybackTimeStore";
 
 interface UseAudioPlaybackParams {
@@ -27,13 +26,10 @@ export function useAudioPlayback({
   const playbackStore = playbackStoreRef.current;
 
   const audioRef = useRef<HTMLAudioElement>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const isScrubbingRef = useRef(false);
   const clipPreviewEndRef = useRef<number | null>(null);
   const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
 
-  const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPreviewingClip, setIsPreviewingClip] = useState(false);
@@ -113,66 +109,16 @@ export function useAudioPlayback({
     [applyLiveAudioGain, playbackStore]
   );
 
-  const ensureAudioAnalyser = useCallback(() => {
-    const el = audioRef.current;
-    if (!el) return;
-    try {
-      if (!audioCtxRef.current) {
-        const Ctx = getAudioContextCtor();
-        const ctx = new Ctx();
-        const source = ctx.createMediaElementSource(el);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.78;
-        source.connect(analyser);
-        analyser.connect(ctx.destination);
-        audioCtxRef.current = ctx;
-        sourceNodeRef.current = source;
-        setAnalyserNode(analyser);
-      }
-      if (audioCtxRef.current.state === "suspended") {
-        void audioCtxRef.current.resume().catch(() => {});
-      }
-    } catch {
-      // Ignore Web Audio initialization errors if browser restricts audio context
-    }
-  }, []);
-
-  const suspendAudioContextIfRunning = useCallback(() => {
-    const ctx = audioCtxRef.current;
-    if (ctx && ctx.state === "running") {
-      void ctx.suspend().catch(() => {});
-    }
-  }, []);
-
-  // Close AudioContext and disconnect nodes cleanly on unmount
-  useEffect(() => {
-    return () => {
-      try {
-        sourceNodeRef.current?.disconnect();
-      } catch {
-        // Ignore disconnect errors
-      }
-      sourceNodeRef.current = null;
-      const ctx = audioCtxRef.current;
-      audioCtxRef.current = null;
-      if (ctx && ctx.state !== "closed") {
-        void ctx.close().catch(() => {});
-      }
-    };
-  }, []);
-
   // Keep playback duration synced when audioAsset changes (including via undo/redo)
   useEffect(() => {
     if (!audioAsset) {
       setDuration(0);
       playbackStore.setTime(0);
       setIsPlaying(false);
-      suspendAudioContextIfRunning();
     } else if (audioAsset.durationSec) {
       setDuration(audioAsset.durationSec);
     }
-  }, [audioAsset?.id, audioAsset?.durationSec, playbackStore, suspendAudioContextIfRunning]);
+  }, [audioAsset?.id, audioAsset?.durationSec, playbackStore]);
 
   // Sync volume, mute, and live fade gain to audio element immediately
   useEffect(() => {
@@ -210,9 +156,8 @@ export function useAudioPlayback({
       playbackStore.setTime(0);
       setDuration(nextDuration);
       setIsPlaying(false);
-      suspendAudioContextIfRunning();
     },
-    [playbackStore, suspendAudioContextIfRunning]
+    [playbackStore]
   );
 
   const schedulePlaybackRestore = useCallback(() => {
@@ -228,7 +173,6 @@ export function useAudioPlayback({
     clipPreviewEndRef.current = null;
     setIsPreviewingClip(false);
     if (el.paused) {
-      ensureAudioAnalyser();
       const { trimRange, onError: reportError } = livePlaybackRef.current;
       if (
         trimRange.isTrimmed &&
@@ -243,7 +187,7 @@ export function useAudioPlayback({
     } else {
       el.pause();
     }
-  }, [ensureAudioAnalyser, applyLiveAudioGain, playbackStore]);
+  }, [applyLiveAudioGain, playbackStore]);
 
   const handleTogglePreviewClip = useCallback(() => {
     const el = audioRef.current;
@@ -263,7 +207,6 @@ export function useAudioPlayback({
       trimEndSec: expCfg.trimEndSec,
       totalDurationSec: dur,
     });
-    ensureAudioAnalyser();
     el.currentTime = range.startSec;
     playbackStore.setTime(range.startSec);
     applyLiveAudioGain(el, range.startSec);
@@ -274,7 +217,7 @@ export function useAudioPlayback({
       setIsPreviewingClip(false);
       reportError(errorMessage(err, "Clip preview failed."));
     });
-  }, [ensureAudioAnalyser, applyLiveAudioGain, playbackStore]);
+  }, [applyLiveAudioGain, playbackStore]);
 
   const handleSeek = useCallback(
     (sec: number) => {
@@ -338,7 +281,6 @@ export function useAudioPlayback({
           el.currentTime = Math.max(0, targetTime);
           playbackStore.setTime(Math.max(0, targetTime));
           if (pending.shouldPlay) {
-            ensureAudioAnalyser();
             void el.play().catch(() => {});
           }
         }
@@ -352,34 +294,25 @@ export function useAudioPlayback({
         }
       },
       onPlay: () => {
-        ensureAudioAnalyser();
         setIsPlaying(true);
       },
       onPause: () => {
         setIsPlaying(false);
         clipPreviewEndRef.current = null;
         setIsPreviewingClip(false);
-        suspendAudioContextIfRunning();
       },
       onEnded: () => {
         setIsPlaying(false);
         clipPreviewEndRef.current = null;
         setIsPreviewingClip(false);
-        suspendAudioContextIfRunning();
       },
     }),
-    [
-      ensureAudioAnalyser,
-      playbackStore,
-      suspendAudioContextIfRunning,
-      syncElementTimeAndBounds,
-    ]
+    [playbackStore, syncElementTimeAndBounds]
   );
 
   return {
     audioRef,
     playbackStore,
-    analyserNode,
     duration,
     setDuration,
     isPlaying,

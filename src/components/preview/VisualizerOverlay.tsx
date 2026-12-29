@@ -1,16 +1,32 @@
 import { memo, useEffect, useRef } from "react";
 import type { VisualizerConfig } from "../../shared/types";
 import {
-  VIZ_BAR_COUNT,
+  computeFadeGainAtTime,
+  type ExportTrimRange,
+  type ResolvedExportFadeConfig,
+} from "../../shared/exportTiming";
+import {
+  createVisualizerFrame,
+  fillDemoVisualizerFrame,
+  fillSilentVisualizerFrame,
+  sampleVisualizerFrameAtTime,
+  type VisualizerTrackData,
+} from "../../shared/visualizerEngine";
+import type { PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
+import {
   buildVisualizerFillStyle,
-  createBarsBinLut,
-  drawVisualizerFrame,
+  drawVisualizerMaskToCanvas,
+  ensureVisualizerMaskSurface,
+  type VisualizerMaskSurface,
 } from "../../utils/visualizerCanvas";
 
 interface VisualizerOverlayProps {
   visualizer: VisualizerConfig;
-  analyserNode: AnalyserNode | null;
-  isPlaying: boolean;
+  hasAudio: boolean;
+  visualizerTrack: VisualizerTrackData | null;
+  playbackStore: PlaybackTimeStore;
+  trimRange: ExportTrimRange;
+  fadeConfig: ResolvedExportFadeConfig;
   isDragging: boolean;
   zIndex?: number;
   onPointerDown: (e: React.PointerEvent) => void;
@@ -21,10 +37,16 @@ interface FillCache {
   fillStyle: string | CanvasGradient;
 }
 
+const MAX_PREVIEW_CANVAS_WIDTH = 1280;
+const MAX_PREVIEW_CANVAS_HEIGHT = 720;
+
 export const VisualizerOverlay = memo(function VisualizerOverlay({
   visualizer,
-  analyserNode,
-  isPlaying,
+  hasAudio,
+  visualizerTrack,
+  playbackStore,
+  trimRange,
+  fadeConfig,
   isDragging,
   zIndex,
   onPointerDown,
@@ -32,20 +54,25 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cssSizeRef = useRef({ width: 0, height: 0 });
   const fillCacheRef = useRef<FillCache | null>(null);
-  const buffersRef = useRef<{
-    analyser: AnalyserNode | null;
-    freqBuf: Uint8Array<ArrayBuffer> | null;
-    timeBuf: Uint8Array<ArrayBuffer> | null;
-    barsBinLut: Uint16Array | null;
-  }>({
-    analyser: null,
-    freqBuf: null,
-    timeBuf: null,
-    barsBinLut: null,
-  });
+  const surfaceRef = useRef<VisualizerMaskSurface | null>(null);
+  const frameScratchRef = useRef(createVisualizerFrame());
 
-  const liveParamsRef = useRef({ visualizer, analyserNode, isPlaying });
-  liveParamsRef.current = { visualizer, analyserNode, isPlaying };
+  const liveParamsRef = useRef({
+    visualizer,
+    hasAudio,
+    visualizerTrack,
+    playbackStore,
+    trimRange,
+    fadeConfig,
+  });
+  liveParamsRef.current = {
+    visualizer,
+    hasAudio,
+    visualizerTrack,
+    playbackStore,
+    trimRange,
+    fadeConfig,
+  };
 
   const renderOnceRef = useRef<() => void>(() => {});
 
@@ -55,12 +82,27 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const { visualizer: viz, analyserNode: analyser, isPlaying: playing } = liveParamsRef.current;
+    const {
+      visualizer: viz,
+      hasAudio: audioLoaded,
+      visualizerTrack: track,
+      playbackStore: store,
+      trimRange: activeTrim,
+      fadeConfig: activeFade,
+    } = liveParamsRef.current;
+
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const cssW = cssSizeRef.current.width || canvas.clientWidth || 160;
     const cssH = cssSizeRef.current.height || canvas.clientHeight || 48;
-    const w = Math.max(40, Math.round(cssW * dpr));
-    const h = Math.max(16, Math.round(cssH * dpr));
+
+    let w = Math.max(40, Math.round(cssW * dpr));
+    let h = Math.max(16, Math.round(cssH * dpr));
+    // Cap backing resolution for oversized radial boxes so scrubbing stays 60fps
+    if (w > MAX_PREVIEW_CANVAS_WIDTH || h > MAX_PREVIEW_CANVAS_HEIGHT) {
+      const downscale = Math.min(MAX_PREVIEW_CANVAS_WIDTH / w, MAX_PREVIEW_CANVAS_HEIGHT / h);
+      w = Math.max(40, Math.round(w * downscale));
+      h = Math.max(16, Math.round(h * downscale));
+    }
 
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
@@ -77,29 +119,30 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       fillCacheRef.current = { key: fillKey, fillStyle };
     }
 
-    if (buffersRef.current.analyser !== analyser) {
-      buffersRef.current = analyser
-        ? {
-            analyser,
-            freqBuf: new Uint8Array(analyser.frequencyBinCount),
-            timeBuf: new Uint8Array(analyser.fftSize),
-            barsBinLut: createBarsBinLut(VIZ_BAR_COUNT, analyser.frequencyBinCount),
-          }
-        : { analyser: null, freqBuf: null, timeBuf: null, barsBinLut: null };
+    const surface = ensureVisualizerMaskSurface(ctx, surfaceRef.current, w, h);
+    surfaceRef.current = surface;
+
+    const frame = frameScratchRef.current;
+    if (!audioLoaded) {
+      fillDemoVisualizerFrame(frame);
+    } else if (!track) {
+      fillSilentVisualizerFrame(frame);
+    } else {
+      const timeSec = store.getTime();
+      const { audioGain } = computeFadeGainAtTime({
+        timeSec,
+        trimRange: activeTrim,
+        fade: activeFade,
+      });
+      sampleVisualizerFrameAtTime(track, timeSec, frame, audioGain);
     }
 
-    drawVisualizerFrame({
+    drawVisualizerMaskToCanvas({
       ctx,
-      width: w,
-      height: h,
-      dpr,
+      surface,
       style: viz.style,
       fillStyle,
-      isPlaying: playing,
-      analyserNode: analyser,
-      freqBuf: buffersRef.current.freqBuf,
-      timeBuf: buffersRef.current.timeBuf,
-      barsBinLut: buffersRef.current.barsBinLut,
+      frame,
     });
   };
 
@@ -120,29 +163,23 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     return () => ro.disconnect();
   }, []);
 
-  // Run rAF loop ONLY while playing with a live analyser; otherwise paint a single idle frame
+  // Subscribe directly to PlaybackTimeStore so playback, scrubbing, seeking, and cue jumps
+  // repaint the canvas immediately with zero React re-renders
   useEffect(() => {
-    if (!isPlaying || !analyserNode) {
+    renderOnceRef.current();
+    return playbackStore.subscribe(() => {
       renderOnceRef.current();
-      return;
-    }
-    let rafId = 0;
-    const tick = () => {
-      renderOnceRef.current();
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, analyserNode]);
+    });
+  }, [playbackStore]);
 
-  // Repaint static idle frame immediately when visual style properties change while paused
+  // Repaint immediately whenever style, colors, track data, trim range, or fade settings change
   useEffect(() => {
-    if (!isPlaying || !analyserNode) {
-      renderOnceRef.current();
-    }
+    renderOnceRef.current();
   }, [
-    isPlaying,
-    analyserNode,
+    hasAudio,
+    visualizerTrack,
+    trimRange,
+    fadeConfig,
     visualizer.style,
     visualizer.color,
     visualizer.colorMode,

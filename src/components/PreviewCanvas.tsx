@@ -25,6 +25,7 @@ import {
   type ResolvedExportFadeConfig,
 } from "../shared/exportTiming";
 import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/titleCard";
+import type { VisualizerTrackData } from "../shared/visualizerEngine";
 import type { FadeConfigPatch, TrimRangePatch } from "../shared/waveform";
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
@@ -51,7 +52,7 @@ interface PreviewCanvasProps {
   endCardText: TitleCardText;
   endCardTiming: ResolvedEndCardTiming;
   layerOrder: OverlayLayerId[];
-  analyserNode: AnalyserNode | null;
+  visualizerTrack: VisualizerTrackData | null;
   waveformPeaks: readonly number[] | null;
   isWaveformLoading?: boolean;
   cues: LyricCue[];
@@ -143,7 +144,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   endCardText,
   endCardTiming,
   layerOrder,
-  analyserNode,
+  visualizerTrack,
   waveformPeaks,
   isWaveformLoading = false,
   cues,
@@ -455,8 +456,11 @@ export const PreviewCanvas = memo(function PreviewCanvas({
             {visualizer.enabled && (
               <VisualizerOverlay
                 visualizer={visualizer}
-                analyserNode={analyserNode}
-                isPlaying={isPlaying}
+                hasAudio={Boolean(audioAsset)}
+                visualizerTrack={visualizerTrack}
+                playbackStore={playbackStore}
+                trimRange={exportTrimRange}
+                fadeConfig={liveFadeConfig}
                 isDragging={dragTarget === "visualizer"}
                 zIndex={layerZIndex.visualizer}
                 onPointerDown={handleVisualizerPointerDown}
