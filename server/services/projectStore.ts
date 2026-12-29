@@ -219,9 +219,8 @@ export async function saveProject(
   mkdirSync(mediaDir, { recursive: true });
 
   const audioAsset = getAsset(payload.audioAssetId);
-  const bgAsset =
-    payload.background.mode === "image" ? getAsset(payload.background.imageAssetId) : undefined;
-  const logoAsset = payload.logo.enabled ? getAsset(payload.logo.assetId) : undefined;
+  const bgAsset = getAsset(payload.background.imageAssetId);
+  const logoAsset = getAsset(payload.logo.assetId);
 
   const audioMeta = persistMediaSlot(
     mediaDir,
@@ -235,14 +234,14 @@ export async function saveProject(
     "background",
     bgAsset,
     existingProject?.media.backgroundImage,
-    payload.background.mode === "image" && Boolean(bgAsset || payload.background.imageAssetId)
+    Boolean(bgAsset || payload.background.imageAssetId)
   );
   const logoMeta = persistMediaSlot(
     mediaDir,
     "logo",
     logoAsset,
     existingProject?.media.logoImage,
-    payload.logo.enabled && Boolean(logoAsset || payload.logo.assetId)
+    Boolean(logoAsset || payload.logo.assetId)
   );
 
   const now = new Date().toISOString();

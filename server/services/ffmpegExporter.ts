@@ -309,7 +309,7 @@ export function buildFfmpegArgs(params: {
   visualizerGradientFileName?: string;
   lyricsGradientFileName?: string;
   lyricsGradientMaskAssFileName?: string;
-  assFileName: string;
+  assFileName?: string;
   outputFileName: string;
   durationSec: number;
   background: BackgroundConfig;
@@ -347,7 +347,8 @@ export function buildFfmpegArgs(params: {
   });
   const safeDuration = Math.max(0.5, trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec);
 
-  const hasBgImage = normalizedBg.mode === "image" && Boolean(backgroundImagePath);
+  const hasBgImage =
+    normalizedBg.mode === "image" && normalizedBg.imageVisible && Boolean(backgroundImagePath);
   const useVignetteMask =
     hasBgImage &&
     normalizedBg.overlayMode === "vignette" &&
@@ -360,7 +361,9 @@ export function buildFfmpegArgs(params: {
     visualizer?.colorMode === "gradient" &&
     (visualizer.gradientColors?.length ?? 0) >= 2 &&
     Boolean(visualizerGradientFileName);
-  const useLyricsGradient = Boolean(lyricsGradientFileName && lyricsGradientMaskAssFileName);
+  const hasLyrics = Boolean(assFileName);
+  const useLyricsGradient =
+    hasLyrics && Boolean(lyricsGradientFileName && lyricsGradientMaskAssFileName);
 
   const inputArgs: string[] = ["-y", "-i", audioPath];
   let nextInputIdx = 1;
@@ -504,17 +507,21 @@ export function buildFfmpegArgs(params: {
     currentLabel = "withviz";
   }
 
-  // 5. Lyrics subtitle burn-in via relative ASS filename(s) inside job cwd
-  if (useLyricsGradient && lyricsGradientMaskAssFileName) {
-    filters.push(
-      `[${currentLabel}]ass=${assFileName}[lyricbase]`,
-      `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${lyricsGradientMaskAssFileName},format=gray[lyricmask]`,
-      `[${lyricGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[lyricgrad]`,
-      `[lyricgrad][lyricmask]alphamerge[lyricfill]`,
-      `[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]`
-    );
-  } else {
-    filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
+  // 5. Optional lyrics subtitle burn-in via relative ASS filename(s) inside job cwd
+  let outputLabel = `[${currentLabel}]`;
+  if (hasLyrics && assFileName) {
+    if (useLyricsGradient && lyricsGradientMaskAssFileName) {
+      filters.push(
+        `[${currentLabel}]ass=${assFileName}[lyricbase]`,
+        `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${lyricsGradientMaskAssFileName},format=gray[lyricmask]`,
+        `[${lyricGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[lyricgrad]`,
+        `[lyricgrad][lyricmask]alphamerge[lyricfill]`,
+        `[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]`
+      );
+    } else {
+      filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
+    }
+    outputLabel = "[vout]";
   }
   const filterComplex = filters.join(";");
 
@@ -541,7 +548,7 @@ export function buildFfmpegArgs(params: {
     "-filter_complex",
     filterComplex,
     "-map",
-    "[vout]",
+    outputLabel,
     "-map",
     audioMapArg,
     ...metadataArgs,
@@ -568,7 +575,7 @@ export function buildFfmpegArgs(params: {
     outputFileName,
   ];
 
-  return { args, filterComplex, outputLabel: "[vout]" };
+  return { args, filterComplex, outputLabel };
 }
 
 export function startExportJob(params: ExportJobParams): ExportJob {
@@ -591,26 +598,34 @@ export function startExportJob(params: ExportJobParams): ExportJob {
   });
   const progressDurationSec = trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec;
 
+  const lyricsEnabled = params.style.enabled !== false;
   const useLyricsGradient =
+    lyricsEnabled &&
     params.style.textColorMode === "gradient" &&
     (params.style.textGradientColors?.length ?? 0) >= 2;
 
-  const assFileName = useLyricsGradient ? "subtitles_base.ass" : "subtitles.ass";
+  const assFileName = lyricsEnabled
+    ? useLyricsGradient
+      ? "subtitles_base.ass"
+      : "subtitles.ass"
+    : undefined;
   const outputFileName = "output.mp4";
   const outputPath = path.join(jobDir, outputFileName);
-  const assContent = generateAssSubtitle({
-    cues: params.cues,
-    style: params.style,
-    width,
-    height,
-    offsetMs: params.exportConfig.offsetMs,
-    maxDurationSec: fullDurationSec,
-    ...(trimRange.isTrimmed
-      ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
-      : {}),
-    renderPass: useLyricsGradient ? "gradient-base" : "full",
-  });
-  writeFileSync(path.join(jobDir, assFileName), assContent, "utf8");
+  if (lyricsEnabled && assFileName) {
+    const assContent = generateAssSubtitle({
+      cues: params.cues,
+      style: params.style,
+      width,
+      height,
+      offsetMs: params.exportConfig.offsetMs,
+      maxDurationSec: fullDurationSec,
+      ...(trimRange.isTrimmed
+        ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+        : {}),
+      renderPass: useLyricsGradient ? "gradient-base" : "full",
+    });
+    writeFileSync(path.join(jobDir, assFileName), assContent, "utf8");
+  }
 
   let lyricsGradientMaskAssFileName: string | undefined;
   let lyricsGradientFileName: string | undefined;
@@ -675,6 +690,7 @@ export function startExportJob(params: ExportJobParams): ExportJob {
   const normalizedBg = normalizeBackgroundConfig(params.background);
   if (
     normalizedBg.mode === "image" &&
+    normalizedBg.imageVisible &&
     Boolean(params.backgroundImage) &&
     normalizedBg.overlayMode === "vignette" &&
     normalizedBg.overlayOpacity > 0

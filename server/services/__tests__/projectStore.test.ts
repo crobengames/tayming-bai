@@ -145,6 +145,65 @@ describe("projectStore", () => {
     expect(() => deleteProject("bad/id")).toThrow("Invalid project ID.");
   });
 
+  it("preserves hidden background image, logo, visualizer, lyrics flags and 1:1 aspect ratio across save/load", async () => {
+    const fakeBgPath = path.join(TEST_FIXTURE_DIR, "bg.jpg");
+    const fakeLogoPath = path.join(TEST_FIXTURE_DIR, "logo.png");
+    writeFileSync(fakeBgPath, Buffer.from("FAKE_JPG"));
+    writeFileSync(fakeLogoPath, Buffer.from("FAKE_PNG"));
+
+    const uploadedBg = await registerUploadedAsset(
+      {
+        path: fakeBgPath,
+        originalname: "cover.jpg",
+        mimetype: "image/jpeg",
+        size: 8,
+      } as Express.Multer.File,
+      "image"
+    );
+    const uploadedLogo = await registerUploadedAsset(
+      {
+        path: fakeLogoPath,
+        originalname: "brand.png",
+        mimetype: "image/png",
+        size: 8,
+      } as Express.Multer.File,
+      "logo"
+    );
+
+    const saved = await saveProject({
+      name: "Hidden Layers 1:1",
+      languageCode: "ceb",
+      customLanguage: "",
+      pastedLyrics: "",
+      cues: [],
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image",
+        imageVisible: false,
+        imageAssetId: uploadedBg.id,
+      },
+      logo: {
+        ...DEFAULT_LOGO_CONFIG,
+        enabled: false,
+        assetId: uploadedLogo.id,
+      },
+      style: { ...DEFAULT_LYRICS_STYLE, enabled: false },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "1:1" },
+    });
+
+    const loaded = await loadProject(saved.project.id);
+    expect(loaded.bgAsset?.originalName).toBe("cover.jpg");
+    expect(loaded.logoAsset?.originalName).toBe("brand.png");
+    expect(loaded.project.background.imageVisible).toBe(false);
+    expect(loaded.project.logo.enabled).toBe(false);
+    expect(loaded.project.style.enabled).toBe(false);
+    expect(loaded.project.visualizer.enabled).toBe(false);
+    expect(loaded.project.exportConfig.aspectRatio).toBe("1:1");
+
+    expect(deleteProject(saved.project.id)).toBe(true);
+  });
+
   it("remembers custom projects folder and resets cleanly to default", () => {
     const prevEnv = process.env.TAYMING_PROJECTS_DIR;
     delete process.env.TAYMING_PROJECTS_DIR;

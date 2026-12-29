@@ -69,6 +69,10 @@ interface PreviewCanvasProps {
   onChangeLogoPos: (x: number, y: number) => void;
   onChangeLyricsPos: (x: number, y: number) => void;
   onChangeVisualizerPos: (x: number, y: number) => void;
+  onToggleBgVisible: () => void;
+  onToggleLogoVisible: () => void;
+  onToggleVisualizerVisible: () => void;
+  onToggleLyricsVisible: () => void;
 }
 
 type DragTarget = "logo" | "lyrics" | "visualizer" | null;
@@ -127,6 +131,10 @@ export function PreviewCanvas({
   onChangeLogoPos,
   onChangeLyricsPos,
   onChangeVisualizerPos,
+  onToggleBgVisible,
+  onToggleLogoVisible,
+  onToggleVisualizerVisible,
+  onToggleLyricsVisible,
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -708,15 +716,102 @@ export function PreviewCanvas({
     e.currentTarget.blur();
   };
 
+  const isBgImageVisible = Boolean(
+    bgAsset && background.mode === "image" && background.imageVisible !== false
+  );
+  const isLogoVisible = Boolean(logoAsset && logo.enabled);
+  const isVisualizerVisible = Boolean(visualizer.enabled);
+  const isLyricsVisible = style.enabled !== false;
+
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
       {/* Canvas viewport */}
-      <div className="relative flex flex-1 items-center justify-center overflow-hidden p-5">
+      <div className="relative flex flex-1 items-center justify-center overflow-hidden px-5 pt-11 pb-5">
+        {/* Compact Layer Visibility Strip (Preview & Export) */}
+        <div
+          className="absolute top-2.5 left-3 z-20 flex flex-wrap items-center gap-1"
+          role="toolbar"
+          aria-label="Layer visibility"
+        >
+          {(
+            [
+              {
+                id: "bg",
+                label: "BG",
+                visible: isBgImageVisible,
+                disabled: !bgAsset,
+                onClick: onToggleBgVisible,
+                activeClass: "border-[#3771C8]/60 bg-[#3771C8]/20 text-blue-100 hover:bg-[#3771C8]/30",
+                title: !bgAsset
+                  ? "Upload a background image first"
+                  : isBgImageVisible
+                    ? "Hide background image (Preview & Export)"
+                    : "Show background image",
+              },
+              {
+                id: "logo",
+                label: "Logo",
+                visible: isLogoVisible,
+                disabled: !logoAsset,
+                onClick: onToggleLogoVisible,
+                activeClass: "border-[#00AA00]/60 bg-[#00AA00]/20 text-emerald-100 hover:bg-[#00AA00]/30",
+                title: !logoAsset
+                  ? "Upload a logo first"
+                  : isLogoVisible
+                    ? "Hide logo (Preview & Export)"
+                    : "Show logo",
+              },
+              {
+                id: "visualizer",
+                label: "Visualizer",
+                visible: isVisualizerVisible,
+                disabled: false,
+                onClick: onToggleVisualizerVisible,
+                activeClass: "border-[#00AA00]/60 bg-[#00AA00]/20 text-emerald-100 hover:bg-[#00AA00]/30",
+                title: isVisualizerVisible
+                  ? "Hide audio visualizer (Preview & Export)"
+                  : "Show audio visualizer",
+              },
+              {
+                id: "lyrics",
+                label: "Lyrics",
+                visible: isLyricsVisible,
+                disabled: false,
+                onClick: onToggleLyricsVisible,
+                activeClass: "border-[#FF6600]/60 bg-[#FF6600]/20 text-amber-100 hover:bg-[#FF6600]/30",
+                title: isLyricsVisible
+                  ? "Hide lyrics & subtitles (Preview & Export)"
+                  : "Show lyrics & subtitles",
+              },
+            ] as const
+          ).map((layer) => (
+            <button
+              key={layer.id}
+              type="button"
+              disabled={layer.disabled}
+              onClick={layer.onClick}
+              title={layer.title}
+              className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                layer.visible
+                  ? layer.activeClass
+                  : "border-[#434343] bg-[#222]/90 text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
+              }`}
+            >
+              {layer.visible ? (
+                <Eye className="h-3 w-3 shrink-0" />
+              ) : (
+                <EyeOff className="h-3 w-3 shrink-0" />
+              )}
+              <span>{layer.label}</span>
+            </button>
+          ))}
+        </div>
+
         {aspectRatio === "9:16" && (
           <button
             type="button"
             onClick={() => setShowSafeArea((v) => !v)}
-            className={`absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+            className={`absolute top-2.5 right-3 z-20 flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
               showSafeArea
                 ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
                 : "border-[#434343] bg-[#222]/90 text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
@@ -811,7 +906,8 @@ export function PreviewCanvas({
           )}
 
           {/* Draggable Lyrics block */}
-          {style.transitionEffect === "scroll" && !useStaticPreviewInScroll ? (
+          {isLyricsVisible &&
+            (style.transitionEffect === "scroll" && !useStaticPreviewInScroll ? (
             <div
               onPointerDown={(e) => handlePointerDown("lyrics", e)}
               style={{
@@ -956,7 +1052,7 @@ export function PreviewCanvas({
                 )}
               </div>
             )
-          )}
+          ))}
 
           {/* 9:16 Vertical Safe Area Overlay (preview-only — never exported) */}
           {aspectRatio === "9:16" &&

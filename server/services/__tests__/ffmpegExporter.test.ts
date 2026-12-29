@@ -72,6 +72,36 @@ describe("buildFfmpegArgs", () => {
     expect(sq720.filterComplex).toContain("color=c=0x000000:s=720x720:r=30:d=45.000");
   });
 
+  it("hides background image when imageVisible is false and skips ASS filter when lyrics are hidden", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      vignetteMaskFileName: "vignette_mask.pgm",
+      logoImagePath: "logo.png",
+      assFileName: undefined,
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image",
+        imageVisible: false,
+        color: "#112233",
+        overlayMode: "vignette",
+        overlayOpacity: 0.6,
+      },
+      logo: { ...DEFAULT_LOGO_CONFIG, enabled: false },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(res.args).not.toContain("bg.jpg");
+    expect(res.args).not.toContain("vignette_mask.pgm");
+    expect(res.args).not.toContain("logo.png");
+    expect(res.filterComplex).toContain("color=c=0x112233:s=1920x1080:r=30:d=30.000");
+    expect(res.filterComplex).not.toContain("ass=");
+    expect(res.outputLabel).toBe("[bg]");
+    expect(res.args).toContain("[bg]");
+  });
+
   it("strips inherited audio metadata by default and applies custom artist, title, and year tags", () => {
     const res = buildFfmpegArgs({
       audioPath: "song.mp3",

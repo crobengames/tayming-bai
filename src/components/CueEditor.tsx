@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Download, Plus, Scissors, Trash2 } from "lucide-react";
+import { Download, Eye, EyeOff, Plus, Scissors, Trash2 } from "lucide-react";
 import type { LyricCue } from "../shared/types";
 import {
   applyOffset,
@@ -17,6 +17,8 @@ interface CueEditorProps {
   currentTime: number;
   duration: number;
   outputName: string;
+  lyricsVisible: boolean;
+  onToggleLyricsVisible: () => void;
   onChangeCues: (cues: LyricCue[]) => void;
   onSeek: (sec: number) => void;
 }
@@ -37,6 +39,8 @@ export function CueEditor({
   currentTime,
   duration,
   outputName,
+  lyricsVisible,
+  onToggleLyricsVisible,
   onChangeCues,
   onSeek,
 }: CueEditorProps) {
@@ -118,6 +122,19 @@ export function CueEditor({
           )}
         </span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleLyricsVisible}
+            className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[11px] transition ${
+              lyricsVisible
+                ? "border-[#FF6600]/50 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
+                : "border-[#434343] bg-[#1e1e1e] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
+            }`}
+            title={lyricsVisible ? "Hide lyrics/subtitles (Preview & Export)" : "Show lyrics/subtitles"}
+            aria-label={lyricsVisible ? "Hide lyrics" : "Show lyrics"}
+          >
+            {lyricsVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+          </button>
           <button
             type="button"
             onClick={addCueAtPlayhead}

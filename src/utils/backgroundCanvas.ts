@@ -329,7 +329,13 @@ export function renderBackgroundToCanvas(
   ctx.fillRect(0, 0, width, height);
   ctx.restore();
 
-  if (bg.mode !== "image" || !img || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+  if (
+    bg.mode !== "image" ||
+    !bg.imageVisible ||
+    !img ||
+    img.naturalWidth <= 0 ||
+    img.naturalHeight <= 0
+  ) {
     return;
   }
 

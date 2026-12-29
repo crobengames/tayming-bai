@@ -21,6 +21,7 @@ import {
   normalizeBackgroundConfig,
   normalizeExportConfig,
   normalizeLogoConfig,
+  normalizeLyricsStyleConfig,
   stepBackgroundRotation,
 } from "../types.js";
 
@@ -41,6 +42,12 @@ describe("normalizeBackgroundConfig", () => {
     expect(migrated.offsetX).toBe(0);
     expect(migrated.offsetY).toBe(0);
     expect(migrated.rotation).toBe(0);
+    expect(migrated.imageVisible).toBe(true);
+    expect(normalizeBackgroundConfig({ mode: "image", imageVisible: false }).imageVisible).toBe(
+      false
+    );
+    expect(normalizeLyricsStyleConfig().enabled).toBe(true);
+    expect(normalizeLyricsStyleConfig({ enabled: false }).enabled).toBe(false);
   });
 
   it("clamps scale, offsets, mosaic, tile, posterize, and normalizes hex colors", () => {

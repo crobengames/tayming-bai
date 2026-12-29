@@ -114,6 +114,7 @@ export interface MediaAsset {
 
 export interface BackgroundConfig {
   mode: "color" | "image";
+  imageVisible: boolean;
   color: string;
   imageAssetId?: string;
   fit: BackgroundFit;
@@ -147,6 +148,7 @@ export interface LogoConfig {
 }
 
 export interface LyricsStyleConfig {
+  enabled: boolean;
   displayMode: DisplayMode;
   transitionEffect: TransitionEffect;
   transitionMs: number; // 100..600
@@ -342,6 +344,7 @@ export const DEFAULT_LOGO_CONFIG: LogoConfig = {
 };
 
 export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
+  enabled: true,
   displayMode: "three-line",
   transitionEffect: "fade",
   transitionMs: 280,
@@ -406,6 +409,7 @@ export function normalizeLyricsStyleConfig(
   return {
     ...DEFAULT_LYRICS_STYLE,
     ...src,
+    enabled: src.enabled !== false,
     textColorMode: src.textColorMode === "gradient" ? "gradient" : "solid",
     textGradientColors:
       Array.isArray(src.textGradientColors) && src.textGradientColors.length >= 2

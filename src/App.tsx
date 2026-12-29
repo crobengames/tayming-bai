@@ -505,7 +505,12 @@ export default function App() {
     try {
       const asset = await uploadMediaFile(file, "image");
       setBgAsset(asset);
-      setBackground((prev) => ({ ...prev, mode: "image", imageAssetId: asset.id }));
+      setBackground((prev) => ({
+        ...prev,
+        mode: "image",
+        imageVisible: true,
+        imageAssetId: asset.id,
+      }));
     } catch (err) {
       setToastError((err as Error).message);
     } finally {
@@ -1589,6 +1594,25 @@ export default function App() {
           onChangeLogoPos={(x, y) => setLogo((prev) => ({ ...prev, x, y }))}
           onChangeLyricsPos={(x, y) => setStyle((prev) => ({ ...prev, x, y }))}
           onChangeVisualizerPos={(x, y) => setVisualizer((prev) => ({ ...prev, x, y }))}
+          onToggleBgVisible={() => {
+            if (!bgAsset) return;
+            setBackground((prev) => {
+              const currentlyVisible = prev.mode === "image" && prev.imageVisible !== false;
+              return currentlyVisible
+                ? { ...prev, imageVisible: false }
+                : { ...prev, mode: "image", imageVisible: true };
+            });
+          }}
+          onToggleLogoVisible={() => {
+            if (!logoAsset) return;
+            setLogo((prev) => ({ ...prev, enabled: !prev.enabled }));
+          }}
+          onToggleVisualizerVisible={() =>
+            setVisualizer((prev) => ({ ...prev, enabled: !prev.enabled }))
+          }
+          onToggleLyricsVisible={() =>
+            setStyle((prev) => ({ ...prev, enabled: prev.enabled === false }))
+          }
         />
 
         {/* Right: Tabbed Inspector */}
@@ -1625,6 +1649,10 @@ export default function App() {
                 currentTime={currentTime}
                 duration={duration}
                 outputName={exportConfig.outputName}
+                lyricsVisible={style.enabled !== false}
+                onToggleLyricsVisible={() =>
+                  setStyle((prev) => ({ ...prev, enabled: prev.enabled === false }))
+                }
                 onChangeCues={setCues}
                 onSeek={handleSeek}
               />
@@ -1648,6 +1676,7 @@ export default function App() {
                 isBrowsingExportDir={isBrowsingExportDir}
                 pendingOverwrite={pendingOverwrite}
                 cueCount={cues.length}
+                lyricsVisible={style.enabled !== false}
                 hasAudio={Boolean(audioAsset)}
                 duration={duration}
                 currentTime={currentTime}

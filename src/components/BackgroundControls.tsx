@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Image as ImageIcon, Loader2, RotateCcw, RotateCw, Trash2, Upload } from "lucide-react";
+import { Eye, EyeOff, Image as ImageIcon, Loader2, RotateCcw, RotateCw, Trash2, Upload } from "lucide-react";
 import {
   BACKGROUND_EFFECT_OPTIONS,
   BACKGROUND_MIRROR_OPTIONS,
@@ -84,36 +84,66 @@ export function BackgroundControls({
     });
   };
 
+  const isImageVisible = Boolean(
+    bgAsset && background.mode === "image" && background.imageVisible !== false
+  );
+
+  const handleToggleImageVisible = () => {
+    if (!bgAsset) return;
+    if (isImageVisible) {
+      onChangeBackground({ imageVisible: false });
+    } else {
+      onChangeBackground({ mode: "image", imageVisible: true });
+    }
+  };
+
   return (
     <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
           <ImageIcon className="h-3.5 w-3.5 text-[#3771C8]" />
           <span>Background</span>
         </div>
-        <div className="flex overflow-hidden rounded border border-[#434343] text-[11px]">
-          <button
-            type="button"
-            onClick={() => onChangeBackground({ mode: "color" })}
-            className={`px-2 py-0.5 ${
-              background.mode === "color"
-                ? "bg-[#3771C8] font-medium text-white"
-                : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-            }`}
-          >
-            Color
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeBackground({ mode: "image" })}
-            className={`px-2 py-0.5 ${
-              background.mode === "image"
-                ? "bg-[#3771C8] font-medium text-white"
-                : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-            }`}
-          >
-            Image
-          </button>
+        <div className="flex items-center gap-1.5">
+          {bgAsset && (
+            <button
+              type="button"
+              onClick={handleToggleImageVisible}
+              className={`rounded border p-1 transition ${
+                isImageVisible
+                  ? "border-[#3771C8]/60 bg-[#3771C8]/20 text-white hover:bg-[#3771C8]/30"
+                  : "border-[#434343] bg-[#1e1e1e] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
+              }`}
+              title={isImageVisible ? "Hide background image (Preview & Export)" : "Show background image"}
+              aria-label={isImageVisible ? "Hide background image" : "Show background image"}
+            >
+              {isImageVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            </button>
+          )}
+          <div className="flex overflow-hidden rounded border border-[#434343] text-[11px]">
+            <button
+              type="button"
+              onClick={() => onChangeBackground({ mode: "color" })}
+              className={`px-2 py-0.5 ${
+                background.mode === "color"
+                  ? "bg-[#3771C8] font-medium text-white"
+                  : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
+              }`}
+            >
+              Color
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeBackground({ mode: "image" })}
+              className={`px-2 py-0.5 ${
+                background.mode === "image"
+                  ? "bg-[#3771C8] font-medium text-white"
+                  : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
+              }`}
+            >
+              Image
+            </button>
+          </div>
         </div>
       </div>
 
@@ -154,11 +184,20 @@ export function BackgroundControls({
                 <img
                   src={bgAsset.url}
                   alt="Background preview"
-                  className="h-8 w-12 rounded object-cover"
+                  className={`h-8 w-12 rounded object-cover transition-opacity ${
+                    background.imageVisible === false ? "opacity-40" : ""
+                  }`}
                 />
-                <span className="truncate text-[11px] text-neutral-300">
-                  {bgAsset.originalName}
-                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-[11px] text-neutral-300">
+                    {bgAsset.originalName}
+                  </div>
+                  {background.imageVisible === false && (
+                    <div className="text-[10px] font-medium text-[#FF6600]">
+                      Hidden (using solid color)
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <button

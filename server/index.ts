@@ -633,7 +633,9 @@ app.post("/api/export", (req, res) => {
     }
 
     const backgroundImage =
-      background?.mode === "image" ? getAsset(background.imageAssetId) : undefined;
+      background?.mode === "image" && background?.imageVisible !== false
+        ? getAsset(background.imageAssetId)
+        : undefined;
     const logoImage = logo?.enabled ? getAsset(logo.assetId) : undefined;
 
     const resolvedTarget = resolveExportTargetPath({

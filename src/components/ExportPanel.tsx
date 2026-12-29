@@ -50,6 +50,7 @@ interface ExportPanelProps {
   isBrowsingExportDir: boolean;
   pendingOverwrite: PendingOverwritePrompt | null;
   cueCount: number;
+  lyricsVisible: boolean;
   hasAudio: boolean;
   duration: number;
   currentTime: number;
@@ -78,6 +79,7 @@ export function ExportPanel({
   isBrowsingExportDir,
   pendingOverwrite,
   cueCount,
+  lyricsVisible,
   hasAudio,
   duration,
   currentTime,
@@ -221,7 +223,14 @@ export function ExportPanel({
         </div>
         <div className="flex items-center justify-between text-[11px]">
           <span className="text-neutral-400">Timed Cues</span>
-          <span className="font-mono text-neutral-200">{cueCount}</span>
+          <span className="font-mono text-neutral-200">
+            {cueCount}
+            {!lyricsVisible && (
+              <span className="ml-1.5 rounded bg-[#FF6600]/20 px-1 py-0.5 font-sans text-[10px] font-medium text-amber-200">
+                Hidden
+              </span>
+            )}
+          </span>
         </div>
         <div className="flex items-center justify-between text-[11px]">
           <span className="text-neutral-400">Global Offset</span>

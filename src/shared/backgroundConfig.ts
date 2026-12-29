@@ -155,6 +155,7 @@ export function getAspectRatioMetrics(aspectRatio: AspectRatio): AspectRatioMetr
 }
 
 export const DEFAULT_BACKGROUND_EXTRAS = {
+  imageVisible: true,
   overlayMode: "none" as BackgroundOverlayMode,
   overlayColor: "#000000",
   overlayOpacity: 0.4,
@@ -214,6 +215,7 @@ export function normalizeBackgroundConfig(
 
   return {
     mode: src.mode === "image" ? "image" : "color",
+    imageVisible: src.imageVisible !== false,
     color: normalizeHexColor(src.color, "#000000"),
     imageAssetId:
       typeof src.imageAssetId === "string" && src.imageAssetId.trim()

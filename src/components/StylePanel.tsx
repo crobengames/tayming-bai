@@ -5,6 +5,8 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  Eye,
+  EyeOff,
   Plus,
   RotateCcw,
   Trash2,
@@ -305,6 +307,7 @@ export function StylePanel({
   onChangeVisualizer,
 }: StylePanelProps) {
   const showInactiveControls = style.displayMode !== "single";
+  const lyricsVisible = style.enabled !== false;
 
   const lyricsPresets = useMemo(
     () =>
@@ -329,9 +332,30 @@ export function StylePanel({
     <div className="h-full min-h-0 space-y-4 overflow-y-auto pr-1 text-xs">
       {/* 1. Lyrics Visibility Mode */}
       <section className="space-y-1.5">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-          Lyrics Visibility
+        <div className="flex items-center justify-between">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+            Lyrics Visibility
+          </div>
+          <button
+            type="button"
+            onClick={() => onChangeStyle({ enabled: !lyricsVisible })}
+            className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+              lyricsVisible
+                ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
+                : "border-[#434343] bg-[#1c1c1c] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
+            }`}
+            title={lyricsVisible ? "Hide lyrics/subtitles (Preview & Export)" : "Show lyrics/subtitles"}
+            aria-label={lyricsVisible ? "Hide lyrics" : "Show lyrics"}
+          >
+            {lyricsVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            <span>{lyricsVisible ? "Visible" : "Hidden"}</span>
+          </button>
         </div>
+        {!lyricsVisible && (
+          <div className="rounded border border-[#FF6600]/40 bg-[#FF6600]/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+            Lyrics &amp; subtitles are hidden in both Preview and MP4 Export.
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-1">
           {(
             [
@@ -636,17 +660,24 @@ export function StylePanel({
             <Activity className="h-3.5 w-3.5 text-[#FF6600]" />
             <span>Audio Visualizer</span>
           </div>
-          <label className="flex cursor-pointer items-center gap-1.5 text-[11px]">
-            <span className={visualizer.enabled ? "text-[#00AA00]" : "text-neutral-500"}>
-              {visualizer.enabled ? "On" : "Off"}
-            </span>
-            <input
-              type="checkbox"
-              checked={visualizer.enabled}
-              onChange={(e) => onChangeVisualizer({ enabled: e.target.checked })}
-              className="h-4 w-4 accent-[#00AA00]"
-            />
-          </label>
+          <button
+            type="button"
+            onClick={() => onChangeVisualizer({ enabled: !visualizer.enabled })}
+            className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+              visualizer.enabled
+                ? "border-[#00AA00]/60 bg-[#00AA00]/20 text-emerald-200 hover:bg-[#00AA00]/30"
+                : "border-[#434343] bg-[#1c1c1c] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
+            }`}
+            title={visualizer.enabled ? "Hide visualizer (Preview & Export)" : "Show visualizer"}
+            aria-label={visualizer.enabled ? "Hide visualizer" : "Show visualizer"}
+          >
+            {visualizer.enabled ? (
+              <Eye className="h-3.5 w-3.5" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" />
+            )}
+            <span>{visualizer.enabled ? "Visible" : "Hidden"}</span>
+          </button>
         </div>
 
         {visualizer.enabled && (

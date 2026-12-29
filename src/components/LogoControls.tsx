@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react";
-import { Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
+import { Eye, EyeOff, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 import {
   LOGO_POS_MAX,
   LOGO_POS_MIN,
@@ -54,14 +54,29 @@ export function LogoControls({
           <span>Logo (Optional)</span>
         </div>
         {logoAsset && (
-          <button
-            type="button"
-            onClick={onRemoveLogo}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
-          >
-            <Trash2 className="h-3 w-3" />
-            Remove
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onChangeLogo({ enabled: !logo.enabled })}
+              className={`rounded border p-1 transition ${
+                logo.enabled
+                  ? "border-[#00AA00]/60 bg-[#00AA00]/20 text-white hover:bg-[#00AA00]/30"
+                  : "border-[#434343] bg-[#1e1e1e] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
+              }`}
+              title={logo.enabled ? "Hide logo (Preview & Export)" : "Show logo"}
+              aria-label={logo.enabled ? "Hide logo" : "Show logo"}
+            >
+              {logo.enabled ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={onRemoveLogo}
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
+            >
+              <Trash2 className="h-3 w-3" />
+              Remove
+            </button>
+          </div>
         )}
       </div>
 
@@ -81,11 +96,23 @@ export function LogoControls({
         <div className="space-y-2.5">
           <div className="flex items-center gap-2 rounded border border-[#434343] bg-[#1d1d1d] p-1.5">
             <div className="checkerboard-bg flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded">
-              <img src={logoAsset.url} alt="Logo" className="max-h-full max-w-full object-contain" />
+              <img
+                src={logoAsset.url}
+                alt="Logo"
+                className={`max-h-full max-w-full object-contain transition-opacity ${
+                  logo.enabled ? "" : "opacity-40"
+                }`}
+              />
             </div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[11px] text-neutral-200">{logoAsset.originalName}</div>
-              <div className="text-[10px] text-neutral-500">Drag on preview or use sliders</div>
+              {logo.enabled ? (
+                <div className="text-[10px] text-neutral-500">Drag on preview or use sliders</div>
+              ) : (
+                <div className="text-[10px] font-medium text-[#FF6600]">
+                  Hidden (Preview &amp; Export)
+                </div>
+              )}
             </div>
             <button
               type="button"
