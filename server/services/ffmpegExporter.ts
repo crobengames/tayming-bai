@@ -48,7 +48,10 @@ import {
   sampleVisualizerFrameAtTime,
   type VisualizerTrackData,
 } from "../../src/shared/visualizerEngine.js";
-import { renderVisualizerMask } from "../../src/shared/visualizerRenderer.js";
+import {
+  getRadialRingBounds,
+  renderVisualizerMask,
+} from "../../src/shared/visualizerRenderer.js";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
@@ -349,6 +352,21 @@ export async function saveExportFileAtomically(
     }
     throw err;
   }
+}
+
+export function getVisualizerGradientSpan(
+  vw: number,
+  vh: number,
+  visualizer: Pick<VisualizerConfig, "style" | "gradientDirection">
+): { start: number; end: number } | undefined {
+  if (visualizer.style !== "radial") return undefined;
+  const { cx, cy, maxR } = getRadialRingBounds(vw, vh);
+  const axisSize = visualizer.gradientDirection === "vertical" ? vh : vw;
+  const center = visualizer.gradientDirection === "vertical" ? cy : cx;
+  return {
+    start: Math.max(0, Math.round(center - maxR)),
+    end: Math.min(axisSize - 1, Math.round(center + maxR)),
+  };
 }
 
 export function getVisualizerPixelSize(
@@ -971,7 +989,14 @@ function streamVisualizerMaskFrames(params: {
         });
         sampleVisualizerFrameAtTime(track, sourceTimeSec, frameScratch, audioGain);
         const buf = Buffer.allocUnsafe(frameBytes);
-        renderVisualizerMask(buf, vw, vh, normalizedViz.style, frameScratch);
+        renderVisualizerMask(
+          buf,
+          vw,
+          vh,
+          normalizedViz.style,
+          frameScratch,
+          normalizedViz.detailMode
+        );
 
         const ok = stdin.write(buf);
         if (!ok) {
@@ -1099,13 +1124,16 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     params.visualizer.colorMode === "gradient" &&
     (params.visualizer.gradientColors?.length ?? 0) >= 2
   ) {
-    const { vw, vh } = getVisualizerPixelSize(width, height, params.visualizer);
+    const normalizedViz = normalizeVisualizerConfig(params.visualizer);
+    const { vw, vh } = getVisualizerPixelSize(width, height, normalizedViz);
+    const vizSpan = getVisualizerGradientSpan(vw, vh, normalizedViz);
     visualizerGradientFileName = "visualizer_gradient.ppm";
     const ppmBuf = generateGradientPpmBuffer(
       vw,
       vh,
-      params.visualizer.gradientColors,
-      params.visualizer.gradientDirection
+      normalizedViz.gradientColors,
+      normalizedViz.gradientDirection,
+      vizSpan
     );
     pendingWrites.push(writeFile(path.join(jobDir, visualizerGradientFileName), ppmBuf));
   }

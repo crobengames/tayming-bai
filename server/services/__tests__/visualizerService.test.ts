@@ -18,15 +18,16 @@ import {
   clearVisualizerCache,
   getOrExtractVisualizerTrack,
   invalidateVisualizerCache,
-  pcmChunksToFloat32,
+  stereoPcmChunksToFloat32,
 } from "../visualizerService.js";
 
 const TEST_DIR = path.resolve(process.cwd(), "server", "tmp", "test-visualizer-service-suite");
 
-function createSyntheticWav(filePath: string, durationSec = 1): void {
+function createSyntheticStereoWav(filePath: string, durationSec = 1): void {
   const sampleRate = 16000;
-  const numSamples = Math.floor(sampleRate * durationSec);
-  const dataSize = numSamples * 2;
+  const numFrames = Math.floor(sampleRate * durationSec);
+  const channels = 2;
+  const dataSize = numFrames * channels * 2;
   const buf = Buffer.alloc(44 + dataSize);
 
   buf.write("RIFF", 0);
@@ -35,23 +36,21 @@ function createSyntheticWav(filePath: string, durationSec = 1): void {
   buf.write("fmt ", 12);
   buf.writeUInt32LE(16, 16);
   buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
+  buf.writeUInt16LE(channels, 22);
   buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
+  buf.writeUInt32LE(sampleRate * channels * 2, 28);
+  buf.writeUInt16LE(channels * 2, 32);
   buf.writeUInt16LE(16, 34);
   buf.write("data", 36);
   buf.writeUInt32LE(dataSize, 40);
 
-  // First half silent, second half loud 440Hz + 1200Hz blend
-  for (let i = 0; i < numSamples; i++) {
-    const amp =
-      i < numSamples / 2
-        ? 0
-        : (Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.65 +
-            Math.sin((2 * Math.PI * 1200 * i) / sampleRate) * 0.35) *
-          26000;
-    buf.writeInt16LE(Math.round(amp), 44 + i * 2);
+  // First half silent; second half stereo L=440Hz loud, R=1200Hz moderate
+  for (let i = 0; i < numFrames; i++) {
+    const l = i < numFrames / 2 ? 0 : Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 26000;
+    const r = i < numFrames / 2 ? 0 : Math.sin((2 * Math.PI * 1200 * i) / sampleRate) * 14000;
+    const off = 44 + i * 4;
+    buf.writeInt16LE(Math.round(l), off);
+    buf.writeInt16LE(Math.round(r), off + 2);
   }
 
   writeFileSync(filePath, buf);
@@ -69,31 +68,40 @@ describe("visualizerService", () => {
     rmSync(TEST_DIR, { recursive: true, force: true });
   });
 
-  it("converts split s16le PCM chunks to normalized Float32Array accurately", () => {
-    const raw = Buffer.alloc(12);
+  it("converts split stereo s16le PCM chunks to separate normalized L/R Float32Arrays", () => {
+    const raw = Buffer.alloc(16); // 4 stereo frames
+    // Frame 0: L=0, R=16384
     raw.writeInt16LE(0, 0);
     raw.writeInt16LE(16384, 2);
+    // Frame 1: L=-16384, R=32767
     raw.writeInt16LE(-16384, 4);
     raw.writeInt16LE(32767, 6);
+    // Frame 2: L=-32768, R=8192
     raw.writeInt16LE(-32768, 8);
     raw.writeInt16LE(8192, 10);
+    // Frame 3: L=8192, R=-8192
+    raw.writeInt16LE(8192, 12);
+    raw.writeInt16LE(-8192, 14);
 
-    const out = pcmChunksToFloat32([raw.subarray(0, 4), raw.subarray(4, 10), raw.subarray(10)], 6);
-    expect(out.length).toBe(6);
-    expect(out[0]).toBeCloseTo(0, 5);
-    expect(out[1]).toBeCloseTo(0.5, 4);
-    expect(out[2]).toBeCloseTo(-0.5, 4);
-    expect(out[3]).toBeCloseTo(1, 3);
-    expect(out[4]).toBeCloseTo(-1, 5);
-    expect(out[5]).toBeCloseTo(0.25, 4);
+    const { left, right } = stereoPcmChunksToFloat32([raw.subarray(0, 8), raw.subarray(8)], 4);
+    expect(left.length).toBe(4);
+    expect(right.length).toBe(4);
+    expect(left[0]).toBeCloseTo(0, 5);
+    expect(right[0]).toBeCloseTo(0.5, 4);
+    expect(left[1]).toBeCloseTo(-0.5, 4);
+    expect(right[1]).toBeCloseTo(1, 3);
+    expect(left[2]).toBeCloseTo(-1, 5);
+    expect(right[2]).toBeCloseTo(0.25, 4);
+    expect(left[3]).toBeCloseTo(0.25, 4);
+    expect(right[3]).toBeCloseTo(-0.25, 4);
   });
 
-  it("extracts deterministic visualizer frames via FFmpeg, caches, and respects invalidation", async () => {
+  it("extracts deterministic stereo visualizer frames via FFmpeg, caches, and respects invalidation", async () => {
     const hasFfmpeg = await checkBinaryAvailable("ffmpeg");
     if (!hasFfmpeg) return;
 
-    const wavPath = path.join(TEST_DIR, "viz_tone.wav");
-    createSyntheticWav(wavPath, 1.0);
+    const wavPath = path.join(TEST_DIR, "viz_tone_stereo.wav");
+    createSyntheticStereoWav(wavPath, 1.0);
 
     const track = await getOrExtractVisualizerTrack("viz-test-1", wavPath);
     expect(track.fps).toBe(30);
@@ -103,25 +111,24 @@ describe("visualizerService", () => {
     const lateFrame = sampleVisualizerFrameAtTime(track, 0.8, createVisualizerFrame());
     expect(Math.max(...earlyFrame.bins)).toBeLessThan(0.05);
     expect(Math.max(...lateFrame.bins)).toBeGreaterThan(0.4);
-    expect(Math.max(...lateFrame.wave)).toBeGreaterThan(0.4);
+    expect(Math.max(...lateFrame.hiFft)).toBeGreaterThan(0.4);
+    expect(Math.max(...lateFrame.hiWaveL)).toBeGreaterThan(Math.max(...lateFrame.hiWaveR));
 
-    // Warm cache returns exact same object reference
     const cached = await getOrExtractVisualizerTrack("viz-test-1", wavPath);
     expect(cached).toBe(track);
 
-    // Invalidation forces fresh extraction
     invalidateVisualizerCache("viz-test-1");
     const refreshed = await getOrExtractVisualizerTrack("viz-test-1", wavPath);
     expect(refreshed).not.toBe(track);
     expect(Buffer.compare(Buffer.from(refreshed.frames), Buffer.from(track.frames))).toBe(0);
   });
 
-  it("exports a real MP4 with piped grayscale visualizer mask end-to-end via FFmpeg", async () => {
+  it("exports a real MP4 with piped Radial Ring gradient & Detailed mode end-to-end via FFmpeg", async () => {
     const hasFfmpeg = await checkBinaryAvailable("ffmpeg");
     if (!hasFfmpeg) return;
 
     const wavPath = path.join(TEST_DIR, "viz_export.wav");
-    createSyntheticWav(wavPath, 1.0);
+    createSyntheticStereoWav(wavPath, 1.0);
 
     const audioAsset: StoredAsset = {
       id: "viz-export-asset",
@@ -144,7 +151,8 @@ describe("visualizerService", () => {
       visualizer: {
         ...DEFAULT_VISUALIZER_CONFIG,
         enabled: true,
-        style: "ribbon",
+        style: "radial",
+        detailMode: "detailed",
         colorMode: "gradient",
       },
       exportConfig: {
@@ -152,7 +160,7 @@ describe("visualizerService", () => {
         resolution: "720p",
         aspectRatio: "16:9",
         fps: 30,
-        outputName: "viz-smoke-test",
+        outputName: "viz-radial-smoke-test",
       },
       cues: [],
     });

@@ -16,6 +16,7 @@ import {
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
   FONT_OPTIONS,
+  VISUALIZER_DETAIL_OPTIONS,
   VISUALIZER_MAX_HEIGHT_PCT,
   VISUALIZER_STYLE_OPTIONS,
   type AspectRatio,
@@ -668,6 +669,30 @@ export const StylePanel = memo(function StylePanel({
                   {v.label}
                 </button>
               ))}
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-[11px] text-neutral-400">Visual Style</span>
+              <div className="grid grid-cols-2 gap-1">
+                {VISUALIZER_DETAIL_OPTIONS.map((opt) => {
+                  const active = (visualizer.detailMode ?? "smooth") === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeVisualizer({ detailMode: opt.id })}
+                      title={opt.description}
+                      className={`rounded border py-1 text-[11px] font-medium transition ${
+                        active
+                          ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
+                          : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:border-[#5a5a5a] hover:text-white"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <ColorFillControl

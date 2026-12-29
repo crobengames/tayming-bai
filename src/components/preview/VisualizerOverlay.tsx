@@ -110,7 +110,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       fillCacheRef.current = null;
     }
 
-    const fillKey = `${w}x${h}|${viz.colorMode}|${viz.color}|${viz.gradientDirection}|${viz.gradientColors.join(",")}`;
+    const fillKey = `${w}x${h}|${viz.style}|${viz.colorMode}|${viz.color}|${viz.gradientDirection}|${viz.gradientColors.join(",")}`;
     let fillStyle: string | CanvasGradient;
     if (fillCacheRef.current && fillCacheRef.current.key === fillKey) {
       fillStyle = fillCacheRef.current.fillStyle;
@@ -141,6 +141,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       ctx,
       surface,
       style: viz.style,
+      detailMode: viz.detailMode ?? "smooth",
       fillStyle,
       frame,
     });
@@ -181,6 +182,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     trimRange,
     fadeConfig,
     visualizer.style,
+    visualizer.detailMode,
     visualizer.color,
     visualizer.colorMode,
     visualizer.gradientColors,

@@ -6,7 +6,7 @@ import {
   type VisualizerTrackData,
 } from "../../src/shared/visualizerEngine.js";
 
-const MAX_CACHE_ENTRIES = 8;
+const MAX_CACHE_ENTRIES = 6;
 const MAX_STDERR_CHARS = 8192;
 const EXTRACTION_TIMEOUT_MS = 90_000;
 const PCM_SCALE = 1 / 32768;
@@ -43,22 +43,29 @@ export function clearVisualizerCache(): void {
 }
 
 /**
- * Converts chunked even-byte s16le PCM buffers into a mono Float32Array in [-1, 1]
- * without Buffer.concat memory doubling.
+ * Converts chunked 4-byte-aligned stereo interleaved s16le PCM buffers (L, R) into separate
+ * Float32Array channels in [-1, 1] without Buffer.concat memory doubling.
  */
-export function pcmChunksToFloat32(chunks: readonly Buffer[], totalSamples: number): Float32Array {
-  const out = new Float32Array(Math.max(0, totalSamples));
+export function stereoPcmChunksToFloat32(
+  chunks: readonly Buffer[],
+  totalFrames: number
+): { left: Float32Array; right: Float32Array } {
+  const safeFrames = Math.max(0, totalFrames);
+  const left = new Float32Array(safeFrames);
+  const right = new Float32Array(safeFrames);
   let idx = 0;
   for (const chunk of chunks) {
-    for (let off = 0; off + 1 < chunk.length && idx < totalSamples; off += 2) {
-      out[idx++] = chunk.readInt16LE(off) * PCM_SCALE;
+    for (let off = 0; off + 3 < chunk.length && idx < safeFrames; off += 4) {
+      left[idx] = chunk.readInt16LE(off) * PCM_SCALE;
+      right[idx] = chunk.readInt16LE(off + 2) * PCM_SCALE;
+      idx++;
     }
   }
-  return out;
+  return { left, right };
 }
 
 /**
- * Decodes primary audio stream (`-map 0:a:0`) to mono 16kHz signed 16-bit PCM via FFmpeg
+ * Decodes primary audio stream (`-map 0:a:0`) to stereo 16kHz signed 16-bit PCM via FFmpeg
  * and computes deterministic 30fps visualizer frames for both browser preview and MP4 export.
  */
 export function extractVisualizerTrackFromFile(
@@ -74,7 +81,7 @@ export function extractVisualizerTrackFromFile(
       "-map",
       "0:a:0",
       "-ac",
-      "1",
+      "2",
       "-ar",
       String(VIZ_ANALYSIS_SAMPLE_RATE),
       "-f",
@@ -84,8 +91,8 @@ export function extractVisualizerTrackFromFile(
 
     const proc = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
-    let totalSamples = 0;
-    let carryByte: number | null = null;
+    let totalFrames = 0;
+    let carry = Buffer.alloc(0);
     let stderr = "";
     let settled = false;
     let timedOut = false;
@@ -119,25 +126,29 @@ export function extractVisualizerTrackFromFile(
       if (chunk.length === 0) return;
 
       let slice = chunk;
-      if (carryByte !== null) {
-        const pair = Buffer.allocUnsafe(2);
-        pair[0] = carryByte;
-        pair[1] = chunk[0];
-        chunks.push(pair);
-        totalSamples += 1;
-        carryByte = null;
-        slice = chunk.subarray(1);
+      if (carry.length > 0) {
+        const needed = 4 - carry.length;
+        if (slice.length < needed) {
+          carry = Buffer.concat([carry, slice]);
+          return;
+        }
+        const frameBuf = Buffer.concat([carry, slice.subarray(0, needed)]);
+        chunks.push(frameBuf);
+        totalFrames += 1;
+        carry = Buffer.alloc(0);
+        slice = slice.subarray(needed);
         if (slice.length === 0) return;
       }
 
-      if ((slice.length & 1) === 1) {
-        carryByte = slice[slice.length - 1];
-        slice = slice.subarray(0, slice.length - 1);
+      const rem = slice.length & 3;
+      if (rem !== 0) {
+        carry = Buffer.from(slice.subarray(slice.length - rem));
+        slice = slice.subarray(0, slice.length - rem);
       }
 
       if (slice.length > 0) {
         chunks.push(slice);
-        totalSamples += slice.length >> 1;
+        totalFrames += slice.length >> 2;
       }
     });
 
@@ -157,8 +168,8 @@ export function extractVisualizerTrackFromFile(
         finishReject(new Error(stderr.trim() || `FFmpeg exited with code ${code}`));
         return;
       }
-      const samples = pcmChunksToFloat32(chunks, totalSamples);
-      finishResolve(analyzePcmForVisualizer(samples, VIZ_ANALYSIS_SAMPLE_RATE, fps));
+      const { left, right } = stereoPcmChunksToFloat32(chunks, totalFrames);
+      finishResolve(analyzePcmForVisualizer(left, VIZ_ANALYSIS_SAMPLE_RATE, fps, right));
     });
   });
 }

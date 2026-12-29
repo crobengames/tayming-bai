@@ -22,8 +22,24 @@ function cacheClientTrack(assetId: string, track: VisualizerTrackData): void {
   clientVisualizerCache.set(assetId, track);
 }
 
+function resampleChannel(src: Float32Array, srcSr: number, dstSr: number): Float32Array {
+  if (srcSr === dstSr) return src;
+  const srcLen = src.length;
+  const dstLen = Math.max(1, Math.round((srcLen / srcSr) * dstSr));
+  const out = new Float32Array(dstLen);
+  const ratio = srcSr / dstSr;
+  for (let i = 0; i < dstLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const next = Math.min(srcLen - 1, idx + 1);
+    const frac = pos - idx;
+    out[i] = src[idx] * (1 - frac) + src[next] * frac;
+  }
+  return out;
+}
+
 /**
- * Downmixes and linearly resamples an AudioBuffer to 16kHz mono PCM for client-side fallback
+ * Decodes stereo/mono audio in browser and linearly resamples to 16kHz for client-side fallback
  * when server FFmpeg extraction is unavailable.
  */
 async function analyzeVisualizerInBrowser(
@@ -43,38 +59,15 @@ async function analyzeVisualizerInBrowser(
   const ctx = new Ctx();
   try {
     const audioBuf = await ctx.decodeAudioData(arrayBuf);
-    const channels = audioBuf.numberOfChannels;
-    const srcLen = audioBuf.length;
     const srcSr = audioBuf.sampleRate;
-
-    const mono = new Float32Array(srcLen);
-    if (channels <= 1) {
-      mono.set(audioBuf.getChannelData(0));
-    } else {
-      const invCh = 1 / channels;
-      for (let ch = 0; ch < channels; ch++) {
-        const data = audioBuf.getChannelData(ch);
-        for (let i = 0; i < srcLen; i++) {
-          mono[i] += data[i] * invCh;
-        }
-      }
+    const leftSrc = audioBuf.getChannelData(0);
+    const left = resampleChannel(leftSrc, srcSr, VIZ_ANALYSIS_SAMPLE_RATE);
+    if (audioBuf.numberOfChannels <= 1) {
+      return analyzePcmForVisualizer(left, VIZ_ANALYSIS_SAMPLE_RATE, VIZ_ANALYSIS_FPS);
     }
-
-    if (srcSr === VIZ_ANALYSIS_SAMPLE_RATE) {
-      return analyzePcmForVisualizer(mono, VIZ_ANALYSIS_SAMPLE_RATE, VIZ_ANALYSIS_FPS);
-    }
-
-    const dstLen = Math.max(1, Math.round((srcLen / srcSr) * VIZ_ANALYSIS_SAMPLE_RATE));
-    const resampled = new Float32Array(dstLen);
-    const ratio = srcSr / VIZ_ANALYSIS_SAMPLE_RATE;
-    for (let i = 0; i < dstLen; i++) {
-      const pos = i * ratio;
-      const idx = Math.floor(pos);
-      const next = Math.min(srcLen - 1, idx + 1);
-      const frac = pos - idx;
-      resampled[i] = mono[idx] * (1 - frac) + mono[next] * frac;
-    }
-    return analyzePcmForVisualizer(resampled, VIZ_ANALYSIS_SAMPLE_RATE, VIZ_ANALYSIS_FPS);
+    const rightSrc = audioBuf.getChannelData(1);
+    const right = resampleChannel(rightSrc, srcSr, VIZ_ANALYSIS_SAMPLE_RATE);
+    return analyzePcmForVisualizer(left, VIZ_ANALYSIS_SAMPLE_RATE, VIZ_ANALYSIS_FPS, right);
   } finally {
     await ctx.close().catch(() => {});
   }

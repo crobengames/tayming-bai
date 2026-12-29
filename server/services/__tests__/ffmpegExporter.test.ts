@@ -24,6 +24,7 @@ import {
   generateGradientPpmBuffer,
   getLyricsGradientSpan,
   getTitleCardGradientSpan,
+  getVisualizerGradientSpan,
   getVisualizerPixelSize,
   resolveExportTargetPath,
   saveExportFileAtomically,
@@ -269,6 +270,26 @@ describe("buildFfmpegArgs", () => {
     });
     expect(size.vw).toBe(1920);
     expect(size.vh).toBe(918);
+
+    // Radial Ring spans gradient tightly across centered circle diameter instead of full box width
+    const radialHorizSpan = getVisualizerGradientSpan(1200, 200, {
+      style: "radial",
+      gradientDirection: "horizontal",
+    });
+    expect(radialHorizSpan).toEqual({ start: 504, end: 696 });
+
+    const radialVertSpan = getVisualizerGradientSpan(200, 800, {
+      style: "radial",
+      gradientDirection: "vertical",
+    });
+    expect(radialVertSpan).toEqual({ start: 304, end: 496 });
+
+    expect(
+      getVisualizerGradientSpan(1200, 200, {
+        style: "bars",
+        gradientDirection: "horizontal",
+      })
+    ).toBeUndefined();
   });
 
   it("composites dual-pass gradient lyrics using alphamerge and overlay", () => {

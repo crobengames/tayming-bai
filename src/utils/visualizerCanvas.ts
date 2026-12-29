@@ -1,20 +1,34 @@
-import type { VisualizerConfig, VisualizerStyle } from "../shared/types";
+import type { VisualizerConfig, VisualizerDetailMode, VisualizerStyle } from "../shared/types";
 import type { VisualizerFrame } from "../shared/visualizerEngine";
-import { renderVisualizerMask } from "../shared/visualizerRenderer";
+import { getRadialRingBounds, renderVisualizerMask } from "../shared/visualizerRenderer";
 
 export function buildVisualizerFillStyle(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  visualizer: Pick<VisualizerConfig, "color" | "colorMode" | "gradientColors" | "gradientDirection">
+  visualizer: Pick<
+    VisualizerConfig,
+    "style" | "color" | "colorMode" | "gradientColors" | "gradientDirection"
+  >
 ): string | CanvasGradient {
   if (visualizer.colorMode !== "gradient" || visualizer.gradientColors.length < 2) {
     return visualizer.color || "#ff6600";
   }
-  const grad =
-    visualizer.gradientDirection === "vertical"
-      ? ctx.createLinearGradient(0, 0, 0, h)
-      : ctx.createLinearGradient(0, 0, w, 0);
+
+  let grad: CanvasGradient;
+  if (visualizer.style === "radial") {
+    const { cx, cy, maxR } = getRadialRingBounds(w, h);
+    grad =
+      visualizer.gradientDirection === "vertical"
+        ? ctx.createLinearGradient(0, cy - maxR, 0, cy + maxR)
+        : ctx.createLinearGradient(cx - maxR, 0, cx + maxR, 0);
+  } else {
+    grad =
+      visualizer.gradientDirection === "vertical"
+        ? ctx.createLinearGradient(0, 0, 0, h)
+        : ctx.createLinearGradient(0, 0, w, 0);
+  }
+
   const stops = visualizer.gradientColors.slice(0, 8);
   const last = stops.length - 1;
   for (let i = 0; i < stops.length; i++) {
@@ -46,7 +60,6 @@ export function ensureVisualizerMaskSurface(
   const mask = new Uint8Array(width * height);
   const imageData = ctx.createImageData(width, height);
   const data = imageData.data;
-  // Pre-fill RGB to white (255, 255, 255) once; each frame only writes the alpha channel
   for (let i = 0; i < data.length; i += 4) {
     data[i] = 255;
     data[i + 1] = 255;
@@ -65,13 +78,14 @@ export function drawVisualizerMaskToCanvas(params: {
   ctx: CanvasRenderingContext2D;
   surface: VisualizerMaskSurface;
   style: VisualizerStyle;
+  detailMode?: VisualizerDetailMode;
   fillStyle: string | CanvasGradient;
   frame: VisualizerFrame;
 }): void {
-  const { ctx, surface, style, fillStyle, frame } = params;
+  const { ctx, surface, style, detailMode = "smooth", fillStyle, frame } = params;
   const { width, height, mask, imageData } = surface;
 
-  renderVisualizerMask(mask, width, height, style, frame);
+  renderVisualizerMask(mask, width, height, style, frame, detailMode);
 
   const rgba = imageData.data;
   const totalPixels = width * height;
