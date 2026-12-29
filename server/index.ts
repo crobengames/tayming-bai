@@ -332,55 +332,6 @@ app.post("/api/lyrics/jobs/:jobId/cancel", (req, res) => {
   res.json({ cancelled: true });
 });
 
-async function handleLyricsRequest(req: express.Request, res: express.Response, mode: "generate" | "align") {
-  try {
-    const {
-      audioAssetId,
-      languageCode = "ceb",
-      customLanguage = "",
-      model,
-      pastedLyrics,
-      speed,
-      enableFallback = true,
-    } = req.body ?? {};
-
-    const asset = getAsset(audioAssetId);
-    if (!asset || asset.kind !== "audio") {
-      res.status(400).json({ error: "Please upload an audio file first." });
-      return;
-    }
-
-    if (mode === "align" && (!pastedLyrics || !String(pastedLyrics).trim())) {
-      res.status(400).json({ error: "Please paste lyrics to align before running alignment." });
-      return;
-    }
-
-    const { languageLabel, languageBcp47 } = resolveLanguageInfo(languageCode, customLanguage);
-    const apiKey = typeof req.headers["x-gemini-api-key"] === "string"
-      ? req.headers["x-gemini-api-key"]
-      : undefined;
-
-    const result = await generateOrAlignLyrics({
-      asset,
-      languageLabel,
-      languageBcp47,
-      apiKey,
-      model,
-      pastedLyrics: mode === "align" ? String(pastedLyrics) : undefined,
-      speed: resolveSpeed(speed),
-      enableFallback: enableFallback !== false,
-    });
-
-    res.json(result);
-  } catch (err) {
-    const message = (err as Error).message || "Failed to process lyrics with Gemini.";
-    res.status(500).json({ error: message });
-  }
-}
-
-app.post("/api/lyrics/generate", (req, res) => handleLyricsRequest(req, res, "generate"));
-app.post("/api/lyrics/align", (req, res) => handleLyricsRequest(req, res, "align"));
-
 app.get("/api/projects", (_req, res) => {
   try {
     res.json({

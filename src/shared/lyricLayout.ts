@@ -166,10 +166,6 @@ export function wrapLyricText(text: string, maxCharsPerLine: number): string[] {
   return out;
 }
 
-export function wrapLyricTextString(text: string, maxCharsPerLine: number): string {
-  return wrapLyricText(text, maxCharsPerLine).join("\n");
-}
-
 /**
  * Vertical height of a multi-line lyric block in units of activeFontSize.
  */
