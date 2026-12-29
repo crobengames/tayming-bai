@@ -25,29 +25,48 @@ export type TextAlign = "left" | "center" | "right";
 export type AlignmentSpeed = "fast" | "balanced" | "accurate";
 export type VisualizerStyle =
   | "bars"
+  | "mirror-bars"
   | "wave"
   | "line"
-  | "ribbon"
-  | "oscilloscope"
-  | "mirror-bars"
   | "spectrum-area"
+  | "mirror-spectrum"
   | "led-bars"
+  | "mirror-led-bars"
   | "radial";
+
+export type VisualizerDetailMode = "smooth" | "detailed";
 
 export const VISUALIZER_STYLE_OPTIONS: ReadonlyArray<{
   id: VisualizerStyle;
   label: string;
   description: string;
 }> = [
-  { id: "bars", label: "Bars", description: "Classic 48-band vertical frequency bars" },
-  { id: "wave", label: "Wave", description: "Discrete mirrored waveform columns" },
-  { id: "line", label: "Smooth Line", description: "Thick flowing audio curve" },
-  { id: "ribbon", label: "Wave Ribbon", description: "Filled symmetric ribbon with bright edges" },
-  { id: "oscilloscope", label: "Oscilloscope", description: "Raw high-frequency spiky audio trace" },
+  { id: "bars", label: "Bars", description: "Vertical frequency bars / stepped EQ spectrum" },
   { id: "mirror-bars", label: "Mirror Bars", description: "Symmetric mirrored frequency bars" },
-  { id: "spectrum-area", label: "Spectrum", description: "Smooth filled mountain frequency curve" },
-  { id: "led-bars", label: "LED Bars", description: "Segmented retro bars with falling peak caps" },
+  { id: "wave", label: "Wave", description: "Mirrored waveform columns / stereo wave ribbon" },
+  { id: "line", label: "Line", description: "Smooth flowing curve / stereo oscilloscope trace" },
+  { id: "spectrum-area", label: "Spectrum", description: "Filled frequency mountain curve" },
+  { id: "mirror-spectrum", label: "Mirror Spec", description: "Symmetric mirrored frequency mountain" },
+  { id: "led-bars", label: "LED Bars", description: "Segmented retro LED bars with peak caps" },
+  { id: "mirror-led-bars", label: "Mirror LED", description: "Mirrored segmented LED bars with peak caps" },
   { id: "radial", label: "Radial Ring", description: "Circular spectrum bars around a ring" },
+] as const;
+
+export const VISUALIZER_DETAIL_OPTIONS: ReadonlyArray<{
+  id: VisualizerDetailMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: "smooth",
+    label: "Smooth",
+    description: "Clean stylized look (discrete bars, wave columns, smooth curve)",
+  },
+  {
+    id: "detailed",
+    label: "Detailed",
+    description: "High-detail stereo & raw FFT look (stepped EQ, translucent ribbon, twin-wire trace)",
+  },
 ] as const;
 
 const VALID_VISUALIZER_STYLES = new Set<VisualizerStyle>(
@@ -228,6 +247,7 @@ export interface LyricsStyleConfig {
 export interface VisualizerConfig {
   enabled: boolean;
   style: VisualizerStyle;
+  detailMode?: VisualizerDetailMode;
   x: number; // normalized 0..1 (center anchor)
   y: number; // normalized 0..1 (center anchor)
   widthPct: number; // 0.2..1 fraction of video width
@@ -621,6 +641,7 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
 export const DEFAULT_VISUALIZER_CONFIG: VisualizerConfig = {
   enabled: true,
   style: "bars",
+  detailMode: "smooth",
   x: 0.5,
   y: 0.88,
   widthPct: 0.65,
@@ -831,15 +852,28 @@ export function normalizeVisualizerConfig(
   raw?: Partial<VisualizerConfig> | null
 ): VisualizerConfig {
   const src = raw ?? {};
-  const style: VisualizerStyle =
-    typeof src.style === "string" && VALID_VISUALIZER_STYLES.has(src.style as VisualizerStyle)
-      ? (src.style as VisualizerStyle)
-      : DEFAULT_VISUALIZER_CONFIG.style;
+  const rawStyle = src.style as string | undefined;
+  let style: VisualizerStyle = DEFAULT_VISUALIZER_CONFIG.style;
+  let detailMode: VisualizerDetailMode =
+    src.detailMode === "detailed" ? "detailed" : "smooth";
+
+  // Seamless migration for any saved projects/presets using intermediate style IDs
+  if (rawStyle === "ribbon") {
+    style = "wave";
+    detailMode = "detailed";
+  } else if (rawStyle === "oscilloscope") {
+    style = "line";
+    detailMode = "detailed";
+  } else if (typeof rawStyle === "string" && VALID_VISUALIZER_STYLES.has(rawStyle as VisualizerStyle)) {
+    style = rawStyle as VisualizerStyle;
+  }
+
   return {
     ...DEFAULT_VISUALIZER_CONFIG,
     ...src,
     enabled: Boolean(src.enabled ?? DEFAULT_VISUALIZER_CONFIG.enabled),
     style,
+    detailMode,
     x: clampNumber(src.x ?? DEFAULT_VISUALIZER_CONFIG.x, 0, 1, DEFAULT_VISUALIZER_CONFIG.x),
     y: clampNumber(src.y ?? DEFAULT_VISUALIZER_CONFIG.y, 0, 1, DEFAULT_VISUALIZER_CONFIG.y),
     widthPct: clampNumber(
