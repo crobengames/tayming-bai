@@ -12,6 +12,7 @@ import {
   parseHexRgb,
   type AspectRatio,
   type BackgroundConfig,
+  type ExportFadeMode,
   type LogoConfig,
   type LyricCue,
   type LyricsStyleConfig,
@@ -21,10 +22,14 @@ import {
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
 import {
   applyOffset,
+  computeFadeGainAtTime,
   findActiveCueIndex,
   findDisplayContextIndex,
+  resolveExportFadeConfig,
+  resolveExportTrimRange,
 } from "../shared/subtitles";
 import { WaveformSeekBar } from "./WaveformSeekBar";
+import type { FadeConfigPatch } from "./FadeControls";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
@@ -54,6 +59,12 @@ interface PreviewCanvasProps {
   offsetMs: number;
   exportTrimStartSec?: number;
   exportTrimEndSec?: number;
+  trimFadeEdges?: boolean;
+  fadeInEnabled?: boolean;
+  fadeInSec?: number;
+  fadeOutEnabled?: boolean;
+  fadeOutSec?: number;
+  fadeMode?: ExportFadeMode;
   aspectRatio: AspectRatio;
   currentTime: number;
   duration: number;
@@ -64,6 +75,8 @@ interface PreviewCanvasProps {
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
   onScrubEnd?: (sec: number) => void;
+  onChangeTrimRange?: (patch: { trimStartSec?: number; trimEndSec?: number }) => void;
+  onChangeFade?: (patch: FadeConfigPatch) => void;
   onChangeVolume: (vol: number) => void;
   onToggleMute: () => void;
   onChangeOffset: (offsetMs: number) => void;
@@ -120,6 +133,12 @@ export function PreviewCanvas({
   offsetMs,
   exportTrimStartSec,
   exportTrimEndSec,
+  trimFadeEdges,
+  fadeInEnabled,
+  fadeInSec,
+  fadeOutEnabled,
+  fadeOutSec,
+  fadeMode,
   aspectRatio,
   currentTime,
   duration,
@@ -130,6 +149,8 @@ export function PreviewCanvas({
   onSeek,
   onScrubStart,
   onScrubEnd,
+  onChangeTrimRange,
+  onChangeFade,
   onChangeVolume,
   onToggleMute,
   onChangeOffset,
@@ -678,6 +699,28 @@ export function PreviewCanvas({
   const isVisualizerVisible = Boolean(visualizer.enabled);
   const isLyricsVisible = style.enabled !== false;
 
+  const exportTrimRange = resolveExportTrimRange({
+    trimStartSec: exportTrimStartSec,
+    trimEndSec: exportTrimEndSec,
+    totalDurationSec: duration,
+  });
+  const liveFadeConfig = resolveExportFadeConfig({
+    exportConfig: {
+      trimFadeEdges,
+      fadeInEnabled,
+      fadeInSec,
+      fadeOutEnabled,
+      fadeOutSec,
+      fadeMode,
+    },
+    trimRange: exportTrimRange,
+  });
+  const { videoAlpha: liveVideoAlpha } = computeFadeGainAtTime({
+    timeSec: currentTime,
+    trimRange: exportTrimRange,
+    fade: liveFadeConfig,
+  });
+
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
       {/* Canvas viewport */}
@@ -1009,6 +1052,15 @@ export function PreviewCanvas({
             )
           ))}
 
+          {/* Live Video Fade In / Fade Out Overlay (when fadeMode === "audio-video") */}
+          {audioAsset && liveFadeConfig.fadeVideo && liveVideoAlpha < 0.999 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-10 bg-black"
+              style={{ opacity: Math.max(0, Math.min(1, 1 - liveVideoAlpha)) }}
+            />
+          )}
+
           {/* 9:16 Vertical Safe Area Overlay (preview-only — never exported) */}
           {aspectRatio === "9:16" &&
             (showSafeArea || snapYTarget === "safe-top" || snapYTarget === "safe-bottom") && (
@@ -1065,7 +1117,7 @@ export function PreviewCanvas({
 
       {/* Transport & Global Offset Bar */}
       <div className="border-t border-[#434343] bg-[#202020] px-4 py-3">
-        {/* Zoomable Waveform Seek Bar */}
+        {/* Zoomable Waveform Seek Bar with Draggable Trim & Fade Handles */}
         <WaveformSeekBar
           audioAsset={audioAsset}
           peaks={waveformPeaks}
@@ -1077,9 +1129,19 @@ export function PreviewCanvas({
           isPlaying={isPlaying}
           exportTrimStartSec={exportTrimStartSec}
           exportTrimEndSec={exportTrimEndSec}
+          trimFadeEdges={trimFadeEdges}
+          fadeInEnabled={fadeInEnabled}
+          fadeInSec={fadeInSec}
+          fadeOutEnabled={fadeOutEnabled}
+          fadeOutSec={fadeOutSec}
+          fadeMode={fadeMode}
           onSeek={onSeek}
           onScrubStart={onScrubStart}
           onScrubEnd={onScrubEnd}
+          onChangeTrimRange={onChangeTrimRange}
+          onChangeFade={onChangeFade}
+          onEditDragStart={onDragStart}
+          onEditDragEnd={onDragEnd}
         />
 
         {/* Controls row */}
@@ -1098,9 +1160,9 @@ export function PreviewCanvas({
             <button
               type="button"
               disabled={!audioAsset}
-              onClick={() => onSeek(0)}
+              onClick={() => onSeek(exportTrimRange.isTrimmed ? exportTrimRange.startSec : 0)}
               className="flex h-8 w-8 items-center justify-center rounded border border-[#434343] bg-[#2c2c2c] text-neutral-300 hover:text-white disabled:opacity-40"
-              title="Restart"
+              title={exportTrimRange.isTrimmed ? "Restart at Trim Start" : "Restart"}
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>

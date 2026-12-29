@@ -40,7 +40,13 @@ import {
   type AspectViewsSnapshotMap,
 } from "./shared/aspectViews";
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "./shared/presets";
-import { parseLrc, parseSrt, resolveExportTrimRange } from "./shared/subtitles";
+import {
+  computeFadeGainAtTime,
+  parseLrc,
+  parseSrt,
+  resolveExportFadeConfig,
+  resolveExportTrimRange,
+} from "./shared/subtitles";
 import {
   DEFAULT_DRAFT,
   hasSavedDraft,
@@ -293,6 +299,8 @@ const EXPORT_CONTINUOUS_KEYS = new Set([
   "year",
   "trimStartSec",
   "trimEndSec",
+  "fadeInSec",
+  "fadeOutSec",
 ]);
 
 function getPatchCoalesceKey(
@@ -756,13 +764,53 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [saveSuccessNotice]);
 
-  // Sync volume & mute to audio element
+  // Active trim & fade config for snappy 60fps live preview parity
+  const activeTrimRange = useMemo(
+    () =>
+      resolveExportTrimRange({
+        trimStartSec: exportConfig.trimStartSec,
+        trimEndSec: exportConfig.trimEndSec,
+        totalDurationSec: duration,
+      }),
+    [exportConfig.trimStartSec, exportConfig.trimEndSec, duration]
+  );
+
+  const activeFadeConfig = useMemo(
+    () =>
+      resolveExportFadeConfig({
+        exportConfig,
+        trimRange: activeTrimRange,
+      }),
+    [exportConfig, activeTrimRange]
+  );
+
+  const livePlaybackRef = useRef({
+    volume,
+    isMuted,
+    trimRange: activeTrimRange,
+    fadeConfig: activeFadeConfig,
+  });
+  livePlaybackRef.current = {
+    volume,
+    isMuted,
+    trimRange: activeTrimRange,
+    fadeConfig: activeFadeConfig,
+  };
+
+  const applyLiveAudioGain = (el: HTMLAudioElement | null, timeSec: number) => {
+    if (!el) return;
+    const { volume: baseVol, isMuted: muted, trimRange, fadeConfig } = livePlaybackRef.current;
+    const { audioGain } = computeFadeGainAtTime({ timeSec, trimRange, fade: fadeConfig });
+    el.muted = muted;
+    el.volume = Math.max(0, Math.min(1, baseVol * audioGain));
+  };
+
+  // Sync volume, mute, and live fade gain to audio element immediately
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
-    el.volume = volume;
-    el.muted = isMuted;
-  }, [volume, isMuted]);
+    applyLiveAudioGain(el, el.currentTime);
+  }, [volume, isMuted, activeTrimRange, activeFadeConfig]);
 
   // Keyboard shortcuts: Ctrl+S save, Ctrl+Z/Y/Shift+Z undo/redo, Space play/pause, arrows seek/volume
   useEffect(() => {
@@ -849,22 +897,26 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  // Smooth rAF time update during playback (skipped while scrubbing or mid-seek)
+  // Smooth 60fps rAF time + live audio fade gain update during playback (respects trim bounds)
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
     const tick = () => {
       const el = audioRef.current;
       if (el && !isScrubbingRef.current && !el.seeking) {
-        const clipEnd = clipPreviewEndRef.current;
-        if (clipEnd !== null && el.currentTime >= clipEnd) {
+        const { trimRange } = livePlaybackRef.current;
+        const stopAtSec =
+          clipPreviewEndRef.current ?? (trimRange.isTrimmed ? trimRange.endSec : null);
+        if (stopAtSec !== null && el.currentTime >= stopAtSec) {
           el.pause();
-          el.currentTime = clipEnd;
-          setCurrentTime(clipEnd);
+          el.currentTime = stopAtSec;
+          setCurrentTime(stopAtSec);
+          applyLiveAudioGain(el, stopAtSec);
           clipPreviewEndRef.current = null;
           setIsPreviewingClip(false);
           return;
         }
+        applyLiveAudioGain(el, el.currentTime);
         setCurrentTime(el.currentTime);
       }
       rafId = requestAnimationFrame(tick);
@@ -1186,6 +1238,16 @@ export default function App() {
     setIsPreviewingClip(false);
     if (el.paused) {
       ensureAudioAnalyser();
+      const { trimRange } = livePlaybackRef.current;
+      if (
+        trimRange.isTrimmed &&
+        (el.currentTime < trimRange.startSec - 0.02 ||
+          el.currentTime >= trimRange.endSec - 0.05)
+      ) {
+        el.currentTime = trimRange.startSec;
+        setCurrentTime(trimRange.startSec);
+      }
+      applyLiveAudioGain(el, el.currentTime);
       el.play().catch((err) => setToastError((err as Error).message));
     } else {
       el.pause();
@@ -1211,6 +1273,7 @@ export default function App() {
     ensureAudioAnalyser();
     el.currentTime = range.startSec;
     setCurrentTime(range.startSec);
+    applyLiveAudioGain(el, range.startSec);
     clipPreviewEndRef.current = range.endSec;
     setIsPreviewingClip(true);
     el.play().catch((err) => {
@@ -1702,6 +1765,7 @@ export default function App() {
     setCurrentTime(clamped);
     if (el) {
       el.currentTime = clamped;
+      applyLiveAudioGain(el, clamped);
     }
   };
 
@@ -2353,15 +2417,19 @@ export default function App() {
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
           if (!isScrubbingRef.current && !el.seeking) {
-            const clipEnd = clipPreviewEndRef.current;
-            if (clipEnd !== null && el.currentTime >= clipEnd) {
+            const { trimRange } = livePlaybackRef.current;
+            const stopAtSec =
+              clipPreviewEndRef.current ?? (trimRange.isTrimmed ? trimRange.endSec : null);
+            if (stopAtSec !== null && el.currentTime >= stopAtSec) {
               el.pause();
-              el.currentTime = clipEnd;
-              setCurrentTime(clipEnd);
+              el.currentTime = stopAtSec;
+              setCurrentTime(stopAtSec);
+              applyLiveAudioGain(el, stopAtSec);
               clipPreviewEndRef.current = null;
               setIsPreviewingClip(false);
               return;
             }
+            applyLiveAudioGain(el, el.currentTime);
             setCurrentTime(el.currentTime);
           }
         }}
@@ -2610,6 +2678,12 @@ export default function App() {
           offsetMs={exportConfig.offsetMs}
           exportTrimStartSec={exportConfig.trimStartSec}
           exportTrimEndSec={exportConfig.trimEndSec}
+          trimFadeEdges={exportConfig.trimFadeEdges}
+          fadeInEnabled={exportConfig.fadeInEnabled}
+          fadeInSec={exportConfig.fadeInSec}
+          fadeOutEnabled={exportConfig.fadeOutEnabled}
+          fadeOutSec={exportConfig.fadeOutSec}
+          fadeMode={exportConfig.fadeMode}
           aspectRatio={exportConfig.aspectRatio}
           currentTime={currentTime}
           duration={duration}
@@ -2620,6 +2694,28 @@ export default function App() {
           onSeek={handleSeek}
           onScrubStart={handleScrubStart}
           onScrubEnd={handleScrubEnd}
+          onChangeTrimRange={(patch) => {
+            setPendingOverwrite(null);
+            clipPreviewEndRef.current = null;
+            setIsPreviewingClip(false);
+            commitEditor(
+              (prev) => ({
+                ...prev,
+                exportConfig: patchExportConfig(prev.exportConfig, patch),
+              }),
+              { coalesceKey: getPatchCoalesceKey("export", patch, EXPORT_CONTINUOUS_KEYS) }
+            );
+          }}
+          onChangeFade={(patch) => {
+            setPendingOverwrite(null);
+            commitEditor(
+              (prev) => ({
+                ...prev,
+                exportConfig: patchExportConfig(prev.exportConfig, patch),
+              }),
+              { coalesceKey: getPatchCoalesceKey("export", patch, EXPORT_CONTINUOUS_KEYS) }
+            );
+          }}
           onChangeVolume={(v) => {
             setVolume(v);
             if (v > 0 && isMuted) setIsMuted(false);

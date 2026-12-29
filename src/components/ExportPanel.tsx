@@ -321,10 +321,15 @@ export function ExportPanel({
         trimStartSec={exportConfig.trimStartSec}
         trimEndSec={exportConfig.trimEndSec}
         trimFadeEdges={Boolean(exportConfig.trimFadeEdges)}
+        fadeInEnabled={Boolean(exportConfig.fadeInEnabled)}
+        fadeInSec={exportConfig.fadeInSec}
+        fadeOutEnabled={Boolean(exportConfig.fadeOutEnabled)}
+        fadeOutSec={exportConfig.fadeOutSec}
+        fadeMode={exportConfig.fadeMode}
         isPreviewingClip={isPreviewingClip}
         disabled={isRunning || !hasAudio}
         onChangeRange={(patch) => onChangeExport(patch)}
-        onChangeFadeEdges={(trimFadeEdges) => onChangeExport({ trimFadeEdges })}
+        onChangeFade={(patch) => onChangeExport(patch)}
         onTogglePreviewClip={onTogglePreviewClip}
       />
 

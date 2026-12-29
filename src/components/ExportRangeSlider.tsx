@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { Lock, Play, RotateCcw, Scissors, Square, Unlock } from "lucide-react";
 import {
+  DEFAULT_FADE_DURATION_SEC,
+  type ExportFadeMode,
+} from "../shared/types";
+import {
   DEFAULT_CUSTOM_EXPORT_LENGTH_SEC,
   MIN_EXPORT_CLIP_SEC,
   computeWindowRangeFromStart,
   formatTimestamp,
   parseTimestamp,
+  resolveExportFadeConfig,
   resolveExportTrimRange,
 } from "../shared/subtitles";
 import { snapTimeToTarget, snapWindowToTarget } from "../shared/waveform";
 import { WaveformCanvas } from "./WaveformCanvas";
+import { WaveformFadeOverlay } from "./WaveformFadeOverlay";
+import { FadeControls, type FadeConfigPatch } from "./FadeControls";
 
 const PLAYHEAD_SNAP_THRESHOLD_PX = 8;
 
@@ -118,11 +125,16 @@ export interface ExportRangeSliderProps {
   isWaveformLoading?: boolean;
   trimStartSec?: number;
   trimEndSec?: number;
-  trimFadeEdges: boolean;
+  trimFadeEdges?: boolean;
+  fadeInEnabled?: boolean;
+  fadeInSec?: number;
+  fadeOutEnabled?: boolean;
+  fadeOutSec?: number;
+  fadeMode?: ExportFadeMode;
   isPreviewingClip: boolean;
   disabled?: boolean;
   onChangeRange: (patch: { trimStartSec?: number; trimEndSec?: number }) => void;
-  onChangeFadeEdges: (enabled: boolean) => void;
+  onChangeFade: (patch: FadeConfigPatch) => void;
   onTogglePreviewClip: () => void;
 }
 
@@ -135,11 +147,16 @@ export function ExportRangeSlider({
   isWaveformLoading = false,
   trimStartSec,
   trimEndSec,
-  trimFadeEdges,
+  trimFadeEdges = false,
+  fadeInEnabled = false,
+  fadeInSec = DEFAULT_FADE_DURATION_SEC,
+  fadeOutEnabled = false,
+  fadeOutSec = DEFAULT_FADE_DURATION_SEC,
+  fadeMode = "audio",
   isPreviewingClip,
   disabled = false,
   onChangeRange,
-  onChangeFadeEdges,
+  onChangeFade,
   onTogglePreviewClip,
 }: ExportRangeSliderProps) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -366,6 +383,23 @@ export function ExportRangeSlider({
 
   const startPct = hasDuration ? (range.startSec / range.fullDurationSec) * 100 : 0;
   const endPct = hasDuration ? (range.endSec / range.fullDurationSec) * 100 : 100;
+  const fadeConfig = resolveExportFadeConfig({
+    exportConfig: {
+      trimFadeEdges,
+      fadeInEnabled,
+      fadeInSec,
+      fadeOutEnabled,
+      fadeOutSec,
+      fadeMode,
+    },
+    trimRange: range,
+  });
+  const fadeInEndPct = hasDuration
+    ? ((range.startSec + fadeConfig.fadeInSec) / range.fullDurationSec) * 100
+    : 0;
+  const fadeOutStartPct = hasDuration
+    ? ((range.endSec - fadeConfig.fadeOutSec) / range.fullDurationSec) * 100
+    : 100;
   const playheadPct = hasDuration
     ? Math.max(0, Math.min(100, (currentTime / range.fullDurationSec) * 100))
     : 0;
@@ -440,6 +474,18 @@ export function ExportRangeSlider({
               trimEndRatio={endPct / 100}
               isTrimmed={range.isTrimmed}
             />
+
+            {/* Diagonal Fade In & Fade Out Ramp Overlay */}
+            {fadeConfig.hasAnyFade && (
+              <WaveformFadeOverlay
+                trimStartPct={startPct}
+                trimEndPct={endPct}
+                fadeInEndPct={fadeInEndPct}
+                fadeOutStartPct={fadeOutStartPct}
+                hasFadeIn={fadeConfig.fadeInSec > 0}
+                hasFadeOut={fadeConfig.fadeOutSec > 0}
+              />
+            )}
 
             {/* Dimmed outside-clip shading */}
             {range.isTrimmed && startPct > 0 && (
@@ -642,14 +688,27 @@ export function ExportRangeSlider({
             </div>
           </div>
 
-          {/* Preview Clip & Optional Edge Fade (shown when custom range is active) */}
-          {range.isTrimmed && (
-            <div className="flex items-center justify-between gap-2 border-t border-[#323232] pt-2">
+          {/* Independent Fade In / Fade Out Controls (works on full-length & trimmed tracks) */}
+          <div className="space-y-2 border-t border-[#323232] pt-2">
+            <FadeControls
+              fadeInEnabled={fadeConfig.fadeInSec > 0 && (fadeInEnabled || Boolean(trimFadeEdges))}
+              fadeInSec={fadeConfig.fadeInSec > 0 ? fadeConfig.fadeInSec : fadeInSec}
+              fadeOutEnabled={
+                fadeConfig.fadeOutSec > 0 && (fadeOutEnabled || Boolean(trimFadeEdges))
+              }
+              fadeOutSec={fadeConfig.fadeOutSec > 0 ? fadeConfig.fadeOutSec : fadeOutSec}
+              fadeMode={fadeMode}
+              maxFadeSec={range.clipDurationSec}
+              disabled={disabled}
+              onChangeFade={onChangeFade}
+            />
+
+            {range.isTrimmed && (
               <button
                 type="button"
                 disabled={disabled}
                 onClick={onTogglePreviewClip}
-                className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                className={`flex w-full items-center justify-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
                   isPreviewingClip
                     ? "border-[#FF6600] bg-[#FF6600]/20 text-amber-100 hover:bg-[#FF6600]/30"
                     : "border-[#434343] bg-[#262626] text-neutral-200 hover:border-[#FF6600] hover:text-white"
@@ -668,22 +727,8 @@ export function ExportRangeSlider({
                   </>
                 )}
               </button>
-
-              <label
-                className="flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-300"
-                title="Apply a subtle 0.4s audio fade-in/fade-out at trimmed edges"
-              >
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={trimFadeEdges}
-                  onChange={(e) => onChangeFadeEdges(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[#FF6600]"
-                />
-                <span>Fade edges</span>
-              </label>
-            </div>
-          )}
+            )}
+          </div>
         </>
       )}
     </section>
