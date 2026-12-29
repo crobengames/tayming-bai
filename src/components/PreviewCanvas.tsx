@@ -69,6 +69,8 @@ interface PreviewCanvasProps {
   onChangeLogoPos: (x: number, y: number) => void;
   onChangeLyricsPos: (x: number, y: number) => void;
   onChangeVisualizerPos: (x: number, y: number) => void;
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
   onToggleBgVisible: () => void;
   onToggleLogoVisible: () => void;
   onToggleVisualizerVisible: () => void;
@@ -131,6 +133,8 @@ export function PreviewCanvas({
   onChangeLogoPos,
   onChangeLyricsPos,
   onChangeVisualizerPos,
+  onDragStart,
+  onDragEnd,
   onToggleBgVisible,
   onToggleLogoVisible,
   onToggleVisualizerVisible,
@@ -540,6 +544,7 @@ export function PreviewCanvas({
           ? { x: visualizer.x, y: visualizer.y }
           : { x: style.x, y: style.y };
     dragStartOffset.current = { dx: pointerX - current.x, dy: pointerY - current.y };
+    onDragStart?.();
     setDragTarget(target);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -589,6 +594,9 @@ export function PreviewCanvas({
   };
 
   const handlePointerUp = () => {
+    if (dragTarget) {
+      onDragEnd?.();
+    }
     setDragTarget(null);
     setSnapX(false);
     setSnapYTarget(null);

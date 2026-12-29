@@ -36,6 +36,7 @@ interface StylePanelProps {
   aspectRatio: AspectRatio;
   onChangeStyle: (patch: Partial<LyricsStyleConfig>) => void;
   onChangeVisualizer: (patch: Partial<VisualizerConfig>) => void;
+  onResetStyleAndVisualizer: () => void;
 }
 
 const GRADIENT_PRESETS: Array<{ label: string; colors: string[] }> = [
@@ -305,6 +306,7 @@ export function StylePanel({
   aspectRatio,
   onChangeStyle,
   onChangeVisualizer,
+  onResetStyleAndVisualizer,
 }: StylePanelProps) {
   const showInactiveControls = style.displayMode !== "single";
   const lyricsVisible = style.enabled !== false;
@@ -768,10 +770,7 @@ export function StylePanel({
       {/* Reset */}
       <button
         type="button"
-        onClick={() => {
-          onChangeStyle(DEFAULT_LYRICS_STYLE);
-          onChangeVisualizer(DEFAULT_VISUALIZER_CONFIG);
-        }}
+        onClick={onResetStyleAndVisualizer}
         className="flex w-full items-center justify-center gap-1.5 rounded border border-[#434343] bg-[#1c1c1c] py-2 text-[11px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
       >
         <RotateCcw className="h-3 w-3" />

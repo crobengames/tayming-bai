@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Film, FolderOpen, ListMusic, Loader2, Palette, Save, Settings } from "lucide-react";
+import { Film, FolderOpen, ListMusic, Loader2, Palette, Redo2, Save, Settings, Undo2 } from "lucide-react";
 import {
   getCurrentYearString,
   stripMp4Extension,
@@ -25,6 +25,7 @@ import {
   useClientSettings,
   useDebouncedDraftSave,
 } from "./hooks/useProjectDraft";
+import { useEditorHistory } from "./hooks/useEditorHistory";
 import { MediaPanel } from "./components/MediaPanel";
 import { PreviewCanvas } from "./components/PreviewCanvas";
 import { CueEditor } from "./components/CueEditor";
@@ -96,6 +97,95 @@ function patchExportConfig(prev: ExportConfig, patch: Partial<ExportConfig>): Ex
   return next;
 }
 
+const BG_CONTINUOUS_KEYS = new Set([
+  "color",
+  "dimOpacity",
+  "overlayColor",
+  "overlayOpacity",
+  "vignetteSoftness",
+  "effectIntensity",
+  "effectColor",
+  "effectSecondaryColor",
+  "hueDegrees",
+  "mosaicSize",
+  "tileCount",
+  "posterizeLevels",
+  "scale",
+  "offsetX",
+  "offsetY",
+  "rotation",
+]);
+
+const LOGO_CONTINUOUS_KEYS = new Set(["x", "y", "widthPct", "opacity"]);
+
+const STYLE_CONTINUOUS_KEYS = new Set([
+  "transitionMs",
+  "fadeMs",
+  "inactiveOpacity",
+  "x",
+  "y",
+  "maxWidthPct",
+  "fontSizePx",
+  "textColor",
+  "textGradientColors",
+  "outlineColor",
+  "outlineWidth",
+  "shadowColor",
+  "shadowDepth",
+  "boxColor",
+  "boxOpacity",
+]);
+
+const VIZ_CONTINUOUS_KEYS = new Set([
+  "x",
+  "y",
+  "widthPct",
+  "heightPct",
+  "color",
+  "gradientColors",
+  "opacity",
+]);
+
+const EXPORT_CONTINUOUS_KEYS = new Set([
+  "offsetMs",
+  "outputName",
+  "artist",
+  "title",
+  "year",
+  "trimStartSec",
+  "trimEndSec",
+]);
+
+function getPatchCoalesceKey(
+  scope: string,
+  patch: Record<string, unknown>,
+  continuousKeys: ReadonlySet<string>
+): string | undefined {
+  const keys = Object.keys(patch);
+  if (keys.length === 0) return undefined;
+  if (keys.every((k) => continuousKeys.has(k))) {
+    return `${scope}:${keys.sort().join(",")}`;
+  }
+  return undefined;
+}
+
+function getCuesCoalesceKey(prevCues: LyricCue[], nextCues: LyricCue[]): string | undefined {
+  if (prevCues.length !== nextCues.length) return undefined;
+  let changedTextCueId: string | null = null;
+  for (let i = 0; i < prevCues.length; i++) {
+    const a = prevCues[i];
+    const b = nextCues[i];
+    if (a.id !== b.id || a.startSec !== b.startSec || a.endSec !== b.endSec) {
+      return undefined;
+    }
+    if (a.text !== b.text) {
+      if (changedTextCueId !== null) return undefined;
+      changedTextCueId = a.id;
+    }
+  }
+  return changedTextCueId ? `cue-text:${changedTextCueId}` : undefined;
+}
+
 export default function App() {
   const initialDraft = useMemo(() => loadInitialDraft(), []);
 
@@ -108,19 +198,46 @@ export default function App() {
   const { settings, setSettings } = useClientSettings(serverConfig.defaultModel);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const [audioAsset, setAudioAsset] = useState<MediaAsset | null>(null);
-  const [bgAsset, setBgAsset] = useState<MediaAsset | null>(null);
-  const [logoAsset, setLogoAsset] = useState<MediaAsset | null>(null);
+  const {
+    present: editor,
+    canUndo,
+    canRedo,
+    commit: commitEditor,
+    undo: handleUndo,
+    redo: handleRedo,
+    reset: resetEditorHistory,
+    replacePresent: replaceEditorPresent,
+    beginTransaction: beginHistoryTransaction,
+    endTransaction: endHistoryTransaction,
+  } = useEditorHistory({
+    audioAsset: null,
+    bgAsset: null,
+    logoAsset: null,
+    cues: initialDraft.cues,
+    pastedLyrics: initialDraft.pastedLyrics,
+    languageCode: initialDraft.languageCode,
+    customLanguage: initialDraft.customLanguage,
+    background: initialDraft.background,
+    logo: initialDraft.logo,
+    style: initialDraft.style,
+    visualizer: initialDraft.visualizer,
+    exportConfig: initialDraft.exportConfig,
+  });
 
-  const [cues, setCues] = useState<LyricCue[]>(initialDraft.cues);
-  const [pastedLyrics, setPastedLyrics] = useState(initialDraft.pastedLyrics);
-  const [languageCode, setLanguageCode] = useState(initialDraft.languageCode);
-  const [customLanguage, setCustomLanguage] = useState(initialDraft.customLanguage);
-  const [background, setBackground] = useState<BackgroundConfig>(initialDraft.background);
-  const [logo, setLogo] = useState<LogoConfig>(initialDraft.logo);
-  const [style, setStyle] = useState<LyricsStyleConfig>(initialDraft.style);
-  const [visualizer, setVisualizer] = useState<VisualizerConfig>(initialDraft.visualizer);
-  const [exportConfig, setExportConfig] = useState<ExportConfig>(initialDraft.exportConfig);
+  const {
+    audioAsset,
+    bgAsset,
+    logoAsset,
+    cues,
+    pastedLyrics,
+    languageCode,
+    customLanguage,
+    background,
+    logo,
+    style,
+    visualizer,
+    exportConfig,
+  } = editor;
 
   // Saved project tracking
   const [activeProjectId, setActiveProjectId] = useState<string | null>(
@@ -305,26 +422,24 @@ export default function App() {
         const restoredBg = bgMeta ?? projectRes?.bgAsset ?? null;
         const restoredLogo = logoMeta ?? projectRes?.logoAsset ?? null;
 
-        if (restoredAudio) {
-          setAudioAsset(restoredAudio);
-          if (restoredAudio.durationSec) setDuration(restoredAudio.durationSec);
+        if (restoredAudio?.durationSec) {
+          setDuration(restoredAudio.durationSec);
         }
 
-        if (restoredBg) {
-          setBgAsset(restoredBg);
-          setBackground((prev) => ({ ...prev, imageAssetId: restoredBg.id }));
-        } else {
-          setBackground((prev) =>
-            prev.mode === "image" ? { ...prev, mode: "color", imageAssetId: undefined } : prev
-          );
-        }
-
-        if (restoredLogo) {
-          setLogoAsset(restoredLogo);
-          setLogo((prev) => ({ ...prev, assetId: restoredLogo.id }));
-        } else {
-          setLogo((prev) => (prev.enabled ? { ...prev, enabled: false, assetId: undefined } : prev));
-        }
+        resetEditorHistory((prev) => ({
+          ...prev,
+          audioAsset: restoredAudio,
+          bgAsset: restoredBg,
+          logoAsset: restoredLogo,
+          background: restoredBg
+            ? { ...prev.background, imageAssetId: restoredBg.id }
+            : prev.background.mode === "image"
+              ? { ...prev.background, mode: "color", imageAssetId: undefined }
+              : { ...prev.background, imageAssetId: undefined },
+          logo: restoredLogo
+            ? { ...prev.logo, assetId: restoredLogo.id }
+            : { ...prev.logo, enabled: false, assetId: undefined },
+        }));
 
         if (projectRes) {
           setActiveProjectId(projectRes.project.id);
@@ -367,7 +482,18 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [initialDraft]);
+  }, [initialDraft, resetEditorHistory]);
+
+  // Keep playback duration synced when audioAsset changes (including via undo/redo)
+  useEffect(() => {
+    if (!audioAsset) {
+      setDuration(0);
+      setCurrentTime(0);
+      setIsPlaying(false);
+    } else if (audioAsset.durationSec) {
+      setDuration(audioAsset.durationSec);
+    }
+  }, [audioAsset?.id, audioAsset?.durationSec]);
 
   // Auto-clear toast error & save success after a short delay
   useEffect(() => {
@@ -390,7 +516,7 @@ export default function App() {
     el.muted = isMuted;
   }, [volume, isMuted]);
 
-  // Keyboard shortcuts: Ctrl+S save, Space play/pause, Left/Right seek ±3s, Up/Down volume ±5%
+  // Keyboard shortcuts: Ctrl+S save, Ctrl+Z/Y/Shift+Z undo/redo, Space play/pause, arrows seek/volume
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -403,6 +529,24 @@ export default function App() {
 
       const target = e.target as HTMLElement | null;
       if (isTextInputElement(target)) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === "z") {
+          e.preventDefault();
+          if (e.shiftKey) {
+            handleRedo();
+          } else {
+            handleUndo();
+          }
+          return;
+        }
+        if (key === "y" && !e.shiftKey) {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+      }
 
       if (e.code === "Space") {
         if (!audioAsset) return;
@@ -479,18 +623,19 @@ export default function App() {
       const asset = await uploadMediaFile(file, "audio");
       clipPreviewEndRef.current = null;
       setIsPreviewingClip(false);
-      setAudioAsset(asset);
       setCurrentTime(0);
       setIsPlaying(false);
       if (asset.durationSec) setDuration(asset.durationSec);
       const cleanName = file.name.replace(/\.[^.]+$/, "");
-      setExportConfig((prev) =>
-        patchExportConfig(prev, {
+      commitEditor((prev) => ({
+        ...prev,
+        audioAsset: asset,
+        exportConfig: patchExportConfig(prev.exportConfig, {
           outputName: cleanName || "tayming-bai-video",
           trimStartSec: undefined,
           trimEndSec: undefined,
-        })
-      );
+        }),
+      }));
       setLyricsStatusMessage("Audio loaded. Paste lyrics to time or auto-generate from audio.");
     } catch (err) {
       setToastError((err as Error).message);
@@ -504,12 +649,15 @@ export default function App() {
     setToastError("");
     try {
       const asset = await uploadMediaFile(file, "image");
-      setBgAsset(asset);
-      setBackground((prev) => ({
+      commitEditor((prev) => ({
         ...prev,
-        mode: "image",
-        imageVisible: true,
-        imageAssetId: asset.id,
+        bgAsset: asset,
+        background: {
+          ...prev.background,
+          mode: "image",
+          imageVisible: true,
+          imageAssetId: asset.id,
+        },
       }));
     } catch (err) {
       setToastError((err as Error).message);
@@ -519,9 +667,12 @@ export default function App() {
   };
 
   const handleRemoveBg = () => {
-    if (bgAsset) fetch(`/api/media/${bgAsset.id}`, { method: "DELETE" }).catch(() => {});
-    setBgAsset(null);
-    setBackground((prev) => ({ ...prev, mode: "color", imageAssetId: undefined }));
+    // Keep uploaded file on disk for the session so Undo can restore it cleanly
+    commitEditor((prev) => ({
+      ...prev,
+      bgAsset: null,
+      background: { ...prev.background, mode: "color", imageAssetId: undefined },
+    }));
   };
 
   const handleUploadLogo = async (file: File) => {
@@ -529,8 +680,11 @@ export default function App() {
     setToastError("");
     try {
       const asset = await uploadMediaFile(file, "logo");
-      setLogoAsset(asset);
-      setLogo((prev) => ({ ...prev, enabled: true, assetId: asset.id }));
+      commitEditor((prev) => ({
+        ...prev,
+        logoAsset: asset,
+        logo: { ...prev.logo, enabled: true, assetId: asset.id },
+      }));
     } catch (err) {
       setToastError((err as Error).message);
     } finally {
@@ -539,9 +693,12 @@ export default function App() {
   };
 
   const handleRemoveLogo = () => {
-    if (logoAsset) fetch(`/api/media/${logoAsset.id}`, { method: "DELETE" }).catch(() => {});
-    setLogoAsset(null);
-    setLogo((prev) => ({ ...prev, enabled: false, assetId: undefined }));
+    // Keep uploaded file on disk for the session so Undo can restore it cleanly
+    commitEditor((prev) => ({
+      ...prev,
+      logoAsset: null,
+      logo: { ...prev.logo, enabled: false, assetId: undefined },
+    }));
   };
 
   const callGeminiLyrics = async (mode: "generate" | "align") => {
@@ -609,7 +766,7 @@ export default function App() {
             es.close();
             lyricsEventSourceRef.current = null;
             setIsProcessingLyrics(false);
-            setCues(payload.cues || []);
+            commitEditor((prev) => ({ ...prev, cues: payload.cues || [] }));
             setRightTab("lyrics");
             const fallbackSuffix = payload.fallbackNotice ? " (used fallback model)" : "";
             setLyricsStatusMessage(
@@ -674,7 +831,7 @@ export default function App() {
       return;
     }
 
-    setCues(parsed);
+    commitEditor((prev) => ({ ...prev, cues: parsed }));
     setRightTab("lyrics");
     setLyricsStatusMessage(`Imported ${parsed.length} timed lines.`);
   };
@@ -813,13 +970,6 @@ export default function App() {
     pendingPlaybackRestoreRef.current = null;
     setActiveProjectId(project.id);
     setActiveProjectName(project.name);
-    setAudioAsset(a);
-    setBgAsset(b);
-    setLogoAsset(l);
-    setCues(project.cues || []);
-    setPastedLyrics(project.pastedLyrics || "");
-    setLanguageCode(project.languageCode || DEFAULT_DRAFT.languageCode);
-    setCustomLanguage(project.customLanguage || "");
 
     const nextBg: BackgroundConfig = {
       ...project.background,
@@ -830,11 +980,20 @@ export default function App() {
       assetId: l?.id,
       enabled: Boolean(project.logo.enabled && l),
     };
-    setBackground(nextBg);
-    setLogo(nextLogo);
-    setStyle(project.style);
-    setVisualizer(project.visualizer);
-    setExportConfig(project.exportConfig);
+    resetEditorHistory({
+      audioAsset: a,
+      bgAsset: b,
+      logoAsset: l,
+      cues: project.cues || [],
+      pastedLyrics: project.pastedLyrics || "",
+      languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
+      customLanguage: project.customLanguage || "",
+      background: nextBg,
+      logo: nextLogo,
+      style: project.style,
+      visualizer: project.visualizer,
+      exportConfig: project.exportConfig,
+    });
     setCurrentTime(0);
     setDuration(a?.durationSec || 0);
     setIsPlaying(false);
@@ -871,11 +1030,6 @@ export default function App() {
 
     setActiveProjectId(project.id);
     setActiveProjectName(project.name);
-    if (audioUrlChanged || a?.id !== audioAsset?.id) {
-      setAudioAsset(a);
-    }
-    setBgAsset(b);
-    setLogoAsset(l);
 
     const nextBg: BackgroundConfig = {
       ...project.background,
@@ -886,8 +1040,16 @@ export default function App() {
       assetId: l?.id,
       enabled: Boolean(project.logo.enabled && l),
     };
-    setBackground(nextBg);
-    setLogo(nextLogo);
+
+    // Preserve undo/redo stack when updating re-mounted server asset IDs after save
+    replaceEditorPresent((prev) => ({
+      ...prev,
+      audioAsset: audioUrlChanged || a?.id !== prev.audioAsset?.id ? a : prev.audioAsset,
+      bgAsset: b,
+      logoAsset: l,
+      background: nextBg,
+      logo: nextLogo,
+    }));
 
     setLastSavedFingerprint(
       buildProjectFingerprint({
@@ -1002,18 +1164,20 @@ export default function App() {
     setActiveProjectId(null);
     setActiveProjectName(null);
     setLastSavedFingerprint(null);
-    setAudioAsset(null);
-    setBgAsset(null);
-    setLogoAsset(null);
-    setCues([]);
-    setPastedLyrics("");
-    setLanguageCode(DEFAULT_DRAFT.languageCode);
-    setCustomLanguage("");
-    setBackground(DEFAULT_DRAFT.background);
-    setLogo(DEFAULT_DRAFT.logo);
-    setStyle(DEFAULT_DRAFT.style);
-    setVisualizer(DEFAULT_DRAFT.visualizer);
-    setExportConfig(DEFAULT_DRAFT.exportConfig);
+    resetEditorHistory({
+      audioAsset: null,
+      bgAsset: null,
+      logoAsset: null,
+      cues: [],
+      pastedLyrics: "",
+      languageCode: DEFAULT_DRAFT.languageCode,
+      customLanguage: "",
+      background: DEFAULT_DRAFT.background,
+      logo: DEFAULT_DRAFT.logo,
+      style: DEFAULT_DRAFT.style,
+      visualizer: DEFAULT_DRAFT.visualizer,
+      exportConfig: DEFAULT_DRAFT.exportConfig,
+    });
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
@@ -1324,7 +1488,10 @@ export default function App() {
       }
       applyExportLocationInfo(data as ExportLocationInfo);
       if (typeof data.outputName === "string" && data.outputName.trim()) {
-        setExportConfig((prev) => patchExportConfig(prev, { outputName: data.outputName }));
+        commitEditor((prev) => ({
+          ...prev,
+          exportConfig: patchExportConfig(prev.exportConfig, { outputName: data.outputName }),
+        }));
       }
       await executeExportJob(data.filePath as string);
     } catch (err) {
@@ -1451,6 +1618,29 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          <div className="flex overflow-hidden rounded-md border border-[#434343] bg-[#2b2b2b]">
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              className="flex items-center justify-center px-2 py-1.5 text-neutral-200 transition hover:bg-[#363636] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!canRedo}
+              onClick={handleRedo}
+              className="flex items-center justify-center border-l border-[#434343] px-2 py-1.5 text-neutral-200 transition hover:bg-[#363636] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+              aria-label="Redo"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -1548,11 +1738,31 @@ export default function App() {
           onRemoveBg={handleRemoveBg}
           onUploadLogo={handleUploadLogo}
           onRemoveLogo={handleRemoveLogo}
-          onChangeBackground={(patch) => setBackground((prev) => ({ ...prev, ...patch }))}
-          onChangeLogo={(patch) => setLogo((prev) => ({ ...prev, ...patch }))}
-          onChangeLanguage={setLanguageCode}
-          onChangeCustomLanguage={setCustomLanguage}
-          onChangePastedLyrics={setPastedLyrics}
+          onChangeBackground={(patch) =>
+            commitEditor(
+              (prev) => ({ ...prev, background: { ...prev.background, ...patch } }),
+              { coalesceKey: getPatchCoalesceKey("bg", patch, BG_CONTINUOUS_KEYS) }
+            )
+          }
+          onChangeLogo={(patch) =>
+            commitEditor(
+              (prev) => ({ ...prev, logo: { ...prev.logo, ...patch } }),
+              { coalesceKey: getPatchCoalesceKey("logo", patch, LOGO_CONTINUOUS_KEYS) }
+            )
+          }
+          onChangeLanguage={(code) => commitEditor((prev) => ({ ...prev, languageCode: code }))}
+          onChangeCustomLanguage={(value) =>
+            commitEditor(
+              (prev) => ({ ...prev, customLanguage: value }),
+              { coalesceKey: "customLanguage" }
+            )
+          }
+          onChangePastedLyrics={(value) =>
+            commitEditor(
+              (prev) => ({ ...prev, pastedLyrics: value }),
+              { coalesceKey: "pastedLyrics" }
+            )
+          }
           onGenerateLyrics={() => callGeminiLyrics("generate")}
           onAlignLyrics={() => callGeminiLyrics("align")}
           onCancelLyrics={handleCancelLyrics}
@@ -1590,28 +1800,54 @@ export default function App() {
             if (v > 0 && isMuted) setIsMuted(false);
           }}
           onToggleMute={() => setIsMuted((m) => !m)}
-          onChangeOffset={(ms) => setExportConfig((prev) => ({ ...prev, offsetMs: ms }))}
-          onChangeLogoPos={(x, y) => setLogo((prev) => ({ ...prev, x, y }))}
-          onChangeLyricsPos={(x, y) => setStyle((prev) => ({ ...prev, x, y }))}
-          onChangeVisualizerPos={(x, y) => setVisualizer((prev) => ({ ...prev, x, y }))}
+          onChangeOffset={(ms) =>
+            commitEditor(
+              (prev) => ({ ...prev, exportConfig: { ...prev.exportConfig, offsetMs: ms } }),
+              { coalesceKey: "export:offsetMs" }
+            )
+          }
+          onChangeLogoPos={(x, y) =>
+            commitEditor((prev) => ({ ...prev, logo: { ...prev.logo, x, y } }))
+          }
+          onChangeLyricsPos={(x, y) =>
+            commitEditor((prev) => ({ ...prev, style: { ...prev.style, x, y } }))
+          }
+          onChangeVisualizerPos={(x, y) =>
+            commitEditor((prev) => ({ ...prev, visualizer: { ...prev.visualizer, x, y } }))
+          }
+          onDragStart={beginHistoryTransaction}
+          onDragEnd={endHistoryTransaction}
           onToggleBgVisible={() => {
             if (!bgAsset) return;
-            setBackground((prev) => {
-              const currentlyVisible = prev.mode === "image" && prev.imageVisible !== false;
-              return currentlyVisible
-                ? { ...prev, imageVisible: false }
-                : { ...prev, mode: "image", imageVisible: true };
+            commitEditor((prev) => {
+              const currentlyVisible =
+                prev.background.mode === "image" && prev.background.imageVisible !== false;
+              return {
+                ...prev,
+                background: currentlyVisible
+                  ? { ...prev.background, imageVisible: false }
+                  : { ...prev.background, mode: "image", imageVisible: true },
+              };
             });
           }}
           onToggleLogoVisible={() => {
             if (!logoAsset) return;
-            setLogo((prev) => ({ ...prev, enabled: !prev.enabled }));
+            commitEditor((prev) => ({
+              ...prev,
+              logo: { ...prev.logo, enabled: !prev.logo.enabled },
+            }));
           }}
           onToggleVisualizerVisible={() =>
-            setVisualizer((prev) => ({ ...prev, enabled: !prev.enabled }))
+            commitEditor((prev) => ({
+              ...prev,
+              visualizer: { ...prev.visualizer, enabled: !prev.visualizer.enabled },
+            }))
           }
           onToggleLyricsVisible={() =>
-            setStyle((prev) => ({ ...prev, enabled: prev.enabled === false }))
+            commitEditor((prev) => ({
+              ...prev,
+              style: { ...prev.style, enabled: prev.style.enabled === false },
+            }))
           }
         />
 
@@ -1651,9 +1887,17 @@ export default function App() {
                 outputName={exportConfig.outputName}
                 lyricsVisible={style.enabled !== false}
                 onToggleLyricsVisible={() =>
-                  setStyle((prev) => ({ ...prev, enabled: prev.enabled === false }))
+                  commitEditor((prev) => ({
+                    ...prev,
+                    style: { ...prev.style, enabled: prev.style.enabled === false },
+                  }))
                 }
-                onChangeCues={setCues}
+                onChangeCues={(nextCues) =>
+                  commitEditor(
+                    (prev) => ({ ...prev, cues: nextCues }),
+                    { coalesceKey: getCuesCoalesceKey(cues, nextCues) }
+                  )
+                }
                 onSeek={handleSeek}
               />
             )}
@@ -1662,8 +1906,25 @@ export default function App() {
                 style={style}
                 visualizer={visualizer}
                 aspectRatio={exportConfig.aspectRatio}
-                onChangeStyle={(patch) => setStyle((prev) => ({ ...prev, ...patch }))}
-                onChangeVisualizer={(patch) => setVisualizer((prev) => ({ ...prev, ...patch }))}
+                onChangeStyle={(patch) =>
+                  commitEditor(
+                    (prev) => ({ ...prev, style: { ...prev.style, ...patch } }),
+                    { coalesceKey: getPatchCoalesceKey("style", patch, STYLE_CONTINUOUS_KEYS) }
+                  )
+                }
+                onChangeVisualizer={(patch) =>
+                  commitEditor(
+                    (prev) => ({ ...prev, visualizer: { ...prev.visualizer, ...patch } }),
+                    { coalesceKey: getPatchCoalesceKey("viz", patch, VIZ_CONTINUOUS_KEYS) }
+                  )
+                }
+                onResetStyleAndVisualizer={() =>
+                  commitEditor((prev) => ({
+                    ...prev,
+                    style: DEFAULT_DRAFT.style,
+                    visualizer: DEFAULT_DRAFT.visualizer,
+                  }))
+                }
               />
             )}
             {rightTab === "export" && (
@@ -1689,7 +1950,13 @@ export default function App() {
                     clipPreviewEndRef.current = null;
                     setIsPreviewingClip(false);
                   }
-                  setExportConfig((prev) => patchExportConfig(prev, patch));
+                  commitEditor(
+                    (prev) => ({
+                      ...prev,
+                      exportConfig: patchExportConfig(prev.exportConfig, patch),
+                    }),
+                    { coalesceKey: getPatchCoalesceKey("export", patch, EXPORT_CONTINUOUS_KEYS) }
+                  );
                 }}
                 onTogglePreviewClip={handleTogglePreviewClip}
                 onChangeExportDir={(dir) => void handleChangeExportDir(dir)}
