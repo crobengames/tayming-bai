@@ -15,6 +15,7 @@ import type {
 import {
   DEFAULT_LANGUAGE_CODE,
   normalizeExportConfig,
+  normalizeTitleCardText,
 } from "../../src/shared/types.js";
 import {
   ASPECT_RATIO_FILE_SUFFIX,
@@ -100,6 +101,8 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
     logo: raw.logo,
     style: raw.style,
     visualizer: raw.visualizer,
+    titleCard: raw.titleCard,
+    layerOrder: raw.layerOrder,
     media: {
       backgroundImage: raw.media?.backgroundImage,
       logoImage: raw.media?.logoImage,
@@ -143,10 +146,13 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
     customLanguage: raw.customLanguage || "",
     pastedLyrics: raw.pastedLyrics || "",
     cues: Array.isArray(raw.cues) ? raw.cues : [],
+    titleCardText: normalizeTitleCardText(raw.titleCardText),
     background: activeView.background,
     logo: activeView.logo,
     style: activeView.style,
     visualizer: activeView.visualizer,
+    titleCard: activeView.titleCard,
+    layerOrder: activeView.layerOrder,
     exportConfig,
     views,
     media: {
@@ -255,6 +261,8 @@ export async function saveProject(
       logo: payload.logo,
       style: payload.style,
       visualizer: payload.visualizer,
+      titleCard: payload.titleCard,
+      layerOrder: payload.layerOrder,
     };
   }
 
@@ -304,6 +312,8 @@ export async function saveProject(
         logo: viewPayload.logo,
         style: viewPayload.style,
         visualizer: viewPayload.visualizer,
+        titleCard: viewPayload.titleCard,
+        layerOrder: viewPayload.layerOrder,
         media:
           bgMeta || logoMeta
             ? {
@@ -333,10 +343,13 @@ export async function saveProject(
     customLanguage: payload.customLanguage || "",
     pastedLyrics: payload.pastedLyrics || "",
     cues: Array.isArray(payload.cues) ? payload.cues : [],
+    titleCardText: normalizeTitleCardText(payload.titleCardText),
     background: activeSavedView.background,
     logo: activeSavedView.logo,
     style: activeSavedView.style,
     visualizer: activeSavedView.visualizer,
+    titleCard: activeSavedView.titleCard,
+    layerOrder: activeSavedView.layerOrder,
     exportConfig,
     views: savedViews,
     media: {

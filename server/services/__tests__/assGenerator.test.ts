@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LYRICS_STYLE } from "../../../src/shared/types.js";
+import {
+  DEFAULT_LYRICS_STYLE,
+  DEFAULT_TITLE_CARD_CONFIG,
+  type LyricCue,
+} from "../../../src/shared/types.js";
 import {
   escapeAssText,
   formatAssTime,
   generateAssSubtitle,
+  generateTitleCardAss,
   getAssFontMetricScale,
   hexToAssColor,
 } from "../assGenerator.js";
@@ -251,5 +256,144 @@ describe("assGenerator", () => {
     expect(ass).toContain("0:00:00.00,0:00:03.00");
     expect(ass).toContain("0:00:05.00,0:00:09.00");
     expect(ass.match(/^Dialogue:/gm)).toHaveLength(2);
+  });
+});
+
+describe("generateTitleCardAss", () => {
+  const cues: LyricCue[] = [{ id: "1", startSec: 6.0, endSec: 9.0, text: "First lyric" }];
+  const text = { title: "Ikaw Gihapon", subtext: "Acoustic Session" };
+
+  it("returns null when disabled, empty, or skipped due to short intro", () => {
+    expect(
+      generateTitleCardAss({
+        config: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: false },
+        text,
+        cues,
+        lyricsEnabled: true,
+        width: 1920,
+        height: 1080,
+        offsetMs: 0,
+        clipDurationSec: 30,
+      })
+    ).toBeNull();
+
+    expect(
+      generateTitleCardAss({
+        config: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true },
+        text: { title: "  ", subtext: "" },
+        cues,
+        lyricsEnabled: true,
+        width: 1920,
+        height: 1080,
+        offsetMs: 0,
+        clipDurationSec: 30,
+      })
+    ).toBeNull();
+
+    expect(
+      generateTitleCardAss({
+        config: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true, minDurationSec: 2.0, skipIfIntroTooShort: true },
+        text,
+        cues: [{ id: "1", startSec: 1.0, endSec: 4.0, text: "Immediate" }],
+        lyricsEnabled: true,
+        width: 1920,
+        height: 1080,
+        offsetMs: 0,
+        clipDurationSec: 30,
+      })
+    ).toBeNull();
+  });
+
+  it("emits fade-out Main Title & Subtext events timed before lyric #1", () => {
+    const ass = generateTitleCardAss({
+      config: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true, transitionEffect: "fade", transitionMs: 500 },
+      text,
+      cues,
+      lyricsEnabled: true,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      clipDurationSec: 30,
+    });
+    expect(ass).not.toBeNull();
+    expect(ass).toContain("Style: TitleMain,");
+    expect(ass).toContain("Style: TitleSub,");
+    expect(ass).toContain("0:00:00.00,0:00:05.65,TitleMain");
+    expect(ass).toContain("0:00:00.00,0:00:05.65,TitleSub");
+    expect(ass).toContain("\\fad(0,500)");
+    expect(ass).toContain("Ikaw Gihapon");
+    expect(ass).toContain("Acoustic Session");
+  });
+
+  it("supports slide-up (two-segment when animateIn is true) and zoom transitions", () => {
+    const slideAss = generateTitleCardAss({
+      config: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        enabled: true,
+        transitionEffect: "slide-up",
+        animateIn: true,
+        transitionMs: 400,
+      },
+      text: { title: "Slide Title", subtext: "" },
+      cues,
+      lyricsEnabled: true,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      clipDurationSec: 30,
+    });
+    expect(slideAss).not.toBeNull();
+    expect(slideAss!.match(/^Dialogue:/gm)).toHaveLength(2);
+    expect(slideAss).toContain("\\move(");
+    expect(slideAss).toContain("\\fad(400,0)");
+    expect(slideAss).toContain("\\fad(0,400)");
+
+    const zoomAss = generateTitleCardAss({
+      config: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        enabled: true,
+        transitionEffect: "zoom",
+        animateIn: true,
+        transitionMs: 400,
+      },
+      text: { title: "Zoom Title", subtext: "" },
+      cues,
+      lyricsEnabled: true,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      clipDurationSec: 30,
+    });
+    expect(zoomAss).toContain("\\fscx86\\fscy86\\t(0,400,\\fscx100\\fscy100)");
+    expect(zoomAss).toContain("\\fscx86\\fscy86)");
+  });
+
+  it("supports dual-pass gradient compositing (base keeps subtext + stroke, mask has main title only)", () => {
+    const baseAss = generateTitleCardAss({
+      config: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true, titleColorMode: "gradient" },
+      text,
+      cues,
+      lyricsEnabled: true,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      clipDurationSec: 30,
+      renderPass: "gradient-base",
+    });
+    const maskAss = generateTitleCardAss({
+      config: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true, titleColorMode: "gradient" },
+      text,
+      cues,
+      lyricsEnabled: true,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      clipDurationSec: 30,
+      renderPass: "gradient-mask",
+    });
+    expect(baseAss).toContain("\\1a&HFF&");
+    expect(baseAss).toContain("Acoustic Session");
+    expect(maskAss).toContain("Ikaw Gihapon");
+    expect(maskAss).not.toContain("Acoustic Session");
   });
 });

@@ -6,6 +6,7 @@ import {
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_VISUALIZER_CONFIG,
   getCurrentYearString,
 } from "../../../src/shared/types.js";
@@ -20,6 +21,7 @@ import {
   buildFfmpegArgs,
   generateGradientPpmBuffer,
   getLyricsGradientSpan,
+  getTitleCardGradientSpan,
   getVisualizerPixelSize,
   resolveExportTargetPath,
   saveExportFileAtomically,
@@ -768,5 +770,79 @@ describe("generateGradientPpmBuffer", () => {
       const reference = naiveVignette(w, h, strength, softness);
       expect(Buffer.compare(optimized, reference)).toBe(0);
     }
+  });
+
+  it("composites Title Card on top of Lyrics, Visualizer, and Logo by default, and respects custom layerOrder", () => {
+    const defaultRes = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      logoImagePath: "logo.png",
+      assFileName: "subtitles.ass",
+      titleCardAssFileName: "title_card.ass",
+      outputFileName: "output.mp4",
+      durationSec: 45,
+      background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image" },
+      logo: { ...DEFAULT_LOGO_CONFIG, enabled: true },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: true, colorMode: "solid" },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    const fc = defaultRes.filterComplex;
+    expect(fc).toContain("[withlogo]");
+    expect(fc).toContain("[withviz]");
+    expect(fc).toContain("[withviz]ass=subtitles.ass[withlyrics]");
+    expect(fc).toContain("[withlyrics]ass=title_card.ass[vout]");
+    expect(defaultRes.outputLabel).toBe("[vout]");
+
+    // Custom order: Visualizer -> Title Card -> Lyrics -> Logo (Logo on top of everything)
+    const customRes = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      logoImagePath: "logo.png",
+      assFileName: "subtitles.ass",
+      titleCardAssFileName: "title_card.ass",
+      layerOrder: ["visualizer", "titleCard", "lyrics", "logo"],
+      outputFileName: "output.mp4",
+      durationSec: 45,
+      background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image" },
+      logo: { ...DEFAULT_LOGO_CONFIG, enabled: true },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: true, colorMode: "solid" },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    const cfc = customRes.filterComplex;
+    expect(cfc).toContain("[bgloop]");
+    expect(cfc).toContain("[withviz]ass=title_card.ass[withtitle]");
+    expect(cfc).toContain("[withtitle]ass=subtitles.ass[withlyrics]");
+    expect(cfc).toContain("[withlyrics][logo]overlay=");
+    expect(cfc).toContain("eof_action=repeat");
+    expect(customRes.outputLabel).toBe("[withlogo]");
+  });
+
+  it("supports dual-pass gradient compositing for Title Card and computes vertical/horizontal gradient span", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      titleCardAssFileName: "title_card_base.ass",
+      titleCardGradientMaskAssFileName: "title_card_mask.ass",
+      titleCardGradientFileName: "title_card_gradient.ppm",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(res.filterComplex).toContain("ass=title_card_base.ass[titlebase]");
+    expect(res.filterComplex).toContain("ass=title_card_mask.ass,format=gray[titlemask]");
+    expect(res.filterComplex).toContain("[titlegrad][titlemask]alphamerge[titlefill]");
+    expect(res.filterComplex).toContain("[titlebase][titlefill]overlay=0:0:shortest=1[vout]");
+
+    const span = getTitleCardGradientSpan(
+      1920,
+      1080,
+      { ...DEFAULT_TITLE_CARD_CONFIG, titleGradientDirection: "vertical" },
+      { title: "Main Title", subtext: "Subtext" }
+    );
+    expect(span.end).toBeGreaterThan(span.start);
   });
 });

@@ -6,6 +6,9 @@ import type {
   LogoConfig,
   LyricCue,
   LyricsStyleConfig,
+  OverlayLayerId,
+  TitleCardConfig,
+  TitleCardText,
   VisualizerConfig,
 } from "../../src/shared/types.js";
 import {
@@ -130,6 +133,9 @@ export function createExportRouter(): Router {
       logo,
       style,
       visualizer,
+      titleCard,
+      titleCardText,
+      layerOrder,
       exportConfig,
       cues,
       destinationPath,
@@ -140,6 +146,9 @@ export function createExportRouter(): Router {
       logo?: LogoConfig;
       style?: LyricsStyleConfig;
       visualizer?: VisualizerConfig;
+      titleCard?: TitleCardConfig;
+      titleCardText?: TitleCardText;
+      layerOrder?: OverlayLayerId[];
       exportConfig?: ExportConfig;
       cues?: LyricCue[];
       destinationPath?: string;
@@ -174,6 +183,9 @@ export function createExportRouter(): Router {
       logo,
       style,
       visualizer: isPlainObject(visualizer) ? visualizer : undefined,
+      titleCard: isPlainObject(titleCard) ? titleCard : undefined,
+      titleCardText: isPlainObject(titleCardText) ? titleCardText : undefined,
+      layerOrder: Array.isArray(layerOrder) ? layerOrder : undefined,
       exportConfig,
       cues: Array.isArray(cues) ? cues : [],
       destinationPath: resolvedTarget.targetPath,

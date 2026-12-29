@@ -1,4 +1,10 @@
-import type { LyricCue, LyricsStyleConfig, TextAlign } from "../../src/shared/types.js";
+import type {
+  LyricCue,
+  LyricsStyleConfig,
+  TextAlign,
+  TitleCardConfig,
+  TitleCardText,
+} from "../../src/shared/types.js";
 import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
 import { clipCuesToRange } from "../../src/shared/exportTiming.js";
 import {
@@ -12,6 +18,12 @@ import {
   buildScrollSlotTracks,
   INACTIVE_SCALE,
 } from "../../src/shared/lyricTimeline.js";
+import {
+  computeTitleCardLayout,
+  resolveTitleCardTiming,
+  TITLE_CARD_SLIDE_OFFSET_MULT,
+  TITLE_CARD_ZOOM_MIN_SCALE,
+} from "../../src/shared/titleCard.js";
 
 /**
  * Converts #RRGGBB and alpha opacity (0..1) into ASS hex color &HAABBGGRR.
@@ -69,12 +81,21 @@ function getAlignmentCode(align: TextAlign): number {
   return 5;
 }
 
-function getAnchorX(width: number, style: LyricsStyleConfig): number {
-  const centerX = width * style.x;
-  const maxW = width * style.maxWidthPct;
-  if (style.align === "left") return Math.round(Math.max(16, centerX - maxW / 2));
-  if (style.align === "right") return Math.round(Math.min(width - 16, centerX + maxW / 2));
+function getAnchorXFromBox(
+  width: number,
+  x: number,
+  maxWidthPct: number,
+  align: TextAlign
+): number {
+  const centerX = width * x;
+  const maxW = width * maxWidthPct;
+  if (align === "left") return Math.round(Math.max(16, centerX - maxW / 2));
+  if (align === "right") return Math.round(Math.min(width - 16, centerX + maxW / 2));
   return Math.round(centerX);
+}
+
+function getAnchorX(width: number, style: LyricsStyleConfig): number {
+  return getAnchorXFromBox(width, style.x, style.maxWidthPct, style.align);
 }
 
 /**
@@ -313,6 +334,285 @@ export function generateAssSubtitle(opts: AssOptions): string {
         `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${nextY})}${nextText}`
       );
     }
+  }
+
+  return `${header.join("\n")}\n${events.join("\n")}\n`;
+}
+
+export interface TitleCardAssOptions {
+  config: TitleCardConfig;
+  text: TitleCardText;
+  cues: LyricCue[];
+  lyricsEnabled: boolean;
+  width: number;
+  height: number;
+  offsetMs: number;
+  clipDurationSec: number;
+  maxDurationSec?: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  renderPass?: AssRenderPass;
+}
+
+function buildTitleCardEventsForBlock(params: {
+  layer: number;
+  styleName: string;
+  escapedText: string;
+  anchorX: number;
+  targetY: number;
+  slideDistPx: number;
+  startSec: number;
+  endSec: number;
+  enterSec: number;
+  exitSec: number;
+  transitionEffect: TitleCardConfig["transitionEffect"];
+  transparentPrimaryFill: boolean;
+}): string[] {
+  const {
+    layer,
+    styleName,
+    escapedText,
+    anchorX,
+    targetY,
+    slideDistPx,
+    startSec,
+    endSec,
+    enterSec,
+    exitSec,
+    transitionEffect,
+    transparentPrimaryFill,
+  } = params;
+
+  const durSec = Math.max(0.05, endSec - startSec);
+  const durMs = Math.max(1, Math.round(durSec * 1000));
+  const enterMs = Math.max(0, Math.round(enterSec * 1000));
+  const exitMs = Math.max(0, Math.round(exitSec * 1000));
+  const fillPrefix = transparentPrimaryFill ? "\\1a&HFF&" : "";
+  const startStr = formatAssTime(startSec);
+  const endStr = formatAssTime(endSec);
+
+  if (transitionEffect === "none" || (enterMs === 0 && exitMs === 0)) {
+    return [
+      `Dialogue: ${layer},${startStr},${endStr},${styleName},,0,0,0,,{${fillPrefix}\\pos(${anchorX},${targetY})}${escapedText}`,
+    ];
+  }
+
+  if (transitionEffect === "fade") {
+    return [
+      `Dialogue: ${layer},${startStr},${endStr},${styleName},,0,0,0,,{${fillPrefix}\\fad(${enterMs},${exitMs})\\pos(${anchorX},${targetY})}${escapedText}`,
+    ];
+  }
+
+  if (transitionEffect === "zoom") {
+    const minScale = Math.round(TITLE_CARD_ZOOM_MIN_SCALE * 100);
+    const parts: string[] = [fillPrefix, `\\fad(${enterMs},${exitMs})`, `\\pos(${anchorX},${targetY})`];
+    if (enterMs > 0) {
+      parts.push(`\\fscx${minScale}\\fscy${minScale}\\t(0,${enterMs},\\fscx100\\fscy100)`);
+    }
+    if (exitMs > 0) {
+      const exitStartMs = Math.max(enterMs, durMs - exitMs);
+      parts.push(`\\t(${exitStartMs},${durMs},\\fscx${minScale}\\fscy${minScale})`);
+    }
+    return [
+      `Dialogue: ${layer},${startStr},${endStr},${styleName},,0,0,0,,{${parts.join("")}}${escapedText}`,
+    ];
+  }
+
+  // slide-up or slide-down
+  const dirSign = transitionEffect === "slide-up" ? 1 : -1;
+  const enterFromY = Math.round(targetY + dirSign * slideDistPx);
+  const exitToY = Math.round(targetY - dirSign * slideDistPx);
+
+  // If both enter & exit slide are active, split cleanly at midpoint so each event has one \move
+  if (enterMs > 0 && exitMs > 0) {
+    const midSec = Number(((startSec + endSec) / 2).toFixed(3));
+    const midStr = formatAssTime(midSec);
+    const seg2DurMs = Math.max(1, Math.round((endSec - midSec) * 1000));
+    const seg2ExitStartMs = Math.max(0, seg2DurMs - exitMs);
+
+    return [
+      `Dialogue: ${layer},${startStr},${midStr},${styleName},,0,0,0,,{${fillPrefix}\\fad(${enterMs},0)\\move(${anchorX},${enterFromY},${anchorX},${targetY},0,${enterMs})}${escapedText}`,
+      `Dialogue: ${layer},${midStr},${endStr},${styleName},,0,0,0,,{${fillPrefix}\\fad(0,${exitMs})\\move(${anchorX},${targetY},${anchorX},${exitToY},${seg2ExitStartMs},${seg2DurMs})}${escapedText}`,
+    ];
+  }
+
+  if (enterMs > 0) {
+    return [
+      `Dialogue: ${layer},${startStr},${endStr},${styleName},,0,0,0,,{${fillPrefix}\\fad(${enterMs},0)\\move(${anchorX},${enterFromY},${anchorX},${targetY},0,${enterMs})}${escapedText}`,
+    ];
+  }
+
+  const exitStartMs = Math.max(0, durMs - exitMs);
+  return [
+    `Dialogue: ${layer},${startStr},${endStr},${styleName},,0,0,0,,{${fillPrefix}\\fad(0,${exitMs})\\move(${anchorX},${targetY},${anchorX},${exitToY},${exitStartMs},${durMs})}${escapedText}`,
+  ];
+}
+
+/**
+ * Generates an Advanced SubStation Alpha (.ass) subtitle file for the optional Title Card
+ * (Main Title + optional Subtext) with 1:1 layout, transitions, timing, and dual-pass
+ * gradient support matching the live browser preview.
+ * Returns null when the Title Card should not render (disabled, empty, or skipped).
+ */
+export function generateTitleCardAss(opts: TitleCardAssOptions): string | null {
+  const { config, text, width, height, offsetMs, clipDurationSec, maxDurationSec, lyricsEnabled } =
+    opts;
+  const renderPass: AssRenderPass = opts.renderPass ?? "full";
+  const isGradientBase = renderPass === "gradient-base";
+  const isGradientMask = renderPass === "gradient-mask";
+
+  const fullShifted = applyOffset(sanitizeCues(opts.cues, maxDurationSec), offsetMs, maxDurationSec);
+  const hasTrim =
+    typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
+  const clipCues = hasTrim
+    ? clipCuesToRange(
+        fullShifted,
+        opts.trimStartSec ?? 0,
+        opts.trimEndSec ??
+          maxDurationSec ??
+          fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
+      )
+    : fullShifted;
+
+  const timing = resolveTitleCardTiming({
+    config,
+    text,
+    shiftedCues: clipCues,
+    clipStartSec: 0,
+    clipDurationSec,
+    lyricsEnabled,
+  });
+
+  if (!timing.shouldRender) {
+    return null;
+  }
+
+  const layout = computeTitleCardLayout({
+    text,
+    config,
+    width,
+    height,
+  });
+
+  if (layout.titleLines.length === 0 && layout.subtextLines.length === 0) {
+    return null;
+  }
+
+  const fontMetricScale = getAssFontMetricScale(config.fontFamily);
+  const assTitleFontSize = Math.max(16, Math.round(layout.titleFontSize * fontMetricScale));
+  const assSubFontSize = Math.max(12, Math.round(layout.subtextFontSize * fontMetricScale));
+  const outlinePx = Math.max(0, Number((config.outlineWidth * layout.scaleFactor).toFixed(2)));
+  const shadowPx = Math.max(0, Number((config.shadowDepth * layout.scaleFactor).toFixed(2)));
+  const titleBoxPadding = Math.max(6, Math.round(layout.titleFontSize * 0.24));
+  const subBoxPadding = Math.max(5, Math.round(layout.subtextFontSize * 0.24));
+
+  const titlePrimaryColor = isGradientMask
+    ? hexToAssColor("#FFFFFF", 1)
+    : isGradientBase
+      ? hexToAssColor("#000000", 0)
+      : hexToAssColor(config.titleColor, 1);
+
+  const subPrimaryColor = hexToAssColor(config.subtextColor, config.subtextOpacity);
+
+  const outlineColor = isGradientMask
+    ? hexToAssColor("#000000", 0)
+    : config.boxEnabled
+      ? hexToAssColor(config.boxColor, config.boxOpacity)
+      : hexToAssColor(config.outlineColor, 1);
+
+  const subOutlineColor = config.boxEnabled
+    ? hexToAssColor(config.boxColor, config.boxOpacity)
+    : hexToAssColor(config.outlineColor, config.subtextOpacity);
+
+  const backColor = isGradientMask
+    ? hexToAssColor("#000000", 0)
+    : hexToAssColor(config.shadowColor || "#000000", 0.7);
+
+  const borderStyle = isGradientMask ? 1 : config.boxEnabled ? 3 : 1;
+  const effectiveTitleOutline = isGradientMask
+    ? 0
+    : config.boxEnabled
+      ? titleBoxPadding
+      : outlinePx;
+  const effectiveSubOutline = config.boxEnabled
+    ? subBoxPadding
+    : Number((outlinePx * 0.85).toFixed(2));
+  const effectiveShadow = isGradientMask ? 0 : config.boxEnabled ? 0 : shadowPx;
+
+  const titleBoldFlag = config.titleBold ? -1 : 0;
+  const subBoldFlag = config.subtextBold ? -1 : 0;
+  const alignCode = getAlignmentCode(config.align);
+  const hasBaseDecoration = config.boxEnabled || outlinePx > 0 || shadowPx > 0;
+
+  const anchorX = getAnchorXFromBox(width, config.x, config.maxWidthPct, config.align);
+  const anchorY = Math.round(height * config.y);
+  const slideDistPx = layout.titleFontSize * TITLE_CARD_SLIDE_OFFSET_MULT;
+
+  const header = [
+    "[Script Info]",
+    "; Generated by Tayming Bai (Title Card)",
+    "ScriptType: v4.00+",
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    "WrapStyle: 2",
+    "ScaledBorderAndShadow: yes",
+    "YCbCr Matrix: TV.709",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: TitleMain,${config.fontFamily},${assTitleFontSize},${titlePrimaryColor},${titlePrimaryColor},${outlineColor},${backColor},${titleBoldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveTitleOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: TitleSub,${config.fontFamily},${assSubFontSize},${subPrimaryColor},${subPrimaryColor},${subOutlineColor},${backColor},${subBoldFlag},0,0,0,100,100,0,0,${config.boxEnabled ? 3 : 1},${effectiveSubOutline},${config.boxEnabled ? 0 : shadowPx},${alignCode},20,20,20,1`,
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+  ];
+
+  const events: string[] = [];
+
+  if (layout.titleLines.length > 0 && (!isGradientBase || hasBaseDecoration)) {
+    const titleY = Math.max(
+      16,
+      Math.min(height - 16, Math.round(anchorY + layout.titleCenterOffsetPx))
+    );
+    events.push(
+      ...buildTitleCardEventsForBlock({
+        layer: 2,
+        styleName: "TitleMain",
+        escapedText: escapeAssText(layout.titleText),
+        anchorX,
+        targetY: titleY,
+        slideDistPx,
+        startSec: timing.startSec,
+        endSec: timing.endSec,
+        enterSec: timing.enterSec,
+        exitSec: timing.exitSec,
+        transitionEffect: config.transitionEffect,
+        transparentPrimaryFill: isGradientBase,
+      })
+    );
+  }
+
+  if (!isGradientMask && layout.subtextLines.length > 0) {
+    const subY = Math.max(
+      16,
+      Math.min(height - 16, Math.round(anchorY + layout.subtextCenterOffsetPx))
+    );
+    events.push(
+      ...buildTitleCardEventsForBlock({
+        layer: 1,
+        styleName: "TitleSub",
+        escapedText: escapeAssText(layout.subtextText),
+        anchorX,
+        targetY: subY,
+        slideDistPx,
+        startSec: timing.startSec,
+        endSec: timing.endSec,
+        enterSec: timing.enterSec,
+        exitSec: timing.exitSec,
+        transitionEffect: config.transitionEffect,
+        transparentPrimaryFill: false,
+      })
+    );
   }
 
   return `${header.join("\n")}\n${events.join("\n")}\n`;

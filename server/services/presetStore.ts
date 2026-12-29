@@ -287,6 +287,8 @@ export async function savePreset(
         logo: viewPayload.logo,
         style: viewPayload.style,
         visualizer: viewPayload.visualizer,
+        titleCard: viewPayload.titleCard,
+        layerOrder: viewPayload.layerOrder,
         media:
           bgMeta || logoMeta
             ? {
