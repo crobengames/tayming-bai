@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   AspectRatio,
   LogoConfig,
@@ -14,6 +14,7 @@ import {
   computeTitleCardPositionPresets,
   computeVisualizerPositionPresets,
 } from "../shared/positionPresets";
+import { isTextInputElement } from "../utils/editorHelpers";
 
 export type DragTarget = "logo" | "lyrics" | "visualizer" | "titleCard" | null;
 export type SnapYTarget = "center" | "safe-top" | "safe-bottom" | null;
@@ -52,8 +53,12 @@ export function useStageDrag({
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const [snapX, setSnapX] = useState(false);
   const [snapYTarget, setSnapYTarget] = useState<SnapYTarget>(null);
+  const dragTargetRef = useRef<DragTarget>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const dragStartOffset = useRef({ dx: 0, dy: 0 });
   const stageRectRef = useRef<DOMRect | null>(null);
+  const onDragEndRef = useRef(onDragEnd);
+  onDragEndRef.current = onDragEnd;
 
   // Lazily compute 9:16 safe snap bounds ONLY when dragging in 9:16 mode
   const safeSnapTargets = useMemo(() => {
@@ -111,8 +116,17 @@ export function useStageDrag({
     (target: Exclude<DragTarget, null>, e: React.PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      const rect = stageRef.current?.getBoundingClientRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+      // e.preventDefault() suppresses default browser focus changes, so explicitly blur any
+      // active text input/textarea so Ctrl+Z reaches Studio Undo after dragging on the stage.
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && isTextInputElement(activeEl)) {
+        activeEl.blur();
+      }
+
+      const stageEl = stageRef.current;
+      const rect = stageEl?.getBoundingClientRect();
+      if (!stageEl || !rect || rect.width <= 0 || rect.height <= 0) return;
       stageRectRef.current = rect;
 
       const pointerX = (e.clientX - rect.left) / rect.width;
@@ -126,9 +140,20 @@ export function useStageDrag({
               ? { x: titleCard.x, y: titleCard.y }
               : { x: style.x, y: style.y };
       dragStartOffset.current = { dx: pointerX - current.x, dy: pointerY - current.y };
-      onDragStart?.();
+
+      if (!dragTargetRef.current) {
+        onDragStart?.();
+      }
+      dragTargetRef.current = target;
+      activePointerIdRef.current = e.pointerId;
       setDragTarget(target);
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+
+      // Capture on the persistent stage container (never on ephemeral child overlays that can unmount mid-drag)
+      try {
+        stageEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable (e.g. synthetic test events)
+      }
     },
     [
       stageRef,
@@ -146,14 +171,15 @@ export function useStageDrag({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
-      if (!dragTarget) return;
+      const activeTarget = dragTargetRef.current;
+      if (!activeTarget) return;
       const rect = stageRectRef.current ?? stageRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0 || rect.height <= 0) return;
 
       let nx = (e.clientX - rect.left) / rect.width - dragStartOffset.current.dx;
       let ny = (e.clientY - rect.top) / rect.height - dragStartOffset.current.dy;
-      const minPos = dragTarget === "logo" ? LOGO_POS_MIN : 0;
-      const maxPos = dragTarget === "logo" ? LOGO_POS_MAX : 1;
+      const minPos = activeTarget === "logo" ? LOGO_POS_MIN : 0;
+      const maxPos = activeTarget === "logo" ? LOGO_POS_MAX : 1;
       nx = Math.max(minPos, Math.min(maxPos, nx));
       ny = Math.max(minPos, Math.min(maxPos, ny));
 
@@ -166,7 +192,7 @@ export function useStageDrag({
         ny = 0.5;
         nextSnapY = "center";
       } else if (safeSnapTargets) {
-        const targetBounds = safeSnapTargets[dragTarget];
+        const targetBounds = safeSnapTargets[activeTarget];
         if (targetBounds.top !== undefined && Math.abs(ny - targetBounds.top) < 0.02) {
           ny = targetBounds.top;
           nextSnapY = "safe-top";
@@ -183,18 +209,17 @@ export function useStageDrag({
       const roundedX = Number(nx.toFixed(4));
       const roundedY = Number(ny.toFixed(4));
 
-      if (dragTarget === "logo") {
+      if (activeTarget === "logo") {
         onChangeLogoPos(roundedX, roundedY);
-      } else if (dragTarget === "visualizer") {
+      } else if (activeTarget === "visualizer") {
         onChangeVisualizerPos(roundedX, roundedY);
-      } else if (dragTarget === "titleCard") {
+      } else if (activeTarget === "titleCard") {
         onChangeTitleCardPos(roundedX, roundedY);
       } else {
         onChangeLyricsPos(roundedX, roundedY);
       }
     },
     [
-      dragTarget,
       stageRef,
       safeSnapTargets,
       onChangeLogoPos,
@@ -205,14 +230,47 @@ export function useStageDrag({
   );
 
   const handlePointerUp = useCallback(() => {
-    if (dragTarget) {
-      onDragEnd?.();
+    const wasDragging = dragTargetRef.current !== null;
+    dragTargetRef.current = null;
+    const pointerId = activePointerIdRef.current;
+    activePointerIdRef.current = null;
+    if (pointerId !== null && stageRef.current?.hasPointerCapture?.(pointerId)) {
+      try {
+        stageRef.current.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore release errors
+      }
     }
     stageRectRef.current = null;
     setDragTarget(null);
     setSnapX(false);
     setSnapYTarget(null);
-  }, [dragTarget, onDragEnd]);
+    if (wasDragging) {
+      onDragEndRef.current?.();
+    }
+  }, [stageRef]);
+
+  // Safety net: ensure a drag transaction always closes on window pointerup/cancel/blur or unmount
+  useEffect(() => {
+    if (!dragTarget) return;
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    window.addEventListener("blur", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      window.removeEventListener("blur", handlePointerUp);
+    };
+  }, [dragTarget, handlePointerUp]);
+
+  useEffect(() => {
+    return () => {
+      if (dragTargetRef.current !== null) {
+        dragTargetRef.current = null;
+        onDragEndRef.current?.();
+      }
+    };
+  }, []);
 
   return {
     dragTarget,

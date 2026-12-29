@@ -139,4 +139,22 @@ describe("history state manager", () => {
     expect(state.past).toEqual([]);
     expect(state.transactionStart).toBeNull();
   });
+
+  it("reverts an in-flight uncommitted drag transaction cleanly on undoHistory", () => {
+    const isEqual = (a: { x: number }, b: { x: number }) => a.x === b.x;
+    let state = createHistoryState({ x: 10 });
+
+    state = beginHistoryTransaction(state);
+    state = pushHistory(state, { x: 75 }, { isEqual });
+    expect(canUndo(state)).toBe(true);
+
+    // Undo triggered before endHistoryTransaction restores pre-drag snapshot
+    state = undoHistory(state, isEqual);
+    expect(state.present).toEqual({ x: 10 });
+    expect(state.transactionStart).toBeNull();
+    expect(canRedo(state)).toBe(true);
+
+    state = redoHistory(state);
+    expect(state.present).toEqual({ x: 75 });
+  });
 });

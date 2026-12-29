@@ -43,7 +43,10 @@ export function createHistoryState<T>(initial: T): HistoryState<T> {
 }
 
 export function canUndo<T>(state: HistoryState<T>): boolean {
-  return state.past.length > 0;
+  return (
+    state.past.length > 0 ||
+    (state.transactionStart !== null && !Object.is(state.transactionStart, state.present))
+  );
 }
 
 export function canRedo<T>(state: HistoryState<T>): boolean {
@@ -142,7 +145,21 @@ export function pushHistory<T>(
   };
 }
 
-export function undoHistory<T>(state: HistoryState<T>): HistoryState<T> {
+export function undoHistory<T>(
+  state: HistoryState<T>,
+  isEqual: (a: T, b: T) => boolean = Object.is
+): HistoryState<T> {
+  // If an in-flight transaction has modified present, undo reverts cleanly to transactionStart first
+  if (state.transactionStart !== null && !isEqual(state.transactionStart, state.present)) {
+    return {
+      past: state.past,
+      present: state.transactionStart,
+      future: [state.present, ...state.future],
+      lastCoalesceKey: null,
+      lastCommitAt: 0,
+      transactionStart: null,
+    };
+  }
   if (state.past.length === 0) {
     return state.transactionStart !== null ? { ...state, transactionStart: null } : state;
   }

@@ -112,7 +112,7 @@ export function useEditorHistory(initialSnapshot: EditorSnapshot) {
   }, []);
 
   const undo = useCallback(() => {
-    setHistory((prev) => undoHistory(prev));
+    setHistory((prev) => undoHistory(prev, areEditorSnapshotsEqual));
   }, []);
 
   const redo = useCallback(() => {

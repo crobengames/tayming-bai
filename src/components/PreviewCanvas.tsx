@@ -386,6 +386,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
+            onLostPointerCapture={handlePointerUp}
             style={{
               backgroundColor: background.color || "#000000",
               aspectRatio: aspectMetrics.cssAspectRatio,
