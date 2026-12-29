@@ -1,0 +1,274 @@
+export const WAVEFORM_BUCKET_COUNT = 2400;
+export const WAVEFORM_MIN_BUCKETS = 64;
+export const WAVEFORM_MAX_BUCKETS = 4096;
+
+export const WAVEFORM_MIN_ZOOM = 1;
+export const WAVEFORM_MAX_ZOOM = 16;
+export const WAVEFORM_ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16] as const;
+
+export interface WaveformViewport {
+  zoom: number;
+  /** Normalized start of visible window in [0, 1 - 1/zoom] */
+  viewStart: number;
+  /** Normalized end of visible window in [1/zoom, 1] */
+  viewEnd: number;
+}
+
+export interface SnapResult {
+  value: number;
+  snapped: boolean;
+}
+
+export interface WindowSnapResult {
+  startSec: number;
+  snappedEdge: "start" | "end" | null;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function round3(val: number): number {
+  return Math.round(val * 1000) / 1000;
+}
+
+/**
+ * Downsamples mono PCM samples into normalized [0, 1] amplitude buckets.
+ * Uses a peak-weighted RMS blend and perceptual power curve so both quiet
+ * vocal passages and strong rhythmic transients stay clearly visible.
+ */
+export function computeWaveformPeaksFromPcm(
+  samples: ArrayLike<number>,
+  bucketCount: number = WAVEFORM_BUCKET_COUNT,
+  sampleScale = 1
+): number[] {
+  const safeBuckets = Math.max(1, Math.floor(bucketCount));
+  const len = samples.length;
+  if (len === 0) {
+    return new Array<number>(safeBuckets).fill(0);
+  }
+
+  const raw = new Float64Array(safeBuckets);
+  let globalMax = 0;
+
+  for (let b = 0; b < safeBuckets; b++) {
+    const startIdx = Math.floor((b * len) / safeBuckets);
+    const endIdx = Math.max(startIdx + 1, Math.floor(((b + 1) * len) / safeBuckets));
+    const clampedEnd = Math.min(len, endIdx);
+
+    let maxAbs = 0;
+    let sumSq = 0;
+    let count = 0;
+
+    for (let i = startIdx; i < clampedEnd; i++) {
+      const v = Math.abs(samples[i] * sampleScale);
+      if (v > maxAbs) maxAbs = v;
+      sumSq += v * v;
+      count++;
+    }
+
+    const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+    const blended = 0.8 * maxAbs + 0.2 * rms;
+    raw[b] = blended;
+    if (blended > globalMax) globalMax = blended;
+  }
+
+  if (globalMax <= 1e-9) {
+    return new Array<number>(safeBuckets).fill(0);
+  }
+
+  const invMax = 1 / globalMax;
+  const out = new Array<number>(safeBuckets);
+  for (let b = 0; b < safeBuckets; b++) {
+    const normalized = clamp(raw[b] * invMax, 0, 1);
+    // Gentle perceptual lift so quieter lyrics remain readable alongside loud peaks
+    const lifted = normalized > 0 ? Math.pow(normalized, 0.85) : 0;
+    out[b] = round3(clamp(lifted, 0, 1));
+  }
+  return out;
+}
+
+/**
+ * Resamples the visible [viewStartRatio, viewEndRatio] slice of peak data into
+ * an exact barCount using max-pooling so transients stay sharp at every zoom level.
+ */
+export function resamplePeaksForViewport(
+  peaks: readonly number[],
+  viewStartRatio: number,
+  viewEndRatio: number,
+  barCount: number
+): number[] {
+  const safeBars = Math.max(1, Math.floor(barCount));
+  const total = peaks.length;
+  if (total === 0) {
+    return new Array<number>(safeBars).fill(0);
+  }
+
+  const start = clamp(viewStartRatio, 0, 1);
+  const end = clamp(viewEndRatio, start, 1);
+  const span = Math.max(1e-6, end - start);
+
+  const out = new Array<number>(safeBars);
+  for (let i = 0; i < safeBars; i++) {
+    const segStartRatio = start + (i / safeBars) * span;
+    const segEndRatio = start + ((i + 1) / safeBars) * span;
+
+    const fromIdx = clamp(Math.floor(segStartRatio * total), 0, total - 1);
+    const toIdx = clamp(Math.ceil(segEndRatio * total), fromIdx + 1, total);
+
+    let maxVal = 0;
+    for (let j = fromIdx; j < toIdx; j++) {
+      const p = peaks[j];
+      if (p > maxVal) maxVal = p;
+    }
+    out[i] = clamp(maxVal, 0, 1);
+  }
+  return out;
+}
+
+export function clampViewport(zoom: number, viewStart: number): WaveformViewport {
+  const safeZoom = clamp(Number.isFinite(zoom) ? zoom : WAVEFORM_MIN_ZOOM, WAVEFORM_MIN_ZOOM, WAVEFORM_MAX_ZOOM);
+  const span = 1 / safeZoom;
+  const maxStart = Math.max(0, 1 - span);
+  const safeStart = clamp(Number.isFinite(viewStart) ? viewStart : 0, 0, maxStart);
+  const safeEnd = Math.min(1, safeStart + span);
+  return {
+    zoom: safeZoom,
+    viewStart: safeStart,
+    viewEnd: safeEnd,
+  };
+}
+
+/**
+ * Changes zoom level while keeping the track point at `anchorViewportRatio`
+ * (0 = left edge of viewport, 1 = right edge) pinned to the same screen position.
+ */
+export function zoomAroundAnchor(
+  viewport: WaveformViewport,
+  nextZoom: number,
+  anchorViewportRatio: number
+): WaveformViewport {
+  const safeAnchor = clamp(anchorViewportRatio, 0, 1);
+  const clampedNextZoom = clamp(nextZoom, WAVEFORM_MIN_ZOOM, WAVEFORM_MAX_ZOOM);
+  const currentSpan = viewport.viewEnd - viewport.viewStart;
+  const anchorTrackRatio = viewport.viewStart + safeAnchor * currentSpan;
+  const nextSpan = 1 / clampedNextZoom;
+  const desiredStart = anchorTrackRatio - safeAnchor * nextSpan;
+  return clampViewport(clampedNextZoom, desiredStart);
+}
+
+export function stepZoomLevel(currentZoom: number, direction: 1 | -1): number {
+  const eps = 1e-4;
+  if (direction > 0) {
+    for (const step of WAVEFORM_ZOOM_STEPS) {
+      if (step > currentZoom + eps) return step;
+    }
+    return WAVEFORM_MAX_ZOOM;
+  }
+  for (let i = WAVEFORM_ZOOM_STEPS.length - 1; i >= 0; i--) {
+    const step = WAVEFORM_ZOOM_STEPS[i];
+    if (step < currentZoom - eps) return step;
+  }
+  return WAVEFORM_MIN_ZOOM;
+}
+
+/**
+ * Keeps the playhead in view while playing at zoom > 1 by paging forward
+ * when the playhead approaches the right edge (or jumps offscreen left).
+ */
+export function computeAutoFollowViewStart(
+  playheadRatio: number,
+  viewport: WaveformViewport
+): number {
+  if (viewport.zoom <= WAVEFORM_MIN_ZOOM + 1e-6) return 0;
+  const clampedPlayhead = clamp(playheadRatio, 0, 1);
+  const span = viewport.viewEnd - viewport.viewStart;
+
+  // Already comfortably inside the visible viewport
+  if (
+    clampedPlayhead >= viewport.viewStart + span * 0.02 &&
+    clampedPlayhead <= viewport.viewStart + span * 0.92
+  ) {
+    return viewport.viewStart;
+  }
+
+  // Page so playhead sits ~12% from the left edge
+  const desiredStart = clampedPlayhead - span * 0.12;
+  return clampViewport(viewport.zoom, desiredStart).viewStart;
+}
+
+export function viewportRatioToTime(
+  localRatio: number,
+  viewport: WaveformViewport,
+  durationSec: number
+): number {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return 0;
+  const safeLocal = clamp(localRatio, 0, 1);
+  const trackRatio = viewport.viewStart + safeLocal * (viewport.viewEnd - viewport.viewStart);
+  return round3(clamp(trackRatio, 0, 1) * durationSec);
+}
+
+export function timeToViewportRatio(
+  timeSec: number,
+  viewport: WaveformViewport,
+  durationSec: number
+): number {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return 0;
+  const trackRatio = clamp(timeSec / durationSec, 0, 1);
+  const span = Math.max(1e-6, viewport.viewEnd - viewport.viewStart);
+  return (trackRatio - viewport.viewStart) / span;
+}
+
+export function snapTimeToTarget(
+  sec: number,
+  targetSec: number,
+  thresholdSec: number
+): SnapResult {
+  if (thresholdSec > 0 && Math.abs(sec - targetSec) <= thresholdSec) {
+    return { value: targetSec, snapped: true };
+  }
+  return { value: sec, snapped: false };
+}
+
+/**
+ * Magnetically snaps either the start edge or end edge of a sliding clip window
+ * to `targetSec` (typically the current playhead), preferring whichever edge is closer.
+ */
+export function snapWindowToTarget(params: {
+  desiredStartSec: number;
+  windowLenSec: number;
+  totalDurationSec: number;
+  targetSec: number;
+  thresholdSec: number;
+}): WindowSnapResult {
+  const { desiredStartSec, windowLenSec, totalDurationSec, targetSec, thresholdSec } = params;
+  const maxStart = Math.max(0, totalDurationSec - windowLenSec);
+  const clampedStart = clamp(desiredStartSec, 0, maxStart);
+
+  if (thresholdSec <= 0 || totalDurationSec <= 0) {
+    return { startSec: clampedStart, snappedEdge: null };
+  }
+
+  const distStart = Math.abs(clampedStart - targetSec);
+  const distEnd = Math.abs(clampedStart + windowLenSec - targetSec);
+
+  const canSnapStart = distStart <= thresholdSec && targetSec >= 0 && targetSec <= maxStart;
+  const snappedEndStart = targetSec - windowLenSec;
+  const canSnapEnd = distEnd <= thresholdSec && snappedEndStart >= 0 && snappedEndStart <= maxStart;
+
+  if (canSnapStart && canSnapEnd) {
+    if (distStart <= distEnd) {
+      return { startSec: targetSec, snappedEdge: "start" };
+    }
+    return { startSec: snappedEndStart, snappedEdge: "end" };
+  }
+
+  if (canSnapStart) {
+    return { startSec: targetSec, snappedEdge: "start" };
+  }
+  if (canSnapEnd) {
+    return { startSec: snappedEndStart, snappedEdge: "end" };
+  }
+
+  return { startSec: clampedStart, snappedEdge: null };
+}

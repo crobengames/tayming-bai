@@ -29,6 +29,10 @@ import {
   streamAssetWithRanges,
   toPublicAsset,
 } from "./services/mediaStore.js";
+import {
+  clampWaveformBucketCount,
+  getOrExtractWaveformPeaks,
+} from "./services/waveformService.js";
 import { CancelledError, generateOrAlignLyrics } from "./services/geminiService.js";
 import {
   cancelExportJob,
@@ -129,6 +133,29 @@ app.get("/api/media/:id/meta", (req, res) => {
     return;
   }
   res.json(toPublicAsset(asset));
+});
+
+app.get("/api/media/:id/waveform", async (req, res) => {
+  const asset = getAsset(req.params.id);
+  if (!asset || asset.kind !== "audio") {
+    res.status(404).json({ error: "Audio asset not found." });
+    return;
+  }
+  const bucketCount = clampWaveformBucketCount(req.query.buckets);
+  try {
+    const peaks = await getOrExtractWaveformPeaks(asset.id, asset.filePath, bucketCount);
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.json({
+      assetId: asset.id,
+      bucketCount: peaks.length,
+      durationSec: asset.durationSec,
+      peaks,
+    });
+  } catch (err) {
+    res.status(503).json({
+      error: (err as Error).message || "Failed to extract audio waveform.",
+    });
+  }
 });
 
 app.get("/api/media/:id", (req, res) => {

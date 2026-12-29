@@ -13,6 +13,7 @@ import {
 import path from "node:path";
 import type { Request, Response } from "express";
 import type { MediaAsset } from "../../src/shared/types.js";
+import { invalidateWaveformCache } from "./waveformService.js";
 
 const TMP_MEDIA_DIR = path.resolve(process.cwd(), "server", "tmp", "media");
 
@@ -290,6 +291,7 @@ export function deleteAsset(id: string): boolean {
   const asset = assets.get(id);
   if (!asset) return false;
   assets.delete(id);
+  invalidateWaveformCache(id);
   if (asset.ownedByTemp) {
     try {
       if (existsSync(asset.filePath)) unlinkSync(asset.filePath);
