@@ -15,8 +15,6 @@ interface TitleCardOverlayProps {
   timing: ResolvedTitleCardTiming;
   stageSize: { width: number; height: number };
   playbackStore: PlaybackTimeStore;
-  isPlaying: boolean;
-  isEditingTitleCard: boolean;
   isDragging: boolean;
   zIndex: number;
   onPointerDown: (e: React.PointerEvent) => void;
@@ -28,35 +26,21 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   timing,
   stageSize,
   playbackStore,
-  isPlaying,
-  isEditingTitleCard,
   isDragging,
   zIndex,
   onPointerDown,
 }: TitleCardOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
 
-  const isForceEditingPreview = !isPlaying && isEditingTitleCard && config.enabled;
-  const effectiveText: TitleCardText = useMemo(() => {
-    if (text.title.trim() || text.subtext.trim()) return text;
-    if (isForceEditingPreview) {
-      return { title: "Song Title", subtext: "Artist / Subtitle" };
-    }
-    return text;
-  }, [text, isForceEditingPreview]);
-
-  const isPlaceholder =
-    isForceEditingPreview && !text.title.trim() && !text.subtext.trim();
-
   const layout = useMemo(
     () =>
       computeTitleCardLayout({
-        text: effectiveText,
+        text,
         config,
         width: stageSize.width,
         height: stageSize.height,
       }),
-    [effectiveText, config, stageSize.width, stageSize.height]
+    [text, config, stageSize.width, stageSize.height]
   );
 
   const textShadow = useMemo(() => {
@@ -127,7 +111,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     [config.boxEnabled, config.boxColor, config.boxOpacity, layout.subtextFontSize]
   );
 
-  if (!config.enabled) return null;
+  if (!config.enabled || !timing.shouldRender) return null;
   if (layout.titleLines.length === 0 && layout.subtextLines.length === 0) return null;
 
   const evaluated = evaluateTitleCardAtTime({
@@ -137,13 +121,11 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     titleFontSizePx: layout.titleFontSize,
   });
 
-  // While paused on the Title Card tab, keep card visible at full opacity so user can style/drag freely
-  const showForced = isForceEditingPreview && !evaluated.visible;
-  if (!evaluated.visible && !showForced) return null;
+  if (!evaluated.visible) return null;
 
-  const finalOpacity = showForced ? (isPlaceholder ? 0.65 : 1) : evaluated.opacity;
-  const translateY = showForced ? 0 : evaluated.translateYPx;
-  const scale = showForced ? 1 : evaluated.scale;
+  const finalOpacity = evaluated.opacity;
+  const translateY = evaluated.translateYPx;
+  const scale = evaluated.scale;
 
   const transformOrigin =
     config.align === "left"

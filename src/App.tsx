@@ -1074,8 +1074,6 @@ export default function App() {
     ]
   );
 
-  const isEditingTitleCard = rightTab === "style" && styleSubTab === "titleCard";
-
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#161616] text-neutral-100">
       {/* Hidden Audio Engine */}
@@ -1179,7 +1177,6 @@ export default function App() {
           titleCardText={titleCardText}
           titleCardTiming={titleCardTiming}
           layerOrder={layerOrder}
-          isEditingTitleCard={isEditingTitleCard}
           analyserNode={playback.analyserNode}
           waveformPeaks={waveformPeaks}
           isWaveformLoading={isWaveformLoading}

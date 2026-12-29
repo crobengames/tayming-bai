@@ -47,7 +47,6 @@ interface PreviewCanvasProps {
   titleCardText: TitleCardText;
   titleCardTiming: ResolvedTitleCardTiming;
   layerOrder: OverlayLayerId[];
-  isEditingTitleCard: boolean;
   analyserNode: AnalyserNode | null;
   waveformPeaks: readonly number[] | null;
   isWaveformLoading?: boolean;
@@ -135,7 +134,6 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   titleCardText,
   titleCardTiming,
   layerOrder,
-  isEditingTitleCard,
   analyserNode,
   waveformPeaks,
   isWaveformLoading = false,
@@ -308,8 +306,13 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     return map;
   }, [layerOrder]);
 
-  const suppressLyricsIdleAtZero =
-    Boolean(titleCard.enabled && (titleCardTiming.shouldRender || isEditingTitleCard));
+  const titleCardWindow = useMemo(
+    () =>
+      titleCard.enabled && titleCardTiming.shouldRender
+        ? { startSec: titleCardTiming.startSec, endSec: titleCardTiming.endSec }
+        : null,
+    [titleCard.enabled, titleCardTiming.shouldRender, titleCardTiming.startSec, titleCardTiming.endSec]
+  );
 
   const exportTrimRange = useMemo(
     () =>
@@ -458,7 +461,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 isPlaying={isPlaying}
                 isDragging={dragTarget === "lyrics"}
                 zIndex={layerZIndex.lyrics}
-                suppressIdleAtZero={suppressLyricsIdleAtZero}
+                titleCardWindow={titleCardWindow}
                 onPointerDown={handleLyricsPointerDown}
               />
             )}
@@ -471,8 +474,6 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 timing={titleCardTiming}
                 stageSize={stageSize}
                 playbackStore={playbackStore}
-                isPlaying={isPlaying}
-                isEditingTitleCard={isEditingTitleCard}
                 isDragging={dragTarget === "titleCard"}
                 zIndex={layerZIndex.titleCard}
                 onPointerDown={handleTitleCardPointerDown}
