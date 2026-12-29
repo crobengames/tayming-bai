@@ -49,6 +49,7 @@ import {
   useDebouncedDraftSave,
 } from "./hooks/useProjectDraft";
 import { useEditorHistory } from "./hooks/useEditorHistory";
+import { useAudioWaveform } from "./hooks/useAudioWaveform";
 import { AspectViewSwitcher } from "./components/AspectViewSwitcher";
 import { MediaPanel } from "./components/MediaPanel";
 import { PreviewCanvas } from "./components/PreviewCanvas";
@@ -455,6 +456,7 @@ export default function App() {
   const clipPreviewEndRef = useRef<number | null>(null);
   const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
+  const { peaks: waveformPeaks, isLoading: isWaveformLoading } = useAudioWaveform(audioAsset);
   const eventSourceRef = useRef<EventSource | null>(null);
   const exportPollTimerRef = useRef<number | null>(null);
   const batchCancelledRef = useRef(false);
@@ -2602,6 +2604,8 @@ export default function App() {
           style={style}
           visualizer={visualizer}
           analyserNode={analyserNode}
+          waveformPeaks={waveformPeaks}
+          isWaveformLoading={isWaveformLoading}
           cues={cues}
           offsetMs={exportConfig.offsetMs}
           exportTrimStartSec={exportConfig.trimStartSec}
@@ -2776,6 +2780,8 @@ export default function App() {
                 hasAudio={Boolean(audioAsset)}
                 duration={duration}
                 currentTime={currentTime}
+                waveformPeaks={waveformPeaks}
+                isWaveformLoading={isWaveformLoading}
                 isPreviewingClip={isPreviewingClip}
                 ffmpegAvailable={serverConfig.ffmpegAvailable}
                 exportState={exportState}

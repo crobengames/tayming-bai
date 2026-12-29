@@ -82,6 +82,8 @@ interface ExportPanelProps {
   hasAudio: boolean;
   duration: number;
   currentTime: number;
+  waveformPeaks: readonly number[] | null;
+  isWaveformLoading?: boolean;
   isPreviewingClip: boolean;
   ffmpegAvailable: boolean;
   exportState: ExportState;
@@ -117,6 +119,8 @@ export function ExportPanel({
   hasAudio,
   duration,
   currentTime,
+  waveformPeaks,
+  isWaveformLoading = false,
   isPreviewingClip,
   ffmpegAvailable,
   exportState,
@@ -312,6 +316,8 @@ export function ExportPanel({
       <ExportRangeSlider
         totalDurationSec={duration}
         currentTime={currentTime}
+        waveformPeaks={waveformPeaks}
+        isWaveformLoading={isWaveformLoading}
         trimStartSec={exportConfig.trimStartSec}
         trimEndSec={exportConfig.trimEndSec}
         trimFadeEdges={Boolean(exportConfig.trimFadeEdges)}

@@ -23,9 +23,8 @@ import {
   applyOffset,
   findActiveCueIndex,
   findDisplayContextIndex,
-  formatTimestamp,
-  resolveExportTrimRange,
 } from "../shared/subtitles";
+import { WaveformSeekBar } from "./WaveformSeekBar";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
@@ -49,6 +48,8 @@ interface PreviewCanvasProps {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   analyserNode: AnalyserNode | null;
+  waveformPeaks: readonly number[] | null;
+  isWaveformLoading?: boolean;
   cues: LyricCue[];
   offsetMs: number;
   exportTrimStartSec?: number;
@@ -113,6 +114,8 @@ export function PreviewCanvas({
   style,
   visualizer,
   analyserNode,
+  waveformPeaks,
+  isWaveformLoading = false,
   cues,
   offsetMs,
   exportTrimStartSec,
@@ -143,15 +146,12 @@ export function PreviewCanvas({
   const stageRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const vizCanvasRef = useRef<HTMLCanvasElement>(null);
-  const seekBarRef = useRef<HTMLDivElement>(null);
   const [loadedBgImg, setLoadedBgImg] = useState<HTMLImageElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const [snapX, setSnapX] = useState(false);
   const [snapYTarget, setSnapYTarget] = useState<"center" | "safe-top" | "safe-bottom" | null>(null);
   const [showSafeArea, setShowSafeArea] = useState(true);
-  const [isScrubbing, setIsScrubbing] = useState(false);
-  const [scrubTime, setScrubTime] = useState(0);
   const dragStartOffset = useRef({ dx: 0, dy: 0 });
 
   useEffect(() => {
@@ -671,59 +671,6 @@ export function PreviewCanvas({
     style.transitionEffect === "scroll" &&
     (isPlaceholderPreview || (evaluatedScrollSlots.length === 0 && !isPlaying && previewCueIdx !== -1));
 
-  const displayTime = isScrubbing ? scrubTime : currentTime;
-  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
-  const exportTrimRange = resolveExportTrimRange({
-    trimStartSec: exportTrimStartSec,
-    trimEndSec: exportTrimEndSec,
-    totalDurationSec: duration,
-  });
-  const trimStartPct =
-    duration > 0 ? (exportTrimRange.startSec / exportTrimRange.fullDurationSec) * 100 : 0;
-  const trimEndPct =
-    duration > 0 ? (exportTrimRange.endSec / exportTrimRange.fullDurationSec) * 100 : 100;
-
-  const computeTimeFromPointer = (clientX: number): number => {
-    const rect = seekBarRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || duration <= 0) return 0;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    return Number((ratio * duration).toFixed(3));
-  };
-
-  const handleSeekPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!audioAsset || duration <= 0) return;
-    e.preventDefault();
-    const targetSec = computeTimeFromPointer(e.clientX);
-    setIsScrubbing(true);
-    setScrubTime(targetSec);
-    onScrubStart?.();
-    onSeek(targetSec);
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handleSeekPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isScrubbing || !audioAsset || duration <= 0) return;
-    const targetSec = computeTimeFromPointer(e.clientX);
-    setScrubTime(targetSec);
-    onSeek(targetSec);
-  };
-
-  const handleSeekPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isScrubbing) return;
-    const targetSec = computeTimeFromPointer(e.clientX);
-    setIsScrubbing(false);
-    setScrubTime(targetSec);
-    if (onScrubEnd) {
-      onScrubEnd(targetSec);
-    } else {
-      onSeek(targetSec);
-    }
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    e.currentTarget.blur();
-  };
-
   const isBgImageVisible = Boolean(
     bgAsset && background.mode === "image" && background.imageVisible !== false
   );
@@ -1118,69 +1065,22 @@ export function PreviewCanvas({
 
       {/* Transport & Global Offset Bar */}
       <div className="border-t border-[#434343] bg-[#202020] px-4 py-3">
-        {/* Seek bar (exact pointer-capture track) */}
-        <div className="mb-2.5 flex items-center gap-3">
-          <span className="w-16 font-mono text-xs text-neutral-300">
-            {formatTimestamp(displayTime)}
-          </span>
-          <div
-            ref={seekBarRef}
-            role="slider"
-            aria-label="Audio seek position"
-            aria-valuemin={0}
-            aria-valuemax={Math.round(duration)}
-            aria-valuenow={Math.round(displayTime)}
-            tabIndex={audioAsset ? 0 : -1}
-            onPointerDown={handleSeekPointerDown}
-            onPointerMove={handleSeekPointerMove}
-            onPointerUp={handleSeekPointerUp}
-            onPointerCancel={handleSeekPointerUp}
-            className={`group relative flex h-5 flex-1 touch-none select-none items-center ${
-              audioAsset ? "cursor-pointer" : "cursor-not-allowed opacity-50"
-            }`}
-          >
-            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#3a3a3a] group-hover:h-2">
-              {exportTrimRange.isTrimmed && (
-                <div
-                  className="pointer-events-none absolute top-0 bottom-0 bg-[#3771C8]/55"
-                  style={{
-                    left: `${trimStartPct}%`,
-                    width: `${Math.max(0.5, trimEndPct - trimStartPct)}%`,
-                  }}
-                />
-              )}
-              <div
-                className="relative h-full bg-[#FF6600]"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-            {audioAsset && exportTrimRange.isTrimmed && (
-              <>
-                <div
-                  className="pointer-events-none absolute top-0.5 bottom-0.5 w-0.5 -translate-x-1/2 rounded-full bg-[#3771C8] shadow"
-                  style={{ left: `${trimStartPct}%` }}
-                  title={`Export Start: ${formatTimestamp(exportTrimRange.startSec)}`}
-                />
-                <div
-                  className="pointer-events-none absolute top-0.5 bottom-0.5 w-0.5 -translate-x-1/2 rounded-full bg-[#3771C8] shadow"
-                  style={{ left: `${trimEndPct}%` }}
-                  title={`Export End: ${formatTimestamp(exportTrimRange.endSec)}`}
-                />
-              </>
-            )}
-            {audioAsset && (
-              <div
-                className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-[#FF6600] shadow transition-transform ${
-                  isScrubbing ? "scale-115" : "scale-0 group-hover:scale-100"
-                }`}
-                style={{ left: `${progressPct}%` }}
-              />
-            )}
-          </div>
-          <span className="w-16 text-right font-mono text-xs text-neutral-400">
-            {formatTimestamp(duration)}
-          </span>
-        </div>
+        {/* Zoomable Waveform Seek Bar */}
+        <WaveformSeekBar
+          audioAsset={audioAsset}
+          peaks={waveformPeaks}
+          isWaveformLoading={isWaveformLoading}
+          shiftedCues={shiftedCues}
+          activeCueIdx={activeIdx}
+          currentTime={currentTime}
+          duration={duration}
+          isPlaying={isPlaying}
+          exportTrimStartSec={exportTrimStartSec}
+          exportTrimEndSec={exportTrimEndSec}
+          onSeek={onSeek}
+          onScrubStart={onScrubStart}
+          onScrubEnd={onScrubEnd}
+        />
 
         {/* Controls row */}
         <div className="flex flex-wrap items-center justify-between gap-3">

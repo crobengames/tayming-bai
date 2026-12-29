@@ -8,6 +8,10 @@ import {
   parseTimestamp,
   resolveExportTrimRange,
 } from "../shared/subtitles";
+import { snapTimeToTarget, snapWindowToTarget } from "../shared/waveform";
+import { WaveformCanvas } from "./WaveformCanvas";
+
+const PLAYHEAD_SNAP_THRESHOLD_PX = 8;
 
 interface TimeInputBoxProps {
   label: string;
@@ -110,6 +114,8 @@ function TimeInputBox({
 export interface ExportRangeSliderProps {
   totalDurationSec: number;
   currentTime: number;
+  waveformPeaks?: readonly number[] | null;
+  isWaveformLoading?: boolean;
   trimStartSec?: number;
   trimEndSec?: number;
   trimFadeEdges: boolean;
@@ -125,6 +131,8 @@ type DragMode = "start" | "end" | "window" | null;
 export function ExportRangeSlider({
   totalDurationSec,
   currentTime,
+  waveformPeaks = null,
+  isWaveformLoading = false,
   trimStartSec,
   trimEndSec,
   trimFadeEdges,
@@ -136,6 +144,7 @@ export function ExportRangeSlider({
 }: ExportRangeSliderProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [dragMode, setDragMode] = useState<DragMode>(null);
+  const [snappedToPlayhead, setSnappedToPlayhead] = useState(false);
   const [isLengthLocked, setIsLengthLocked] = useState(false);
   const [lockedLengthSec, setLockedLengthSec] = useState(DEFAULT_CUSTOM_EXPORT_LENGTH_SEC);
   const dragWindowRef = useRef({ offsetSec: 0, lengthSec: DEFAULT_CUSTOM_EXPORT_LENGTH_SEC });
@@ -223,44 +232,85 @@ export function ExportRangeSlider({
     return round2(ratio * range.fullDurationSec);
   };
 
-  const applyDrag = (mode: Exclude<DragMode, null>, clientX: number) => {
+  const getSnapThresholdSec = (bypassSnap: boolean): number => {
+    if (bypassSnap || !hasDuration) return 0;
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 0;
+    return (PLAYHEAD_SNAP_THRESHOLD_PX / rect.width) * range.fullDurationSec;
+  };
+
+  const applyDrag = (mode: Exclude<DragMode, null>, clientX: number, shiftKey: boolean) => {
     const sec = secFromClientX(clientX);
+    const thresholdSec = getSnapThresholdSec(shiftKey);
+
     if (mode === "window") {
       const desiredStart = sec - dragWindowRef.current.offsetSec;
+      const len = dragWindowRef.current.lengthSec;
+
+      const winSnap = snapWindowToTarget({
+        desiredStartSec: desiredStart,
+        windowLenSec: len,
+        totalDurationSec: range.fullDurationSec,
+        targetSec: currentTime,
+        thresholdSec,
+      });
+
       if (isLengthLocked) {
-        emitWindowFromStart(desiredStart, dragWindowRef.current.lengthSec);
+        if (winSnap.snappedEdge) {
+          setSnappedToPlayhead(true);
+          emitWindowFromStart(winSnap.startSec, len);
+        } else {
+          // Allow start edge to snap near playhead even close to track end (where window caps)
+          const startOnly = snapTimeToTarget(desiredStart, currentTime, thresholdSec);
+          setSnappedToPlayhead(startOnly.snapped);
+          emitWindowFromStart(startOnly.value, len);
+        }
       } else {
-        const len = dragWindowRef.current.lengthSec;
-        const clampedStart = round2(
-          Math.max(0, Math.min(Math.max(0, range.fullDurationSec - len), desiredStart))
-        );
+        setSnappedToPlayhead(Boolean(winSnap.snappedEdge));
+        const clampedStart = round2(winSnap.startSec);
         emitRange(clampedStart, clampedStart + len);
       }
       return;
     }
 
     if (mode === "start") {
+      const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
+      const maxStart = isLengthLocked
+        ? range.fullDurationSec - minClip
+        : range.endSec - minClip;
+      const canUseSnap = snapped.snapped && snapped.value <= maxStart;
+      const targetStart = canUseSnap ? snapped.value : sec;
+      setSnappedToPlayhead(canUseSnap);
+
       if (isLengthLocked) {
-        emitWindowFromStart(sec, lockedLengthSec);
+        emitWindowFromStart(targetStart, lockedLengthSec);
       } else {
-        emitRange(Math.min(sec, range.endSec - minClip), range.endSec);
+        emitRange(Math.min(targetStart, range.endSec - minClip), range.endSec);
       }
       return;
     }
 
     // End handle resizes freely and unlocks fixed length
     setIsLengthLocked(false);
-    emitRange(range.startSec, Math.max(sec, range.startSec + minClip));
+    const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
+    const minEnd = range.startSec + minClip;
+    const canUseSnap = snapped.snapped && snapped.value >= minEnd;
+    const targetEnd = canUseSnap ? snapped.value : sec;
+    setSnappedToPlayhead(canUseSnap);
+    emitRange(range.startSec, Math.max(targetEnd, minEnd));
   };
 
   const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || !hasDuration) return;
     e.preventDefault();
     const sec = secFromClientX(e.clientX);
+    const thresholdSec = getSnapThresholdSec(e.shiftKey);
     if (isLengthLocked) {
       dragWindowRef.current = { offsetSec: 0, lengthSec: lockedLengthSec };
       setDragMode("window");
-      emitWindowFromStart(sec, lockedLengthSec);
+      const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
+      setSnappedToPlayhead(snapped.snapped);
+      emitWindowFromStart(snapped.value, lockedLengthSec);
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
@@ -269,7 +319,7 @@ export function ExportRangeSlider({
     const distEnd = Math.abs(sec - range.endSec);
     const chosen: "start" | "end" = distStart <= distEnd ? "start" : "end";
     setDragMode(chosen);
-    applyDrag(chosen, e.clientX);
+    applyDrag(chosen, e.clientX, e.shiftKey);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -302,12 +352,13 @@ export function ExportRangeSlider({
 
   const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragMode || disabled || !hasDuration) return;
-    applyDrag(dragMode, e.clientX);
+    applyDrag(dragMode, e.clientX, e.shiftKey);
   };
 
   const handleTrackPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragMode) return;
     setDragMode(null);
+    setSnappedToPlayhead(false);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -331,6 +382,11 @@ export function ExportRangeSlider({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {snappedToPlayhead && (
+            <span className="rounded bg-[#FF6600]/25 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#FF6600]">
+              Snap
+            </span>
+          )}
           {hasDuration && (
             <span
               className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
@@ -363,49 +419,75 @@ export function ExportRangeSlider({
         </div>
       ) : (
         <>
-          {/* Dual-handle smart range slider with draggable sliding window bar */}
+          {/* Dual-handle waveform trim slider with draggable sliding window & playhead snap */}
           <div
             ref={trackRef}
             onPointerDown={handleTrackPointerDown}
             onPointerMove={handleTrackPointerMove}
             onPointerUp={handleTrackPointerUp}
             onPointerCancel={handleTrackPointerUp}
-            className={`relative flex h-6 touch-none select-none items-center ${
+            className={`relative h-8 w-full touch-none select-none overflow-hidden rounded border border-[#353740] bg-[#18191f] ${
               disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
             }`}
+            title="Drag Start/End handles or slide clip window (snaps to playhead; hold Shift to bypass snap)"
           >
-            {/* Base rail */}
-            <div className="relative h-2 w-full rounded-full bg-[#333]">
-              {/* Highlighted range bar (draggable to slide window left/right) */}
-              <div
-                onPointerDown={handleBarPointerDown}
-                style={{
-                  left: `${startPct}%`,
-                  width: `${Math.max(1, endPct - startPct)}%`,
-                }}
-                title={
-                  range.isTrimmed || isLengthLocked
-                    ? "Drag bar to slide clip window along the track"
-                    : "Full audio length"
-                }
-                className={`absolute top-0 bottom-0 rounded-full transition-colors ${
-                  range.isTrimmed
-                    ? dragMode === "window"
-                      ? "cursor-grabbing bg-[#ff7a22]"
-                      : "cursor-grab bg-[#FF6600] hover:bg-[#ff7a22]"
-                    : "bg-[#3771C8]"
-                }`}
-              />
-            </div>
+            {/* Mirrored Audio Waveform */}
+            <WaveformCanvas
+              peaks={waveformPeaks}
+              isLoading={isWaveformLoading}
+              variant="trim"
+              trimStartRatio={startPct / 100}
+              trimEndRatio={endPct / 100}
+              isTrimmed={range.isTrimmed}
+            />
 
-            {/* Live playhead reference tick */}
+            {/* Dimmed outside-clip shading */}
+            {range.isTrimmed && startPct > 0 && (
+              <div
+                className="pointer-events-none absolute top-0 bottom-0 left-0 bg-black/45"
+                style={{ width: `${startPct}%` }}
+              />
+            )}
+            {range.isTrimmed && endPct < 100 && (
+              <div
+                className="pointer-events-none absolute top-0 right-0 bottom-0 bg-black/45"
+                style={{ width: `${100 - endPct}%` }}
+              />
+            )}
+
+            {/* Active range window (draggable to slide window left/right) */}
             <div
-              className="pointer-events-none absolute top-1 bottom-1 w-0.5 -translate-x-1/2 rounded-full bg-white/75"
+              onPointerDown={handleBarPointerDown}
+              style={{
+                left: `${startPct}%`,
+                width: `${Math.max(1, endPct - startPct)}%`,
+              }}
+              title={
+                range.isTrimmed || isLengthLocked
+                  ? "Drag clip window to slide along waveform (snaps to playhead; hold Shift to bypass)"
+                  : "Full audio length"
+              }
+              className={`absolute top-0 bottom-0 transition-colors ${
+                range.isTrimmed
+                  ? dragMode === "window"
+                    ? "cursor-grabbing border-y-2 border-[#ff7a22] bg-[#FF6600]/12"
+                    : "cursor-grab border-y-2 border-[#FF6600]/90 bg-[#FF6600]/8 hover:bg-[#FF6600]/14"
+                  : "border-y border-[#3771C8]/75"
+              }`}
+            />
+
+            {/* Live playhead reference tick (highlights orange when magnetically snapped) */}
+            <div
+              className={`pointer-events-none absolute top-0 bottom-0 z-10 -translate-x-1/2 transition-colors ${
+                snappedToPlayhead
+                  ? "w-0.5 bg-[#FF6600] shadow-[0_0_8px_#FF6600]"
+                  : "w-[1.5px] bg-white/80"
+              }`}
               style={{ left: `${playheadPct}%` }}
               title={`Playhead: ${formatTimestamp(currentTime)}`}
             />
 
-            {/* Start handle */}
+            {/* Start vertical trim handle */}
             <div
               role="slider"
               aria-label="Export start time"
@@ -416,15 +498,19 @@ export function ExportRangeSlider({
               aria-valuenow={Math.round(range.startSec)}
               onPointerDown={(e) => handleThumbPointerDown("start", e)}
               style={{ left: `${startPct}%` }}
-              className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow transition-transform ${
+              className={`absolute top-0 bottom-0 flex w-2.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-[2px] border border-white/85 shadow transition-colors ${
                 dragMode === "start"
-                  ? "z-20 scale-115 border-white bg-[#FF6600]"
-                  : "z-10 border-white bg-[#FF6600] hover:scale-110"
+                  ? "z-20 bg-[#ff7a22]"
+                  : range.isTrimmed
+                    ? "z-10 bg-[#FF6600] hover:bg-[#ff7a22]"
+                    : "z-10 bg-[#3771C8] hover:bg-[#4984dc]"
               }`}
-              title={`Start: ${formatTimestamp(range.startSec)}`}
-            />
+              title={`Start: ${formatTimestamp(range.startSec)} (snaps to playhead; hold Shift to bypass)`}
+            >
+              <span className="h-3 w-px rounded-full bg-white/85" />
+            </div>
 
-            {/* End handle */}
+            {/* End vertical trim handle */}
             <div
               role="slider"
               aria-label="Export end time"
@@ -433,13 +519,17 @@ export function ExportRangeSlider({
               aria-valuenow={Math.round(range.endSec)}
               onPointerDown={(e) => handleThumbPointerDown("end", e)}
               style={{ left: `${endPct}%` }}
-              className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow transition-transform ${
+              className={`absolute top-0 bottom-0 flex w-2.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-[2px] border border-white/85 shadow transition-colors ${
                 dragMode === "end"
-                  ? "z-20 scale-115 border-white bg-[#FF6600]"
-                  : "z-10 border-white bg-[#FF6600] hover:scale-110"
+                  ? "z-20 bg-[#ff7a22]"
+                  : range.isTrimmed
+                    ? "z-10 bg-[#FF6600] hover:bg-[#ff7a22]"
+                    : "z-10 bg-[#3771C8] hover:bg-[#4984dc]"
               }`}
-              title={`End: ${formatTimestamp(range.endSec)}`}
-            />
+              title={`End: ${formatTimestamp(range.endSec)} (snaps to playhead; hold Shift to bypass)`}
+            >
+              <span className="h-3 w-px rounded-full bg-white/85" />
+            </div>
           </div>
 
           {/* Max Length + Lock toggle row */}
