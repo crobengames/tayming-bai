@@ -9,6 +9,7 @@ import type {
   SavedProjectView,
 } from "../../src/shared/types.js";
 import {
+  normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
   normalizeTitleCardConfig,
@@ -69,6 +70,7 @@ export async function persistMediaSlotAsync(
 
 export function cloneSavedView(view: SavedProjectView, customized: boolean): SavedProjectView {
   const normalizedTitleCard = normalizeTitleCardConfig(view.titleCard);
+  const normalizedEndCard = normalizeEndCardConfig(view.endCard);
   return {
     customized,
     background: { ...view.background },
@@ -84,6 +86,10 @@ export function cloneSavedView(view: SavedProjectView, customized: boolean): Sav
     titleCard: {
       ...normalizedTitleCard,
       titleGradientColors: [...normalizedTitleCard.titleGradientColors],
+    },
+    endCard: {
+      ...normalizedEndCard,
+      titleGradientColors: [...normalizedEndCard.titleGradientColors],
     },
     layerOrder: normalizeLayerOrder(view.layerOrder),
     media: view.media
@@ -113,6 +119,7 @@ export function normalizeSavedView(
     style: normalizeLyricsStyleConfig(rawView?.style),
     visualizer: normalizeVisualizerConfig(rawView?.visualizer),
     titleCard: normalizeTitleCardConfig(rawView?.titleCard),
+    endCard: normalizeEndCardConfig(rawView?.endCard),
     layerOrder: normalizeLayerOrder(rawView?.layerOrder),
     media:
       bgMeta || logoMeta

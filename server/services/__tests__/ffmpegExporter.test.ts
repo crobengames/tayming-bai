@@ -773,13 +773,14 @@ describe("generateGradientPpmBuffer", () => {
     }
   });
 
-  it("composites Logo on top of Title Card, Lyrics, and Visualizer by default, and respects custom layerOrder", () => {
+  it("composites Logo on top of End Card, Title Card, Lyrics, and Visualizer by default, and respects custom layerOrder", () => {
     const defaultRes = buildFfmpegArgs({
       audioPath: "song.mp3",
       backgroundImagePath: "bg.jpg",
       logoImagePath: "logo.png",
       assFileName: "subtitles.ass",
       titleCardAssFileName: "title_card.ass",
+      endCardAssFileName: "end_card.ass",
       outputFileName: "output.mp4",
       durationSec: 45,
       background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image" },
@@ -792,18 +793,20 @@ describe("generateGradientPpmBuffer", () => {
     expect(fc).toContain("[bgloop]");
     expect(fc).toContain("[withviz]ass=subtitles.ass[withlyrics]");
     expect(fc).toContain("[withlyrics]ass=title_card.ass[withtitle]");
-    expect(fc).toContain("[withtitle][logo]overlay=");
+    expect(fc).toContain("[withtitle]ass=end_card.ass[withend]");
+    expect(fc).toContain("[withend][logo]overlay=");
     expect(fc).toContain("eof_action=repeat");
     expect(defaultRes.outputLabel).toBe("[withlogo]");
 
-    // Custom order: Logo -> Visualizer -> Lyrics -> Title Card (Title Card on top, Logo uses single-frame fast path)
+    // Custom order: Logo -> Visualizer -> Lyrics -> Title Card -> End Card (End Card on top, Logo uses single-frame fast path)
     const customRes = buildFfmpegArgs({
       audioPath: "song.mp3",
       backgroundImagePath: "bg.jpg",
       logoImagePath: "logo.png",
       assFileName: "subtitles.ass",
       titleCardAssFileName: "title_card.ass",
-      layerOrder: ["logo", "visualizer", "lyrics", "titleCard"],
+      endCardAssFileName: "end_card.ass",
+      layerOrder: ["logo", "visualizer", "lyrics", "titleCard", "endCard"],
       outputFileName: "output.mp4",
       durationSec: 45,
       background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image" },
@@ -815,16 +818,20 @@ describe("generateGradientPpmBuffer", () => {
     const cfc = customRes.filterComplex;
     expect(cfc).toContain("[withlogo]");
     expect(cfc).toContain("[withviz]ass=subtitles.ass[withlyrics]");
-    expect(cfc).toContain("[withlyrics]ass=title_card.ass[vout]");
+    expect(cfc).toContain("[withlyrics]ass=title_card.ass[withtitle]");
+    expect(cfc).toContain("[withtitle]ass=end_card.ass[vout]");
     expect(customRes.outputLabel).toBe("[vout]");
   });
 
-  it("supports dual-pass gradient compositing for Title Card and computes vertical/horizontal gradient span", () => {
+  it("supports dual-pass gradient compositing for Title Card and End Card", () => {
     const res = buildFfmpegArgs({
       audioPath: "song.mp3",
       titleCardAssFileName: "title_card_base.ass",
       titleCardGradientMaskAssFileName: "title_card_mask.ass",
       titleCardGradientFileName: "title_card_gradient.ppm",
+      endCardAssFileName: "end_card_base.ass",
+      endCardGradientMaskAssFileName: "end_card_mask.ass",
+      endCardGradientFileName: "end_card_gradient.ppm",
       outputFileName: "output.mp4",
       durationSec: 30,
       background: DEFAULT_BACKGROUND_CONFIG,
@@ -835,7 +842,11 @@ describe("generateGradientPpmBuffer", () => {
     expect(res.filterComplex).toContain("ass=title_card_base.ass[titlebase]");
     expect(res.filterComplex).toContain("ass=title_card_mask.ass,format=gray[titlemask]");
     expect(res.filterComplex).toContain("[titlegrad][titlemask]alphamerge[titlefill]");
-    expect(res.filterComplex).toContain("[titlebase][titlefill]overlay=0:0:shortest=1[vout]");
+    expect(res.filterComplex).toContain("[titlebase][titlefill]overlay=0:0:shortest=1[withtitle]");
+    expect(res.filterComplex).toContain("[withtitle]ass=end_card_base.ass[endbase]");
+    expect(res.filterComplex).toContain("ass=end_card_mask.ass,format=gray[endmask]");
+    expect(res.filterComplex).toContain("[endgrad][endmask]alphamerge[endfill]");
+    expect(res.filterComplex).toContain("[endbase][endfill]overlay=0:0:shortest=1[vout]");
 
     const span = getTitleCardGradientSpan(
       1920,

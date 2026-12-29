@@ -7,11 +7,14 @@ import path from "node:path";
 import {
   getCurrentYearString,
   MAX_GRADIENT_COLORS,
+  normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   stripMp4Extension,
   type BackgroundConfig,
+  type CardVisualStyleConfig,
+  type EndCardConfig,
   type ExportConfig,
   type GradientDirection,
   type LogoConfig,
@@ -42,7 +45,11 @@ import {
   wrapLyricText,
 } from "../../src/shared/lyricLayout.js";
 import { computeTitleCardLayout } from "../../src/shared/titleCard.js";
-import { generateAssSubtitle, generateTitleCardAss } from "./assGenerator.js";
+import {
+  generateAssSubtitle,
+  generateEndCardAss,
+  generateTitleCardAss,
+} from "./assGenerator.js";
 import {
   buildBackgroundFilterGraph,
   generateVignettePgmBuffer,
@@ -63,6 +70,8 @@ export interface ExportJobParams {
   visualizer?: VisualizerConfig;
   titleCard?: TitleCardConfig;
   titleCardText?: TitleCardText;
+  endCard?: EndCardConfig;
+  endCardText?: TitleCardText;
   layerOrder?: OverlayLayerId[];
   exportConfig: ExportConfig;
   cues: LyricCue[];
@@ -232,7 +241,7 @@ export function getLyricsGradientSpan(
 export function getTitleCardGradientSpan(
   width: number,
   height: number,
-  config: TitleCardConfig,
+  config: CardVisualStyleConfig,
   text: TitleCardText
 ): { start: number; end: number } {
   const direction = config.titleGradientDirection || "horizontal";
@@ -527,7 +536,7 @@ function appendAssOverlayStage(params: {
   useGradient: boolean;
   gradientMaskAssFileName?: string;
   gradientInputIdx: number;
-  prefix: "lyric" | "title";
+  prefix: "lyric" | "title" | "end";
   outLabel: string;
   width: number;
   height: number;
@@ -620,6 +629,9 @@ export function buildFfmpegArgs(params: {
   titleCardAssFileName?: string;
   titleCardGradientFileName?: string;
   titleCardGradientMaskAssFileName?: string;
+  endCardAssFileName?: string;
+  endCardGradientFileName?: string;
+  endCardGradientMaskAssFileName?: string;
   layerOrder?: OverlayLayerId[];
   outputFileName: string;
   durationSec: number;
@@ -643,6 +655,9 @@ export function buildFfmpegArgs(params: {
     titleCardAssFileName,
     titleCardGradientFileName,
     titleCardGradientMaskAssFileName,
+    endCardAssFileName,
+    endCardGradientFileName,
+    endCardGradientMaskAssFileName,
     layerOrder,
     outputFileName,
     durationSec,
@@ -697,6 +712,9 @@ export function buildFfmpegArgs(params: {
   const hasTitleCard = Boolean(titleCardAssFileName);
   const useTitleCardGradient =
     hasTitleCard && Boolean(titleCardGradientFileName && titleCardGradientMaskAssFileName);
+  const hasEndCard = Boolean(endCardAssFileName);
+  const useEndCardGradient =
+    hasEndCard && Boolean(endCardGradientFileName && endCardGradientMaskAssFileName);
 
   const inputs = new InputRegistry();
   inputs.add(audioPath); // input 0 is always audio
@@ -706,12 +724,14 @@ export function buildFfmpegArgs(params: {
   const vizGradInputIdx = inputs.addIf(useVizGradient, visualizerGradientFileName);
   const lyricGradInputIdx = inputs.addIf(useLyricsGradient, lyricsGradientFileName);
   const titleGradInputIdx = inputs.addIf(useTitleCardGradient, titleCardGradientFileName);
+  const endGradInputIdx = inputs.addIf(useEndCardGradient, endCardGradientFileName);
 
   const isLayerActive = (id: OverlayLayerId): boolean => {
     if (id === "logo") return hasLogo;
     if (id === "visualizer") return hasVisualizer;
     if (id === "lyrics") return hasLyrics;
-    return hasTitleCard;
+    if (id === "titleCard") return hasTitleCard;
+    return hasEndCard;
   };
   const activeOrderedLayers = orderedLayers.filter(isLayerActive);
   const logoIsFirstActiveOverlay = activeOrderedLayers[0] === "logo";
@@ -806,6 +826,22 @@ export function buildFfmpegArgs(params: {
         gradientMaskAssFileName: titleCardGradientMaskAssFileName,
         gradientInputIdx: titleGradInputIdx,
         prefix: "title",
+        outLabel,
+        width,
+        height,
+        fps,
+        safeDuration,
+      });
+    } else if (layerId === "endCard" && endCardAssFileName) {
+      const outLabel = lastActiveLayer === "endCard" ? "vout" : "withend";
+      currentLabel = appendAssOverlayStage({
+        filters,
+        currentLabel,
+        assFileName: endCardAssFileName,
+        useGradient: useEndCardGradient,
+        gradientMaskAssFileName: endCardGradientMaskAssFileName,
+        gradientInputIdx: endGradInputIdx,
+        prefix: "end",
         outLabel,
         width,
         height,
@@ -1049,6 +1085,78 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     }
   }
 
+  let endCardAssFileName: string | undefined;
+  let endCardGradientMaskAssFileName: string | undefined;
+  let endCardGradientFileName: string | undefined;
+  if (params.endCard?.enabled) {
+    const normalizedEndCard = normalizeEndCardConfig(params.endCard);
+    const normalizedEndText = normalizeTitleCardText(params.endCardText);
+    const useEndCardGradient =
+      normalizedEndCard.titleColorMode === "gradient" &&
+      normalizedEndCard.titleGradientColors.length >= 2 &&
+      Boolean(normalizedEndText.title.trim());
+
+    const endBaseAss = generateEndCardAss({
+      config: normalizedEndCard,
+      text: normalizedEndText,
+      cues: params.cues,
+      lyricsEnabled,
+      width,
+      height,
+      offsetMs: params.exportConfig.offsetMs,
+      clipDurationSec: progressDurationSec,
+      maxDurationSec: fullDurationSec,
+      ...(trimRange.isTrimmed
+        ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+        : {}),
+      renderPass: useEndCardGradient ? "gradient-base" : "full",
+    });
+
+    if (endBaseAss) {
+      endCardAssFileName = useEndCardGradient ? "end_card_base.ass" : "end_card.ass";
+      pendingWrites.push(writeFile(path.join(jobDir, endCardAssFileName), endBaseAss, "utf8"));
+
+      if (useEndCardGradient) {
+        const endMaskAss = generateEndCardAss({
+          config: normalizedEndCard,
+          text: normalizedEndText,
+          cues: params.cues,
+          lyricsEnabled,
+          width,
+          height,
+          offsetMs: params.exportConfig.offsetMs,
+          clipDurationSec: progressDurationSec,
+          maxDurationSec: fullDurationSec,
+          ...(trimRange.isTrimmed
+            ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+            : {}),
+          renderPass: "gradient-mask",
+        });
+        if (endMaskAss) {
+          endCardGradientMaskAssFileName = "end_card_mask.ass";
+          pendingWrites.push(
+            writeFile(path.join(jobDir, endCardGradientMaskAssFileName), endMaskAss, "utf8")
+          );
+          endCardGradientFileName = "end_card_gradient.ppm";
+          const endSpan = getTitleCardGradientSpan(
+            width,
+            height,
+            normalizedEndCard,
+            normalizedEndText
+          );
+          const endPpm = generateGradientPpmBuffer(
+            width,
+            height,
+            normalizedEndCard.titleGradientColors,
+            normalizedEndCard.titleGradientDirection,
+            endSpan
+          );
+          pendingWrites.push(writeFile(path.join(jobDir, endCardGradientFileName), endPpm));
+        }
+      }
+    }
+  }
+
   let vignetteMaskFileName: string | undefined;
   const normalizedBg = normalizeBackgroundConfig(params.background);
   if (
@@ -1084,6 +1192,9 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     titleCardAssFileName,
     titleCardGradientFileName,
     titleCardGradientMaskAssFileName,
+    endCardAssFileName,
+    endCardGradientFileName,
+    endCardGradientMaskAssFileName,
     layerOrder: params.layerOrder,
     outputFileName,
     durationSec: fullDurationSec,

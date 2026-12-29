@@ -4,6 +4,7 @@ import { cp, mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   normalizeExportConfig,
+  normalizeTitleCardText,
   type AspectRatio,
   type LoadedPresetResponse,
   type LoadedPresetViewAssets,
@@ -115,6 +116,7 @@ function normalizeLoadedPreset(raw: Partial<PresetData>, fallbackId: string): Pr
     updatedAt: raw.updatedAt || now,
     resolution,
     aspectRatio,
+    ...(raw.endCardText ? { endCardText: normalizeTitleCardText(raw.endCardText) } : {}),
     views,
   };
 }
@@ -288,6 +290,7 @@ export async function savePreset(
         style: viewPayload.style,
         visualizer: viewPayload.visualizer,
         titleCard: viewPayload.titleCard,
+        endCard: viewPayload.endCard,
         layerOrder: viewPayload.layerOrder,
         media:
           bgMeta || logoMeta
@@ -319,6 +322,11 @@ export async function savePreset(
     updatedAt: now,
     resolution,
     aspectRatio,
+    ...(payload.endCardText
+      ? { endCardText: normalizeTitleCardText(payload.endCardText) }
+      : existingPreset?.endCardText
+        ? { endCardText: existingPreset.endCardText }
+        : {}),
     views: savedViews,
   };
 

@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { Router } from "express";
 import type {
   BackgroundConfig,
+  EndCardConfig,
   ExportConfig,
   LogoConfig,
   LyricCue,
@@ -135,6 +136,8 @@ export function createExportRouter(): Router {
       visualizer,
       titleCard,
       titleCardText,
+      endCard,
+      endCardText,
       layerOrder,
       exportConfig,
       cues,
@@ -148,6 +151,8 @@ export function createExportRouter(): Router {
       visualizer?: VisualizerConfig;
       titleCard?: TitleCardConfig;
       titleCardText?: TitleCardText;
+      endCard?: EndCardConfig;
+      endCardText?: TitleCardText;
       layerOrder?: OverlayLayerId[];
       exportConfig?: ExportConfig;
       cues?: LyricCue[];
@@ -185,6 +190,8 @@ export function createExportRouter(): Router {
       visualizer: isPlainObject(visualizer) ? visualizer : undefined,
       titleCard: isPlainObject(titleCard) ? titleCard : undefined,
       titleCardText: isPlainObject(titleCardText) ? titleCardText : undefined,
+      endCard: isPlainObject(endCard) ? endCard : undefined,
+      endCardText: isPlainObject(endCardText) ? endCardText : undefined,
       layerOrder: Array.isArray(layerOrder) ? layerOrder : undefined,
       exportConfig,
       cues: Array.isArray(cues) ? cues : [],

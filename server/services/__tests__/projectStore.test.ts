@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_END_CARD_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
@@ -289,7 +290,8 @@ describe("projectStore", () => {
       style: { ...DEFAULT_LYRICS_STYLE, fontSizePx: 64, y: 0.45 },
       visualizer: { ...DEFAULT_VISUALIZER_CONFIG, y: 0.88 },
       titleCard: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true, transitionEffect: "slide-up" as const },
-      layerOrder: ["visualizer", "logo", "lyrics", "titleCard"] as typeof DEFAULT_LAYER_ORDER[number][],
+      endCard: { ...DEFAULT_END_CARD_CONFIG, enabled: true, transitionEffect: "zoom" as const },
+      layerOrder: ["visualizer", "logo", "lyrics", "titleCard", "endCard"] as typeof DEFAULT_LAYER_ORDER[number][],
     };
     const view916 = {
       customized: true,
@@ -319,11 +321,13 @@ describe("projectStore", () => {
       pastedLyrics: "Line 1",
       cues: [{ id: "c1", startSec: 0, endSec: 2, text: "Line 1" }],
       titleCardText: { title: "Ikaw Gihapon", subtext: "Live" },
+      endCardText: { title: "Thanks for watching!", subtext: "Subscribe" },
       background: view169.background,
       logo: view169.logo,
       style: view169.style,
       visualizer: view169.visualizer,
       titleCard: view169.titleCard,
+      endCard: view169.endCard,
       layerOrder: view169.layerOrder,
       exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "16:9" },
       views: {
@@ -347,10 +351,23 @@ describe("projectStore", () => {
     expect(loaded.project.views?.["9:16"].visualizer.enabled).toBe(false);
     expect(loaded.project.views?.["1:1"].background.color).toBe("#123456");
     expect(loaded.project.titleCardText).toEqual({ title: "Ikaw Gihapon", subtext: "Live" });
+    expect(loaded.project.endCardText).toEqual({
+      title: "Thanks for watching!",
+      subtext: "Subscribe",
+    });
     expect(loaded.project.views?.["16:9"].titleCard?.enabled).toBe(true);
     expect(loaded.project.views?.["16:9"].titleCard?.transitionEffect).toBe("slide-up");
-    expect(loaded.project.views?.["16:9"].layerOrder).toEqual(["visualizer", "logo", "lyrics", "titleCard"]);
+    expect(loaded.project.views?.["16:9"].endCard?.enabled).toBe(true);
+    expect(loaded.project.views?.["16:9"].endCard?.transitionEffect).toBe("zoom");
+    expect(loaded.project.views?.["16:9"].layerOrder).toEqual([
+      "visualizer",
+      "logo",
+      "lyrics",
+      "titleCard",
+      "endCard",
+    ]);
     expect(loaded.project.views?.["9:16"].titleCard?.enabled).toBe(false);
+    expect(loaded.project.views?.["9:16"].endCard?.enabled).toBe(false);
     expect(loaded.project.views?.["9:16"].layerOrder).toEqual([...DEFAULT_LAYER_ORDER]);
 
     // Removing 16:9's background image on update must NOT affect 9:16's saved image

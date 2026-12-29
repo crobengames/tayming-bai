@@ -102,6 +102,7 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
     style: raw.style,
     visualizer: raw.visualizer,
     titleCard: raw.titleCard,
+    endCard: raw.endCard,
     layerOrder: raw.layerOrder,
     media: {
       backgroundImage: raw.media?.backgroundImage,
@@ -147,11 +148,13 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
     pastedLyrics: raw.pastedLyrics || "",
     cues: Array.isArray(raw.cues) ? raw.cues : [],
     titleCardText: normalizeTitleCardText(raw.titleCardText),
+    endCardText: normalizeTitleCardText(raw.endCardText),
     background: activeView.background,
     logo: activeView.logo,
     style: activeView.style,
     visualizer: activeView.visualizer,
     titleCard: activeView.titleCard,
+    endCard: activeView.endCard,
     layerOrder: activeView.layerOrder,
     exportConfig,
     views,
@@ -262,6 +265,7 @@ export async function saveProject(
       style: payload.style,
       visualizer: payload.visualizer,
       titleCard: payload.titleCard,
+      endCard: payload.endCard,
       layerOrder: payload.layerOrder,
     };
   }
@@ -313,6 +317,7 @@ export async function saveProject(
         style: viewPayload.style,
         visualizer: viewPayload.visualizer,
         titleCard: viewPayload.titleCard,
+        endCard: viewPayload.endCard,
         layerOrder: viewPayload.layerOrder,
         media:
           bgMeta || logoMeta
@@ -344,11 +349,13 @@ export async function saveProject(
     pastedLyrics: payload.pastedLyrics || "",
     cues: Array.isArray(payload.cues) ? payload.cues : [],
     titleCardText: normalizeTitleCardText(payload.titleCardText),
+    endCardText: normalizeTitleCardText(payload.endCardText),
     background: activeSavedView.background,
     logo: activeSavedView.logo,
     style: activeSavedView.style,
     visualizer: activeSavedView.visualizer,
     titleCard: activeSavedView.titleCard,
+    endCard: activeSavedView.endCard,
     layerOrder: activeSavedView.layerOrder,
     exportConfig,
     views: savedViews,
