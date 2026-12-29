@@ -27,6 +27,7 @@ export interface EditorSnapshot {
   languageCode: string;
   customLanguage: string;
   titleCardText: TitleCardText;
+  endCardText: TitleCardText;
   exportConfig: ExportConfig;
   views: AspectViewsSnapshotMap;
 }
@@ -55,6 +56,7 @@ function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): bool
     shallowOrJsonEqual(a.style, b.style) &&
     shallowOrJsonEqual(a.visualizer, b.visualizer) &&
     shallowOrJsonEqual(a.titleCard, b.titleCard) &&
+    shallowOrJsonEqual(a.endCard, b.endCard) &&
     shallowOrJsonEqual(a.layerOrder, b.layerOrder)
   );
 }
@@ -67,6 +69,7 @@ function areEditorSnapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean 
     a.languageCode !== b.languageCode ||
     a.customLanguage !== b.customLanguage ||
     !shallowOrJsonEqual(a.titleCardText, b.titleCardText) ||
+    !shallowOrJsonEqual(a.endCardText, b.endCardText) ||
     !shallowOrJsonEqual(a.cues, b.cues) ||
     !shallowOrJsonEqual(a.exportConfig, b.exportConfig)
   ) {

@@ -1,22 +1,30 @@
 import { memo, useMemo } from "react";
-import type { TitleCardConfig, TitleCardText } from "../../shared/types";
+import type {
+  CardVisualStyleConfig,
+  TitleCardText,
+  TitleCardTransition,
+} from "../../shared/types";
 import { buildLinearGradientCss, hexToRgba } from "../../shared/colorUtils";
 import { ACTIVE_LINE_HEIGHT_MULT } from "../../shared/lyricLayout";
 import {
   computeTitleCardLayout,
   evaluateTitleCardAtTime,
-  type ResolvedTitleCardTiming,
+  type ResolvedCardTimingBase,
 } from "../../shared/titleCard";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
 
 interface TitleCardOverlayProps {
-  config: TitleCardConfig;
+  config: CardVisualStyleConfig & {
+    enabled: boolean;
+    transitionEffect: TitleCardTransition;
+  };
   text: TitleCardText;
-  timing: ResolvedTitleCardTiming;
+  timing: ResolvedCardTimingBase;
   stageSize: { width: number; height: number };
   playbackStore: PlaybackTimeStore;
   isDragging: boolean;
   zIndex: number;
+  dragTitle?: string;
   onPointerDown: (e: React.PointerEvent) => void;
 }
 
@@ -28,6 +36,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   playbackStore,
   isDragging,
   zIndex,
+  dragTitle = "Drag to reposition Title Card",
   onPointerDown,
 }: TitleCardOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
@@ -195,7 +204,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
         transformOrigin,
       }}
       className={`absolute cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
-      title="Drag to reposition Title Card"
+      title={dragTitle}
     >
       {layout.titleLines.length > 0 && (
         <div

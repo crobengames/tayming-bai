@@ -22,12 +22,14 @@ interface LayerVisibilityBarProps {
   isVisualizerVisible: boolean;
   isLyricsVisible: boolean;
   isTitleCardVisible: boolean;
+  isEndCardVisible: boolean;
   layerOrder: OverlayLayerId[];
   onToggleBgVisible: () => void;
   onToggleLogoVisible: () => void;
   onToggleVisualizerVisible: () => void;
   onToggleLyricsVisible: () => void;
   onToggleTitleCardVisible: () => void;
+  onToggleEndCardVisible: () => void;
   onChangeLayerOrder: (nextOrder: OverlayLayerId[]) => void;
 }
 
@@ -39,12 +41,14 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
   isVisualizerVisible,
   isLyricsVisible,
   isTitleCardVisible,
+  isEndCardVisible,
   layerOrder,
   onToggleBgVisible,
   onToggleLogoVisible,
   onToggleVisualizerVisible,
   onToggleLyricsVisible,
   onToggleTitleCardVisible,
+  onToggleEndCardVisible,
   onChangeLayerOrder,
 }: LayerVisibilityBarProps) {
   const [orderOpen, setOrderOpen] = useState(false);
@@ -130,6 +134,17 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
         ? "Hide title card (Preview & Export)"
         : "Show title card (Preview & Export)",
     },
+    {
+      id: "endCard",
+      label: "End",
+      visible: isEndCardVisible,
+      disabled: false,
+      onClick: onToggleEndCardVisible,
+      activeClass: "border-[#00AA00]/65 bg-[#00AA00]/20 text-emerald-100 hover:bg-[#00AA00]/30",
+      title: isEndCardVisible
+        ? "Hide end card (Preview & Export)"
+        : "Show end card (Preview & Export)",
+    },
   ] as const;
 
   // Display top-to-bottom in the Order popover (highest z-index first, matching layer stacks)
@@ -143,7 +158,8 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
     if (id === "logo") return isLogoVisible;
     if (id === "visualizer") return isVisualizerVisible;
     if (id === "lyrics") return isLyricsVisible;
-    return isTitleCardVisible;
+    if (id === "titleCard") return isTitleCardVisible;
+    return isEndCardVisible;
   };
 
   const commitTopToBottom = (nextTopToBottom: OverlayLayerId[]) => {

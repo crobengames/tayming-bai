@@ -18,6 +18,7 @@ import {
   FONT_OPTIONS,
   type AspectRatio,
   type DisplayMode,
+  type EndCardConfig,
   type LyricsStyleConfig,
   type PresetSummary,
   type TextAlign,
@@ -31,13 +32,14 @@ import {
   computeLyricsPositionPresets,
   computeVisualizerPositionPresets,
 } from "../shared/positionPresets";
-import type { ResolvedTitleCardTiming } from "../shared/titleCard";
+import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/titleCard";
+import { EndCardControls } from "./EndCardControls";
 import { SliderInput } from "./SliderInput";
 import { TitleCardControls } from "./TitleCardControls";
 import { ColorFillControl } from "./ui/ColorFillControl";
 import { PositionControls } from "./ui/PositionControls";
 
-export type StyleSubTab = "lyrics" | "titleCard" | "visualizer";
+export type StyleSubTab = "lyrics" | "titleCard" | "endCard" | "visualizer";
 
 interface StylePanelProps {
   activeSubTab: StyleSubTab;
@@ -47,6 +49,9 @@ interface StylePanelProps {
   titleCard: TitleCardConfig;
   titleCardText: TitleCardText;
   titleCardTiming: ResolvedTitleCardTiming;
+  endCard: EndCardConfig;
+  endCardText: TitleCardText;
+  endCardTiming: ResolvedEndCardTiming;
   aspectRatio: AspectRatio;
   presets: PresetSummary[];
   defaultPresetId: string | null;
@@ -60,6 +65,12 @@ interface StylePanelProps {
   onFillTitleFromSongInfo: () => void;
   onMatchTitleToLyricsStyle: () => void;
   onResetTitleCard: () => void;
+  onChangeEndCard: (patch: Partial<EndCardConfig>) => void;
+  onChangeEndCardText: (patch: Partial<TitleCardText>) => void;
+  onFillEndFromSongInfo: () => void;
+  onMatchEndToTitleCardStyle: () => void;
+  onMatchEndToLyricsStyle: () => void;
+  onResetEndCard: () => void;
   onResetStyleAndVisualizer: () => void;
 }
 
@@ -71,6 +82,9 @@ export const StylePanel = memo(function StylePanel({
   titleCard,
   titleCardText,
   titleCardTiming,
+  endCard,
+  endCardText,
+  endCardTiming,
   aspectRatio,
   presets,
   defaultPresetId,
@@ -84,6 +98,12 @@ export const StylePanel = memo(function StylePanel({
   onFillTitleFromSongInfo,
   onMatchTitleToLyricsStyle,
   onResetTitleCard,
+  onChangeEndCard,
+  onChangeEndCardText,
+  onFillEndFromSongInfo,
+  onMatchEndToTitleCardStyle,
+  onMatchEndToLyricsStyle,
+  onResetEndCard,
   onResetStyleAndVisualizer,
 }: StylePanelProps) {
   const showInactiveControls = style.displayMode !== "single";
@@ -194,16 +214,17 @@ export const StylePanel = memo(function StylePanel({
         </div>
       </section>
 
-      {/* Style Sub-Tabs: Lyrics | Title Card | Visualizer */}
+      {/* Style Sub-Tabs: Lyrics | Title | End | Visualizer */}
       <div
-        className="grid grid-cols-3 gap-1 rounded-lg border border-[#434343] bg-[#1a1a1a] p-1"
+        className="grid grid-cols-4 gap-1 rounded-lg border border-[#434343] bg-[#1a1a1a] p-1"
         role="tablist"
         aria-label="Style sections"
       >
         {(
           [
             { id: "lyrics", label: "Lyrics", activeDot: lyricsVisible },
-            { id: "titleCard", label: "Title Card", activeDot: Boolean(titleCard.enabled) },
+            { id: "titleCard", label: "Title", activeDot: Boolean(titleCard.enabled) },
+            { id: "endCard", label: "End", activeDot: Boolean(endCard.enabled) },
             { id: "visualizer", label: "Visualizer", activeDot: Boolean(visualizer.enabled) },
           ] as Array<{ id: StyleSubTab; label: string; activeDot: boolean }>
         ).map((tab) => (
@@ -213,14 +234,14 @@ export const StylePanel = memo(function StylePanel({
             role="tab"
             aria-selected={activeSubTab === tab.id}
             onClick={() => onChangeSubTab(tab.id)}
-            className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
+            className={`flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition ${
               activeSubTab === tab.id
                 ? "bg-[#3771C8] text-white shadow-sm"
                 : "text-neutral-400 hover:bg-[#262626] hover:text-neutral-200"
             }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 tab.activeDot
                   ? activeSubTab === tab.id
                     ? "bg-[#00FF66]"
@@ -244,6 +265,21 @@ export const StylePanel = memo(function StylePanel({
           onFillFromSongInfo={onFillTitleFromSongInfo}
           onMatchLyricsStyle={onMatchTitleToLyricsStyle}
           onResetTitleCard={onResetTitleCard}
+        />
+      )}
+
+      {activeSubTab === "endCard" && (
+        <EndCardControls
+          endCard={endCard}
+          endCardText={endCardText}
+          aspectRatio={aspectRatio}
+          timing={endCardTiming}
+          onChangeEndCard={onChangeEndCard}
+          onChangeEndCardText={onChangeEndCardText}
+          onFillFromSongInfo={onFillEndFromSongInfo}
+          onMatchTitleCardStyle={onMatchEndToTitleCardStyle}
+          onMatchLyricsStyle={onMatchEndToLyricsStyle}
+          onResetEndCard={onResetEndCard}
         />
       )}
 

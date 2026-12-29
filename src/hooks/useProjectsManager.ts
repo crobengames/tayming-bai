@@ -53,6 +53,7 @@ function fingerprintLoadedProject(loaded: LoadedProjectResponse): string {
     languageCode: loaded.project.languageCode || DEFAULT_DRAFT.languageCode,
     customLanguage: loaded.project.customLanguage || "",
     titleCardText: normalizeTitleCardText(loaded.project.titleCardText),
+    endCardText: normalizeTitleCardText(loaded.project.endCardText),
     exportConfig: loaded.project.exportConfig,
     audioId: loaded.audioAsset?.id ?? null,
     views: loadedViews,
@@ -88,6 +89,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
         languageCode: editor.languageCode,
         customLanguage: editor.customLanguage,
         titleCardText: editor.titleCardText,
+        endCardText: editor.endCardText,
         exportConfig: editor.exportConfig,
         audioId: editor.audioAsset?.id ?? null,
         views: editor.views,
@@ -98,6 +100,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       editor.languageCode,
       editor.customLanguage,
       editor.titleCardText,
+      editor.endCardText,
       editor.exportConfig,
       editor.audioAsset?.id,
       editor.views,
@@ -112,6 +115,8 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
           editor.pastedLyrics.trim() ||
           editor.titleCardText.title.trim() ||
           editor.titleCardText.subtext.trim() ||
+          editor.endCardText.title.trim() ||
+          editor.endCardText.subtext.trim() ||
           ASPECT_RATIOS.some((r) => editor.views[r].customized)
       );
     }
@@ -125,6 +130,8 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
     editor.pastedLyrics,
     editor.titleCardText.title,
     editor.titleCardText.subtext,
+    editor.endCardText.title,
+    editor.endCardText.subtext,
     editor.views,
   ]);
 
@@ -207,6 +214,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
       customLanguage: project.customLanguage || "",
       titleCardText: normalizeTitleCardText(project.titleCardText),
+      endCardText: normalizeTitleCardText(project.endCardText),
       exportConfig: project.exportConfig,
       views: nextViews,
     });
@@ -253,11 +261,13 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
             pastedLyrics: e.pastedLyrics,
             cues: e.cues,
             titleCardText: e.titleCardText,
+            endCardText: e.endCardText,
             background: activeView.background,
             logo: activeView.logo,
             style: activeView.style,
             visualizer: activeView.visualizer,
             titleCard: activeView.titleCard,
+            endCard: activeView.endCard,
             layerOrder: activeView.layerOrder,
             exportConfig: e.exportConfig,
             views: serializeViewsForSave(e.views),
@@ -347,6 +357,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       languageCode: DEFAULT_DRAFT.languageCode,
       customLanguage: "",
       titleCardText: { ...DEFAULT_DRAFT.titleCardText },
+      endCardText: { ...DEFAULT_DRAFT.endCardText },
       exportConfig: { ...DEFAULT_DRAFT.exportConfig },
       views: createInitialAspectViewsSnapshot(),
     };

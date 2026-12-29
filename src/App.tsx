@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Film, ListMusic, Palette } from "lucide-react";
 import {
+  DEFAULT_END_CARD_CONFIG,
+  DEFAULT_END_CARD_SEED_TEXT,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_TITLE_CARD_CONFIG,
   normalizeLayerOrder,
@@ -8,6 +10,7 @@ import {
   type AppServerConfig,
   type AspectRatio,
   type BackgroundConfig,
+  type EndCardConfig,
   type ExportConfig,
   type LogoConfig,
   type LyricCue,
@@ -35,7 +38,7 @@ import {
 } from "./shared/exportTiming";
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "./shared/presets";
 import { applyOffset } from "./shared/subtitles";
-import { resolveTitleCardTiming } from "./shared/titleCard";
+import { resolveEndCardTiming, resolveTitleCardTiming } from "./shared/titleCard";
 import type { FadeConfigPatch, TrimRangePatch } from "./shared/waveform";
 import { errorMessage } from "./api/client";
 import { fetchExportLocation } from "./api/exportApi";
@@ -44,6 +47,7 @@ import { fetchPresetsList } from "./api/presetsApi";
 import { fetchProjectById } from "./api/projectsApi";
 import {
   BG_CONTINUOUS_KEYS,
+  END_CARD_CONTINUOUS_KEYS,
   EXPORT_CONTINUOUS_KEYS,
   LOGO_CONTINUOUS_KEYS,
   STYLE_CONTINUOUS_KEYS,
@@ -142,6 +146,7 @@ export default function App() {
     languageCode: initialDraft.languageCode,
     customLanguage: initialDraft.customLanguage,
     titleCardText: initialDraft.titleCardText,
+    endCardText: initialDraft.endCardText,
     exportConfig: initialDraft.exportConfig,
     views: buildViewsFromDraft(initialDraft.views),
   });
@@ -156,11 +161,12 @@ export default function App() {
     languageCode,
     customLanguage,
     titleCardText,
+    endCardText,
     exportConfig,
     views,
   } = editor;
   const activeView = views[exportConfig.aspectRatio];
-  const { bgAsset, logoAsset, background, logo, style, visualizer, titleCard, layerOrder } =
+  const { bgAsset, logoAsset, background, logo, style, visualizer, titleCard, endCard, layerOrder } =
     activeView;
 
   const commitActiveView = useCallback(
@@ -255,6 +261,7 @@ export default function App() {
     audioAsset,
     cues,
     titleCardText,
+    endCardText,
     exportConfig,
     views,
     defaultArtist: settings.defaultArtist,
@@ -301,6 +308,7 @@ export default function App() {
         style: v.style,
         visualizer: v.visualizer,
         titleCard: v.titleCard,
+        endCard: v.endCard,
         layerOrder: v.layerOrder,
       };
     }
@@ -311,11 +319,13 @@ export default function App() {
       languageCode,
       customLanguage,
       titleCardText,
+      endCardText,
       background: activeSerialized.background,
       logo: activeSerialized.logo,
       style: activeSerialized.style,
       visualizer: activeSerialized.visualizer,
       titleCard: activeSerialized.titleCard,
+      endCard: activeSerialized.endCard,
       layerOrder: activeSerialized.layerOrder,
       exportConfig,
       views: serializedViews,
@@ -329,6 +339,7 @@ export default function App() {
     languageCode,
     customLanguage,
     titleCardText,
+    endCardText,
     exportConfig,
     views,
     audioAsset?.id,
@@ -797,6 +808,139 @@ export default function App() {
     }));
   }, [commitActiveView]);
 
+  const seedEndCardTextIfEmpty = useCallback(
+    (prev: typeof editorRef.current): TitleCardText => {
+      if (prev.endCardText.title.trim() || prev.endCardText.subtext.trim()) {
+        return prev.endCardText;
+      }
+      return { ...DEFAULT_END_CARD_SEED_TEXT };
+    },
+    []
+  );
+
+  const handleChangeEndCard = useCallback(
+    (patch: Partial<EndCardConfig>) => {
+      commitEditor(
+        (prev) => {
+          const nextEndText =
+            patch.enabled === true ? seedEndCardTextIfEmpty(prev) : prev.endCardText;
+          return {
+            ...prev,
+            endCardText: nextEndText,
+            views: updateActiveAspectView(prev.views, prev.exportConfig.aspectRatio, (prevView) => ({
+              ...prevView,
+              endCard: { ...prevView.endCard, ...patch },
+            })),
+          };
+        },
+        { coalesceKey: getPatchCoalesceKey("endCard", patch, END_CARD_CONTINUOUS_KEYS) }
+      );
+    },
+    [commitEditor, seedEndCardTextIfEmpty]
+  );
+
+  const handleChangeEndCardText = useCallback(
+    (patch: Partial<TitleCardText>) =>
+      commitEditor(
+        (prev) => ({
+          ...prev,
+          endCardText: { ...prev.endCardText, ...patch },
+        }),
+        { coalesceKey: getPatchCoalesceKey("endCardText", patch, TITLE_CARD_TEXT_CONTINUOUS_KEYS) }
+      ),
+    [commitEditor]
+  );
+
+  const handleFillEndFromSongInfo = useCallback(() => {
+    commitEditor((prev) => {
+      const nextTitle =
+        (prev.exportConfig.title ?? "").trim() ||
+        stripMp4Extension(prev.exportConfig.outputName);
+      const nextSubtext =
+        (prev.exportConfig.artist ?? "").trim() || settings.defaultArtist.trim();
+      return {
+        ...prev,
+        endCardText: {
+          title: nextTitle,
+          subtext: nextSubtext,
+        },
+      };
+    });
+  }, [commitEditor, settings.defaultArtist]);
+
+  const handleMatchEndToTitleCardStyle = useCallback(() => {
+    commitActiveView((prevView) => {
+      const tc = prevView.titleCard;
+      return {
+        ...prevView,
+        endCard: {
+          ...prevView.endCard,
+          x: tc.x,
+          y: tc.y,
+          maxWidthPct: tc.maxWidthPct,
+          align: tc.align,
+          fontFamily: tc.fontFamily,
+          titleFontSizePx: tc.titleFontSizePx,
+          titleBold: tc.titleBold,
+          titleColor: tc.titleColor,
+          titleColorMode: tc.titleColorMode,
+          titleGradientColors: [...tc.titleGradientColors],
+          titleGradientDirection: tc.titleGradientDirection,
+          subtextFontSizePx: tc.subtextFontSizePx,
+          subtextBold: tc.subtextBold,
+          subtextColor: tc.subtextColor,
+          subtextOpacity: tc.subtextOpacity,
+          subtextGapPx: tc.subtextGapPx,
+          outlineColor: tc.outlineColor,
+          outlineWidth: tc.outlineWidth,
+          shadowColor: tc.shadowColor,
+          shadowDepth: tc.shadowDepth,
+          boxEnabled: tc.boxEnabled,
+          boxColor: tc.boxColor,
+          boxOpacity: tc.boxOpacity,
+        },
+      };
+    });
+  }, [commitActiveView]);
+
+  const handleMatchEndToLyricsStyle = useCallback(() => {
+    commitActiveView((prevView) => {
+      const ls = prevView.style;
+      return {
+        ...prevView,
+        endCard: {
+          ...prevView.endCard,
+          fontFamily: ls.fontFamily,
+          align: ls.align,
+          titleBold: ls.bold,
+          titleColor: ls.textColor,
+          titleColorMode: ls.textColorMode,
+          titleGradientColors: [...ls.textGradientColors],
+          titleGradientDirection: ls.textGradientDirection,
+          subtextColor: ls.textColor,
+          outlineColor: ls.outlineColor,
+          outlineWidth: ls.outlineWidth,
+          shadowColor: ls.shadowColor,
+          shadowDepth: ls.shadowDepth,
+          boxEnabled: ls.boxEnabled,
+          boxColor: ls.boxColor,
+          boxOpacity: ls.boxOpacity,
+        },
+      };
+    });
+  }, [commitActiveView]);
+
+  const handleResetEndCard = useCallback(() => {
+    commitActiveView((prevView) => ({
+      ...prevView,
+      endCard: {
+        ...DEFAULT_END_CARD_CONFIG,
+        titleGradientColors: [...DEFAULT_END_CARD_CONFIG.titleGradientColors],
+        enabled: prevView.endCard.enabled,
+      },
+    }));
+  }, [commitActiveView]);
+
   const handleResetStyleAndVisualizer = useCallback(
     () =>
       commitActiveView((prevView) => ({
@@ -909,6 +1053,15 @@ export default function App() {
     [commitActiveView]
   );
 
+  const handleChangeEndCardPos = useCallback(
+    (x: number, y: number) =>
+      commitActiveView((prevView) => ({
+        ...prevView,
+        endCard: { ...prevView.endCard, x, y },
+      })),
+    [commitActiveView]
+  );
+
   const handleToggleTitleCardVisible = useCallback(() => {
     commitEditor((prev) => {
       const currentEnabled = prev.views[prev.exportConfig.aspectRatio].titleCard.enabled;
@@ -924,6 +1077,22 @@ export default function App() {
       };
     });
   }, [commitEditor, seedTitleCardTextIfEmpty]);
+
+  const handleToggleEndCardVisible = useCallback(() => {
+    commitEditor((prev) => {
+      const currentEnabled = prev.views[prev.exportConfig.aspectRatio].endCard.enabled;
+      const nextEnabled = !currentEnabled;
+      const nextEndText = nextEnabled ? seedEndCardTextIfEmpty(prev) : prev.endCardText;
+      return {
+        ...prev,
+        endCardText: nextEndText,
+        views: updateActiveAspectView(prev.views, prev.exportConfig.aspectRatio, (prevView) => ({
+          ...prevView,
+          endCard: { ...prevView.endCard, enabled: nextEnabled },
+        })),
+      };
+    });
+  }, [commitEditor, seedEndCardTextIfEmpty]);
 
   const handleChangeLayerOrder = useCallback(
     (nextOrder: OverlayLayerId[]) => {
@@ -1074,6 +1243,26 @@ export default function App() {
     ]
   );
 
+  const endCardTiming = useMemo(
+    () =>
+      resolveEndCardTiming({
+        config: endCard,
+        text: endCardText,
+        shiftedCues: shiftedCuesForTiming,
+        clipStartSec: activeTrimRange.startSec,
+        clipDurationSec: activeTrimRange.clipDurationSec,
+        lyricsEnabled: style.enabled !== false,
+      }),
+    [
+      endCard,
+      endCardText,
+      shiftedCuesForTiming,
+      activeTrimRange.startSec,
+      activeTrimRange.clipDurationSec,
+      style.enabled,
+    ]
+  );
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#161616] text-neutral-100">
       {/* Hidden Audio Engine */}
@@ -1176,6 +1365,9 @@ export default function App() {
           titleCard={titleCard}
           titleCardText={titleCardText}
           titleCardTiming={titleCardTiming}
+          endCard={endCard}
+          endCardText={endCardText}
+          endCardTiming={endCardTiming}
           layerOrder={layerOrder}
           analyserNode={playback.analyserNode}
           waveformPeaks={waveformPeaks}
@@ -1212,6 +1404,7 @@ export default function App() {
           onChangeLyricsPos={handleChangeLyricsPos}
           onChangeVisualizerPos={handleChangeVisualizerPos}
           onChangeTitleCardPos={handleChangeTitleCardPos}
+          onChangeEndCardPos={handleChangeEndCardPos}
           onDragStart={beginHistoryTransaction}
           onDragEnd={endHistoryTransaction}
           onToggleBgVisible={handleToggleBgVisible}
@@ -1219,6 +1412,7 @@ export default function App() {
           onToggleVisualizerVisible={handleToggleVisualizerVisible}
           onToggleLyricsVisible={handleToggleLyricsVisible}
           onToggleTitleCardVisible={handleToggleTitleCardVisible}
+          onToggleEndCardVisible={handleToggleEndCardVisible}
           onChangeLayerOrder={handleChangeLayerOrder}
         />
 
@@ -1265,6 +1459,9 @@ export default function App() {
                 titleCard={titleCard}
                 titleCardText={titleCardText}
                 titleCardTiming={titleCardTiming}
+                endCard={endCard}
+                endCardText={endCardText}
+                endCardTiming={endCardTiming}
                 aspectRatio={exportConfig.aspectRatio}
                 presets={presetsMgr.savedPresets}
                 defaultPresetId={presetsMgr.defaultPresetId}
@@ -1278,6 +1475,12 @@ export default function App() {
                 onFillTitleFromSongInfo={handleFillTitleFromSongInfo}
                 onMatchTitleToLyricsStyle={handleMatchTitleToLyricsStyle}
                 onResetTitleCard={handleResetTitleCard}
+                onChangeEndCard={handleChangeEndCard}
+                onChangeEndCardText={handleChangeEndCardText}
+                onFillEndFromSongInfo={handleFillEndFromSongInfo}
+                onMatchEndToTitleCardStyle={handleMatchEndToTitleCardStyle}
+                onMatchEndToLyricsStyle={handleMatchEndToLyricsStyle}
+                onResetEndCard={handleResetEndCard}
                 onResetStyleAndVisualizer={handleResetStyleAndVisualizer}
               />
             )}

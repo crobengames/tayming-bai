@@ -41,6 +41,7 @@ interface UseExportManagerParams {
   audioAsset: MediaAsset | null;
   cues: LyricCue[];
   titleCardText: TitleCardText;
+  endCardText: TitleCardText;
   exportConfig: ExportConfig;
   views: AspectViewsSnapshotMap;
   defaultArtist: string;
@@ -240,6 +241,8 @@ export function useExportManager(params: UseExportManagerParams) {
               visualizer: view.visualizer,
               titleCard: view.titleCard,
               titleCardText: p.titleCardText,
+              endCard: view.endCard,
+              endCardText: p.endCardText,
               layerOrder: view.layerOrder,
               exportConfig: effectiveExportConfig,
               cues: p.cues,

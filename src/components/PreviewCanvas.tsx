@@ -3,6 +3,7 @@ import { Eye, EyeOff } from "lucide-react";
 import type {
   AspectRatio,
   BackgroundConfig,
+  EndCardConfig,
   ExportFadeMode,
   LogoConfig,
   LyricCue,
@@ -23,7 +24,7 @@ import {
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../shared/exportTiming";
-import type { ResolvedTitleCardTiming } from "../shared/titleCard";
+import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/titleCard";
 import type { FadeConfigPatch, TrimRangePatch } from "../shared/waveform";
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
@@ -46,6 +47,9 @@ interface PreviewCanvasProps {
   titleCard: TitleCardConfig;
   titleCardText: TitleCardText;
   titleCardTiming: ResolvedTitleCardTiming;
+  endCard: EndCardConfig;
+  endCardText: TitleCardText;
+  endCardTiming: ResolvedEndCardTiming;
   layerOrder: OverlayLayerId[];
   analyserNode: AnalyserNode | null;
   waveformPeaks: readonly number[] | null;
@@ -82,6 +86,7 @@ interface PreviewCanvasProps {
   onChangeLyricsPos: (x: number, y: number) => void;
   onChangeVisualizerPos: (x: number, y: number) => void;
   onChangeTitleCardPos: (x: number, y: number) => void;
+  onChangeEndCardPos: (x: number, y: number) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   onToggleBgVisible: () => void;
@@ -89,6 +94,7 @@ interface PreviewCanvasProps {
   onToggleVisualizerVisible: () => void;
   onToggleLyricsVisible: () => void;
   onToggleTitleCardVisible: () => void;
+  onToggleEndCardVisible: () => void;
   onChangeLayerOrder: (nextOrder: OverlayLayerId[]) => void;
 }
 
@@ -133,6 +139,9 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   titleCard,
   titleCardText,
   titleCardTiming,
+  endCard,
+  endCardText,
+  endCardTiming,
   layerOrder,
   analyserNode,
   waveformPeaks,
@@ -169,6 +178,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onChangeLyricsPos,
   onChangeVisualizerPos,
   onChangeTitleCardPos,
+  onChangeEndCardPos,
   onDragStart,
   onDragEnd,
   onToggleBgVisible,
@@ -176,6 +186,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onToggleVisualizerVisible,
   onToggleLyricsVisible,
   onToggleTitleCardVisible,
+  onToggleEndCardVisible,
   onChangeLayerOrder,
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -199,10 +210,12 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     visualizer,
     style,
     titleCard,
+    endCard,
     onChangeLogoPos,
     onChangeLyricsPos,
     onChangeVisualizerPos,
     onChangeTitleCardPos,
+    onChangeEndCardPos,
     onDragStart,
     onDragEnd,
   });
@@ -221,6 +234,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   );
   const handleTitleCardPointerDown = useCallback(
     (e: React.PointerEvent) => handlePointerDown("titleCard", e),
+    [handlePointerDown]
+  );
+  const handleEndCardPointerDown = useCallback(
+    (e: React.PointerEvent) => handlePointerDown("endCard", e),
     [handlePointerDown]
   );
 
@@ -292,13 +309,15 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const isVisualizerVisible = Boolean(visualizer.enabled);
   const isLyricsVisible = style.enabled !== false;
   const isTitleCardVisible = Boolean(titleCard.enabled);
+  const isEndCardVisible = Boolean(endCard.enabled);
 
   const layerZIndex = useMemo(() => {
     const map: Record<OverlayLayerId, number> = {
       visualizer: 2,
       lyrics: 3,
       titleCard: 4,
-      logo: 5,
+      endCard: 5,
+      logo: 6,
     };
     layerOrder.forEach((id, idx) => {
       map[id] = 2 + idx;
@@ -312,6 +331,24 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         ? { startSec: titleCardTiming.startSec, endSec: titleCardTiming.endSec }
         : null,
     [titleCard.enabled, titleCardTiming.shouldRender, titleCardTiming.startSec, titleCardTiming.endSec]
+  );
+
+  const endCardWindow = useMemo(
+    () =>
+      endCard.enabled && endCardTiming.shouldRender
+        ? {
+            startSec: endCardTiming.startSec,
+            endSec: endCardTiming.endSec,
+            holdAtEnd: Boolean(endCardTiming.holdAtEndBoundary),
+          }
+        : null,
+    [
+      endCard.enabled,
+      endCardTiming.shouldRender,
+      endCardTiming.startSec,
+      endCardTiming.endSec,
+      endCardTiming.holdAtEndBoundary,
+    ]
   );
 
   const exportTrimRange = useMemo(
@@ -352,12 +389,14 @@ export const PreviewCanvas = memo(function PreviewCanvas({
           isVisualizerVisible={isVisualizerVisible}
           isLyricsVisible={isLyricsVisible}
           isTitleCardVisible={isTitleCardVisible}
+          isEndCardVisible={isEndCardVisible}
           layerOrder={layerOrder}
           onToggleBgVisible={onToggleBgVisible}
           onToggleLogoVisible={onToggleLogoVisible}
           onToggleVisualizerVisible={onToggleVisualizerVisible}
           onToggleLyricsVisible={onToggleLyricsVisible}
           onToggleTitleCardVisible={onToggleTitleCardVisible}
+          onToggleEndCardVisible={onToggleEndCardVisible}
           onChangeLayerOrder={onChangeLayerOrder}
         />
 
@@ -463,6 +502,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 isDragging={dragTarget === "lyrics"}
                 zIndex={layerZIndex.lyrics}
                 titleCardWindow={titleCardWindow}
+                endCardWindow={endCardWindow}
                 onPointerDown={handleLyricsPointerDown}
               />
             )}
@@ -477,7 +517,23 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 playbackStore={playbackStore}
                 isDragging={dragTarget === "titleCard"}
                 zIndex={layerZIndex.titleCard}
+                dragTitle="Drag to reposition Title Card"
                 onPointerDown={handleTitleCardPointerDown}
+              />
+            )}
+
+            {/* Optional draggable End Card */}
+            {isEndCardVisible && (
+              <TitleCardOverlay
+                config={endCard}
+                text={endCardText}
+                timing={endCardTiming}
+                stageSize={stageSize}
+                playbackStore={playbackStore}
+                isDragging={dragTarget === "endCard"}
+                zIndex={layerZIndex.endCard}
+                dragTitle="Drag to reposition End Card"
+                onPointerDown={handleEndCardPointerDown}
               />
             )}
 

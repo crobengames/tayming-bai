@@ -132,6 +132,7 @@ export function PresetsModal({
     applyOptions.applyResolution ||
     applyOptions.applyLyrics ||
     Boolean(applyOptions.applyTitleCard) ||
+    Boolean(applyOptions.applyEndCard) ||
     applyOptions.applyVisualizer ||
     applyOptions.applyLogo ||
     applyOptions.applyBackground;
@@ -141,6 +142,7 @@ export function PresetsModal({
     applyOptions.applyResolution &&
     applyOptions.applyLyrics &&
     applyOptions.applyTitleCard !== false &&
+    applyOptions.applyEndCard !== false &&
     applyOptions.applyVisualizer &&
     applyOptions.applyLogo &&
     applyOptions.applyBackground &&
@@ -150,6 +152,7 @@ export function PresetsModal({
     applyOptions.applyResolution,
     applyOptions.applyLyrics,
     Boolean(applyOptions.applyTitleCard),
+    Boolean(applyOptions.applyEndCard),
     applyOptions.applyVisualizer,
     applyOptions.applyLogo,
     applyOptions.applyBackground,
@@ -157,7 +160,7 @@ export function PresetsModal({
 
   const applySummaryLabel = isDefaultApplyOptions
     ? "All Views • All Sections"
-    : `${applyOptions.scope === "current" ? `${activeRatio} Only` : "All Views"} • ${activeSectionsCount}/6 Sections${
+    : `${applyOptions.scope === "current" ? `${activeRatio} Only` : "All Views"} • ${activeSectionsCount}/7 Sections${
         !applyOptions.applyBundledImages ? " • Keep Images" : ""
       }`;
 
@@ -416,6 +419,7 @@ export function PresetsModal({
                     { key: "applyResolution", label: "Resolution & Ratio" },
                     { key: "applyLyrics", label: "Lyrics Style" },
                     { key: "applyTitleCard", label: "Title Card" },
+                    { key: "applyEndCard", label: "End Card" },
                     { key: "applyVisualizer", label: "Visualizer" },
                     { key: "applyLogo", label: "Logo" },
                     { key: "applyBackground", label: "Background" },

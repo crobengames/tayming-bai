@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_END_CARD_CONFIG,
+  DEFAULT_END_CARD_TEXT,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LANGUAGE_CODE,
   DEFAULT_LAYER_ORDER,
@@ -9,6 +11,7 @@ import {
   DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_TITLE_CARD_TEXT,
   DEFAULT_VISUALIZER_CONFIG,
+  normalizeEndCardConfig,
   normalizeExportConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
@@ -18,6 +21,7 @@ import {
   type AlignmentSpeed,
   type AspectRatio,
   type BackgroundConfig,
+  type EndCardConfig,
   type ExportConfig,
   type LogoConfig,
   type LyricCue,
@@ -49,11 +53,13 @@ export interface ProjectDraft {
   languageCode: string;
   customLanguage: string;
   titleCardText: TitleCardText;
+  endCardText: TitleCardText;
   background: BackgroundConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   titleCard: TitleCardConfig;
+  endCard: EndCardConfig;
   layerOrder: OverlayLayerId[];
   exportConfig: ExportConfig;
   views: AspectViewsMap<AspectViewBase>;
@@ -76,11 +82,13 @@ export const DEFAULT_DRAFT: ProjectDraft = {
   languageCode: DEFAULT_LANGUAGE_CODE,
   customLanguage: "",
   titleCardText: DEFAULT_TITLE_CARD_TEXT,
+  endCardText: DEFAULT_END_CARD_TEXT,
   background: DEFAULT_BACKGROUND_CONFIG,
   logo: DEFAULT_LOGO_CONFIG,
   style: DEFAULT_LYRICS_STYLE,
   visualizer: DEFAULT_VISUALIZER_CONFIG,
   titleCard: DEFAULT_TITLE_CARD_CONFIG,
+  endCard: DEFAULT_END_CARD_CONFIG,
   layerOrder: [...DEFAULT_LAYER_ORDER],
   exportConfig: DEFAULT_EXPORT_CONFIG,
   views: createInitialAspectViewsBase(),
@@ -113,6 +121,7 @@ function normalizeDraftView(raw?: Partial<AspectViewBase> | null): AspectViewBas
     style: normalizeLyricsStyleConfig(raw?.style),
     visualizer: normalizeVisualizerConfig(raw?.visualizer),
     titleCard: normalizeTitleCardConfig(raw?.titleCard),
+    endCard: normalizeEndCardConfig(raw?.endCard),
     layerOrder: normalizeLayerOrder(raw?.layerOrder),
   };
 }
@@ -161,6 +170,7 @@ export function loadInitialDraft(): ProjectDraft {
           style: parsed.style,
           visualizer: parsed.visualizer,
           titleCard: parsed.titleCard,
+          endCard: parsed.endCard,
           layerOrder: parsed.layerOrder,
         });
       for (const ratio of missing) {
@@ -178,6 +188,7 @@ export function loadInitialDraft(): ProjectDraft {
         style: parsed.style,
         visualizer: parsed.visualizer,
         titleCard: parsed.titleCard,
+        endCard: parsed.endCard,
         layerOrder: parsed.layerOrder,
       });
       const wasEdited = isViewDifferentFromDefault(legacyView);
@@ -205,11 +216,13 @@ export function loadInitialDraft(): ProjectDraft {
       languageCode: parsed.languageCode || DEFAULT_LANGUAGE_CODE,
       customLanguage: typeof parsed.customLanguage === "string" ? parsed.customLanguage : "",
       titleCardText: normalizeTitleCardText(parsed.titleCardText),
+      endCardText: normalizeTitleCardText(parsed.endCardText),
       background: activeView.background,
       logo: activeView.logo,
       style: activeView.style,
       visualizer: activeView.visualizer,
       titleCard: activeView.titleCard,
+      endCard: activeView.endCard,
       layerOrder: activeView.layerOrder,
       exportConfig,
       views,

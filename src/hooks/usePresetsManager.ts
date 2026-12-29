@@ -153,6 +153,7 @@ export function usePresetsManager(params: UsePresetsManagerParams) {
           name: input.name,
           resolution: editor.exportConfig.resolution,
           aspectRatio: editor.exportConfig.aspectRatio,
+          endCardText: editor.endCardText,
           views: serializeViewsForSave(editor.views),
           includeBackgroundImage: input.includeBackgroundImage,
           includeLogoImage: input.includeLogoImage,

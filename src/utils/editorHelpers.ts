@@ -1,9 +1,11 @@
 import {
+  normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeTitleCardConfig,
   stripMp4Extension,
   type AspectRatio,
   type BackgroundConfig,
+  type EndCardConfig,
   type ExportConfig,
   type LoadedProjectResponse,
   type LogoConfig,
@@ -71,6 +73,7 @@ export function buildViewsFromLoadedProject(
     const rawStyle = savedView ? savedView.style : project.style;
     const rawVisualizer = savedView ? savedView.visualizer : project.visualizer;
     const rawTitleCard = savedView ? savedView.titleCard : project.titleCard;
+    const rawEndCard = savedView ? savedView.endCard : project.endCard;
     const rawLayerOrder = savedView ? savedView.layerOrder : project.layerOrder;
 
     result[ratio] = {
@@ -91,6 +94,7 @@ export function buildViewsFromLoadedProject(
       style: rawStyle,
       visualizer: rawVisualizer,
       titleCard: normalizeTitleCardConfig(rawTitleCard),
+      endCard: normalizeEndCardConfig(rawEndCard),
       layerOrder: normalizeLayerOrder(rawLayerOrder),
     };
   }
@@ -111,6 +115,7 @@ export function serializeViewsForSave(
       style: v.style,
       visualizer: v.visualizer,
       titleCard: v.titleCard,
+      endCard: v.endCard,
       layerOrder: v.layerOrder,
     };
   }
@@ -123,6 +128,7 @@ export function buildProjectFingerprint(params: {
   languageCode: string;
   customLanguage: string;
   titleCardText: TitleCardText;
+  endCardText: TitleCardText;
   exportConfig: ExportConfig;
   audioId: string | null;
   views: AspectViewsSnapshotMap;
@@ -136,6 +142,7 @@ export function buildProjectFingerprint(params: {
       style: AspectViewSnapshot["style"];
       visualizer: AspectViewSnapshot["visualizer"];
       titleCard: TitleCardConfig;
+      endCard: EndCardConfig;
       layerOrder: OverlayLayerId[];
       bgId: string | null;
       logoId: string | null;
@@ -151,6 +158,7 @@ export function buildProjectFingerprint(params: {
       style: v.style,
       visualizer: v.visualizer,
       titleCard: v.titleCard,
+      endCard: v.endCard,
       layerOrder: v.layerOrder,
       bgId: v.bgAsset?.id ?? null,
       logoId: v.logoAsset?.id ?? null,
@@ -163,6 +171,7 @@ export function buildProjectFingerprint(params: {
     languageCode: params.languageCode,
     customLanguage: params.customLanguage,
     titleCardText: params.titleCardText,
+    endCardText: params.endCardText,
     exportConfig: params.exportConfig,
     audioId: params.audioId,
     views: normalizedViews,
@@ -263,6 +272,28 @@ export const TITLE_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardConfig> = ne
 export const TITLE_CARD_TEXT_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardText> = new Set([
   "title",
   "subtext",
+]);
+
+export const END_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof EndCardConfig> = new Set([
+  "minDurationSec",
+  "manualDurationSec",
+  "transitionMs",
+  "x",
+  "y",
+  "maxWidthPct",
+  "titleFontSizePx",
+  "titleColor",
+  "titleGradientColors",
+  "subtextFontSizePx",
+  "subtextColor",
+  "subtextOpacity",
+  "subtextGapPx",
+  "outlineColor",
+  "outlineWidth",
+  "shadowColor",
+  "shadowDepth",
+  "boxColor",
+  "boxOpacity",
 ]);
 
 export const EXPORT_CONTINUOUS_KEYS: ReadonlySet<keyof ExportConfig> = new Set([

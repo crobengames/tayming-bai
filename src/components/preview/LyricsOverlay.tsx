@@ -28,6 +28,7 @@ interface LyricsOverlayProps {
   isDragging: boolean;
   zIndex?: number;
   titleCardWindow?: { startSec: number; endSec: number } | null;
+  endCardWindow?: { startSec: number; endSec: number; holdAtEnd?: boolean } | null;
   onPointerDown: (e: React.PointerEvent) => void;
 }
 
@@ -41,6 +42,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   isDragging,
   zIndex,
   titleCardWindow = null,
+  endCardWindow = null,
   onPointerDown,
 }: LyricsOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
@@ -206,7 +208,14 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     titleCardWindow !== null &&
     currentTime >= titleCardWindow.startSec - 0.001 &&
     currentTime < titleCardWindow.endSec;
-  const shouldSuppressIdle = isInsideTitleCardWindow && !isPlaying && activeIdx === -1;
+  const isInsideEndCardWindow =
+    endCardWindow !== null &&
+    currentTime >= endCardWindow.startSec - 0.001 &&
+    (endCardWindow.holdAtEnd
+      ? currentTime <= endCardWindow.endSec + 0.001
+      : currentTime < endCardWindow.endSec);
+  const shouldSuppressIdle =
+    (isInsideTitleCardWindow || isInsideEndCardWindow) && !isPlaying && activeIdx === -1;
   const previewCueIdx = shouldSuppressIdle
     ? -1
     : contextIdx !== -1

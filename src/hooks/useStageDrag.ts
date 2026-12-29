@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   AspectRatio,
+  EndCardConfig,
   LogoConfig,
   LyricsStyleConfig,
   MediaAsset,
@@ -16,7 +17,7 @@ import {
 } from "../shared/positionPresets";
 import { isTextInputElement } from "../utils/editorHelpers";
 
-export type DragTarget = "logo" | "lyrics" | "visualizer" | "titleCard" | null;
+export type DragTarget = "logo" | "lyrics" | "visualizer" | "titleCard" | "endCard" | null;
 export type SnapYTarget = "center" | "safe-top" | "safe-bottom" | null;
 
 interface UseStageDragParams {
@@ -27,10 +28,12 @@ interface UseStageDragParams {
   visualizer: VisualizerConfig;
   style: LyricsStyleConfig;
   titleCard: TitleCardConfig;
+  endCard: EndCardConfig;
   onChangeLogoPos: (x: number, y: number) => void;
   onChangeLyricsPos: (x: number, y: number) => void;
   onChangeVisualizerPos: (x: number, y: number) => void;
   onChangeTitleCardPos: (x: number, y: number) => void;
+  onChangeEndCardPos: (x: number, y: number) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
 }
@@ -43,10 +46,12 @@ export function useStageDrag({
   visualizer,
   style,
   titleCard,
+  endCard,
   onChangeLogoPos,
   onChangeLyricsPos,
   onChangeVisualizerPos,
   onChangeTitleCardPos,
+  onChangeEndCardPos,
   onDragStart,
   onDragEnd,
 }: UseStageDragParams) {
@@ -97,6 +102,14 @@ export function useStageDrag({
           subtextGapPx: titleCard.subtextGapPx,
         })
       ),
+      endCard: findSafeY(
+        computeTitleCardPositionPresets({
+          aspectRatio,
+          titleFontSizePx: endCard.titleFontSizePx,
+          subtextFontSizePx: endCard.subtextFontSizePx,
+          subtextGapPx: endCard.subtextGapPx,
+        })
+      ),
     };
   }, [
     aspectRatio,
@@ -110,6 +123,9 @@ export function useStageDrag({
     titleCard.titleFontSizePx,
     titleCard.subtextFontSizePx,
     titleCard.subtextGapPx,
+    endCard.titleFontSizePx,
+    endCard.subtextFontSizePx,
+    endCard.subtextGapPx,
   ]);
 
   const handlePointerDown = useCallback(
@@ -138,7 +154,9 @@ export function useStageDrag({
             ? { x: visualizer.x, y: visualizer.y }
             : target === "titleCard"
               ? { x: titleCard.x, y: titleCard.y }
-              : { x: style.x, y: style.y };
+              : target === "endCard"
+                ? { x: endCard.x, y: endCard.y }
+                : { x: style.x, y: style.y };
       dragStartOffset.current = { dx: pointerX - current.x, dy: pointerY - current.y };
 
       if (!dragTargetRef.current) {
@@ -165,6 +183,8 @@ export function useStageDrag({
       style.y,
       titleCard.x,
       titleCard.y,
+      endCard.x,
+      endCard.y,
       onDragStart,
     ]
   );
@@ -215,6 +235,8 @@ export function useStageDrag({
         onChangeVisualizerPos(roundedX, roundedY);
       } else if (activeTarget === "titleCard") {
         onChangeTitleCardPos(roundedX, roundedY);
+      } else if (activeTarget === "endCard") {
+        onChangeEndCardPos(roundedX, roundedY);
       } else {
         onChangeLyricsPos(roundedX, roundedY);
       }
@@ -225,6 +247,7 @@ export function useStageDrag({
       onChangeLogoPos,
       onChangeVisualizerPos,
       onChangeTitleCardPos,
+      onChangeEndCardPos,
       onChangeLyricsPos,
     ]
   );

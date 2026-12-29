@@ -1,5 +1,6 @@
 import type {
   BackgroundConfig,
+  EndCardConfig,
   ExportCheckResponse,
   ExportConfig,
   ExportJobProgress,
@@ -82,6 +83,8 @@ export interface StartExportRequest {
   visualizer?: VisualizerConfig;
   titleCard?: TitleCardConfig;
   titleCardText?: TitleCardText;
+  endCard?: EndCardConfig;
+  endCardText?: TitleCardText;
   layerOrder?: OverlayLayerId[];
   exportConfig: ExportConfig;
   cues: LyricCue[];
