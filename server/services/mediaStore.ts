@@ -13,6 +13,7 @@ import path from "node:path";
 import type { Request, Response } from "express";
 import type { MediaAsset } from "../../src/shared/types.js";
 import { writeJsonAtomicSync } from "./fsAtomic.js";
+import { invalidateVisualizerCache } from "./visualizerService.js";
 import { invalidateWaveformCache } from "./waveformService.js";
 
 const TMP_MEDIA_DIR = path.resolve(process.cwd(), "server", "tmp", "media");
@@ -327,6 +328,7 @@ export function deleteAsset(id: string): boolean {
   if (!asset) return false;
   removeAssetFromMemory(asset);
   invalidateWaveformCache(id);
+  invalidateVisualizerCache(id);
   if (asset.ownedByTemp) {
     try {
       if (existsSync(asset.filePath)) unlinkSync(asset.filePath);
@@ -355,6 +357,7 @@ export async function pruneOrphanedTempAssets(
     if (asset.createdAt >= cutoff) continue;
     removeAssetFromMemory(asset);
     invalidateWaveformCache(asset.id);
+    invalidateVisualizerCache(asset.id);
     if (existsSync(asset.filePath)) {
       await unlink(asset.filePath).catch(() => {});
     }

@@ -11,7 +11,10 @@ import {
   normalizeLayerOrder,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
+  normalizeVisualizerConfig,
   stripMp4Extension,
+  VISUALIZER_MAX_HEIGHT_PCT,
+  VISUALIZER_MIN_HEIGHT_PCT,
   type BackgroundConfig,
   type CardVisualStyleConfig,
   type EndCardConfig,
@@ -33,12 +36,19 @@ import {
 import { parseHexRgb, toFfmpegHexColor } from "../../src/shared/colorUtils.js";
 import {
   clipCuesToRange,
+  computeFadeGainAtTime,
   getOutputDimensions,
   resolveExportFadeConfig,
   resolveExportTrimRange,
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../../src/shared/exportTiming.js";
+import {
+  createVisualizerFrame,
+  sampleVisualizerFrameAtTime,
+  type VisualizerTrackData,
+} from "../../src/shared/visualizerEngine.js";
+import { renderVisualizerMask } from "../../src/shared/visualizerRenderer.js";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
@@ -56,6 +66,7 @@ import {
 } from "./backgroundFilters.js";
 import { removePathSafeAsync, retryFsOp, TRANSIENT_FS_CODES } from "./fsAtomic.js";
 import type { StoredAsset } from "./mediaStore.js";
+import { getOrExtractVisualizerTrack } from "./visualizerService.js";
 
 const TMP_JOBS_DIR = path.resolve(process.cwd(), "server", "tmp", "jobs");
 const JOB_RETENTION_MS = 30 * 60_000; // 30 minutes after completion/error/cancel
@@ -351,7 +362,11 @@ export function getVisualizerPixelSize(
   );
   const vh = Math.min(
     videoHeight,
-    roundEven(videoHeight * Math.max(0.04, Math.min(0.4, visualizer.heightPct)), 24)
+    roundEven(
+      videoHeight *
+        Math.max(VISUALIZER_MIN_HEIGHT_PCT, Math.min(VISUALIZER_MAX_HEIGHT_PCT, visualizer.heightPct)),
+      24
+    )
   );
   return { vw, vh };
 }
@@ -375,6 +390,23 @@ class InputRegistry {
   addIf(condition: boolean, filePath: string | undefined): number {
     if (!condition || !filePath) return -1;
     return this.add(filePath);
+  }
+
+  addRawGrayPipe(width: number, height: number, fps: number): number {
+    const idx = this.nextIndex++;
+    this.args.push(
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "gray",
+      "-s",
+      `${width}x${height}`,
+      "-r",
+      String(fps),
+      "-i",
+      "pipe:0"
+    );
+    return idx;
   }
 }
 
@@ -425,11 +457,10 @@ function appendAudioFilterStage(params: {
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
   safeDuration: number;
-  hasVisualizer: boolean;
-}): { audioMapArg: string; vizAudioInput: string } {
-  const { filters, trimRange, fadeConfig, safeDuration, hasVisualizer } = params;
+}): { audioMapArg: string } {
+  const { filters, trimRange, fadeConfig, safeDuration } = params;
   if (!trimRange.isTrimmed && !fadeConfig.fadeAudio) {
-    return { audioMapArg: "0:a:0", vizAudioInput: "0:a:0" };
+    return { audioMapArg: "0:a:0" };
   }
 
   const audioChain: string[] = [];
@@ -451,20 +482,15 @@ function appendAudioFilterStage(params: {
     }
   }
 
-  if (hasVisualizer) {
-    filters.push(`[0:a:0]${audioChain.join(",")},asplit=2[aout][aviz]`);
-    return { audioMapArg: "[aout]", vizAudioInput: "aviz" };
-  }
-
   filters.push(`[0:a:0]${audioChain.join(",")}[aout]`);
-  return { audioMapArg: "[aout]", vizAudioInput: "0:a:0" };
+  return { audioMapArg: "[aout]" };
 }
 
 function appendVisualizerStage(params: {
   filters: string[];
   currentLabel: string;
   visualizer: VisualizerConfig;
-  vizAudioInput: string;
+  vizMaskInputIdx: number;
   useVizGradient: boolean;
   vizGradInputIdx: number;
   width: number;
@@ -476,7 +502,7 @@ function appendVisualizerStage(params: {
     filters,
     currentLabel,
     visualizer,
-    vizAudioInput,
+    vizMaskInputIdx,
     useVizGradient,
     vizGradInputIdx,
     width,
@@ -490,26 +516,8 @@ function appendVisualizerStage(params: {
   const vxPct = Math.max(0, Math.min(1, visualizer.x)).toFixed(4);
   const vyPct = Math.max(0, Math.min(1, visualizer.y)).toFixed(4);
 
-  if (visualizer.style === "wave") {
-    filters.push(
-      `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
-    );
-  } else if (visualizer.style === "line") {
-    filters.push(
-      `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
-    );
-  } else {
-    filters.push(
-      `[${vizAudioInput}]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizraw]`
-    );
-  }
-
-  // Pad mask from t=0 with black (transparent alpha) so alphamerge never leaks a solid
-  // gradient bar before showwaves/showfreqs emits its first audio-primed frame (or after EOF).
-  filters.push(
-    `color=c=0x000000:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=gray[vizblack]`,
-    `[vizblack][vizraw]overlay=0:0:eof_action=pass,format=gray[vizmask]`
-  );
+  // Grayscale alpha mask streamed frame-by-frame via pipe:0 from the shared visualizer renderer
+  filters.push(`[${vizMaskInputIdx}:v]format=gray[vizmask]`);
 
   if (useVizGradient) {
     filters.push(
@@ -721,6 +729,11 @@ export function buildFfmpegArgs(params: {
   const bgInputIdx = inputs.addIf(hasBgImage, backgroundImagePath);
   const vignetteMaskInputIdx = inputs.addIf(useVignetteMask, vignetteMaskFileName);
   const logoInputIdx = inputs.addIf(hasLogo, logoImagePath);
+  let vizMaskInputIdx = -1;
+  if (hasVisualizer && visualizer) {
+    const { vw, vh } = getVisualizerPixelSize(width, height, visualizer);
+    vizMaskInputIdx = inputs.addRawGrayPipe(vw, vh, fps);
+  }
   const vizGradInputIdx = inputs.addIf(useVizGradient, visualizerGradientFileName);
   const lyricGradInputIdx = inputs.addIf(useLyricsGradient, lyricsGradientFileName);
   const titleGradInputIdx = inputs.addIf(useTitleCardGradient, titleCardGradientFileName);
@@ -765,12 +778,11 @@ export function buildFfmpegArgs(params: {
   }
 
   // 3. Optional sample-accurate audio trim & independent audio fade-in/out
-  const { audioMapArg, vizAudioInput } = appendAudioFilterStage({
+  const { audioMapArg } = appendAudioFilterStage({
     filters,
     trimRange,
     fadeConfig,
     safeDuration,
-    hasVisualizer,
   });
 
   // 4. Composite all active overlay layers in user-defined bottom-to-top render order
@@ -792,7 +804,7 @@ export function buildFfmpegArgs(params: {
         filters,
         currentLabel,
         visualizer,
-        vizAudioInput,
+        vizMaskInputIdx,
         useVizGradient,
         vizGradInputIdx,
         width,
@@ -895,6 +907,91 @@ export function buildFfmpegArgs(params: {
   ];
 
   return { args, filterComplex, outputLabel };
+}
+
+function streamVisualizerMaskFrames(params: {
+  proc: ChildProcess;
+  job: ExportJob;
+  track: VisualizerTrackData;
+  visualizer: VisualizerConfig;
+  width: number;
+  height: number;
+  fps: number;
+  safeDuration: number;
+  trimRange: ExportTrimRange;
+  fadeConfig: ResolvedExportFadeConfig;
+}): void {
+  const { proc, job, track, visualizer, width, height, fps, safeDuration, trimRange, fadeConfig } =
+    params;
+  const stdin = proc.stdin;
+  if (!stdin) return;
+
+  const { vw, vh } = getVisualizerPixelSize(width, height, visualizer);
+  const frameBytes = vw * vh;
+  const totalFrames = Math.max(1, Math.ceil(safeDuration * fps) + 1);
+  const normalizedViz = normalizeVisualizerConfig(visualizer);
+  const frameScratch = createVisualizerFrame();
+
+  let closed = false;
+  const markClosed = () => {
+    closed = true;
+  };
+  stdin.on("error", markClosed);
+  stdin.on("close", markClosed);
+
+  const waitForDrain = (): Promise<void> =>
+    new Promise((resolve) => {
+      if (closed || stdin.destroyed) {
+        resolve();
+        return;
+      }
+      const cleanup = () => {
+        stdin.off("drain", onDone);
+        stdin.off("close", onDone);
+        stdin.off("error", onDone);
+      };
+      const onDone = () => {
+        cleanup();
+        resolve();
+      };
+      stdin.once("drain", onDone);
+      stdin.once("close", onDone);
+      stdin.once("error", onDone);
+    });
+
+  void (async () => {
+    try {
+      for (let f = 0; f < totalFrames; f++) {
+        if (closed || job.status !== "running" || stdin.destroyed) break;
+        const sourceTimeSec = trimRange.startSec + f / fps;
+        const { audioGain } = computeFadeGainAtTime({
+          timeSec: sourceTimeSec,
+          trimRange,
+          fade: fadeConfig,
+        });
+        sampleVisualizerFrameAtTime(track, sourceTimeSec, frameScratch, audioGain);
+        const buf = Buffer.allocUnsafe(frameBytes);
+        renderVisualizerMask(buf, vw, vh, normalizedViz.style, frameScratch);
+
+        const ok = stdin.write(buf);
+        if (!ok) {
+          await waitForDrain();
+        } else if ((f & 15) === 15) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+    } catch {
+      // Ignore broken-pipe / cancellation stream errors
+    } finally {
+      if (!stdin.destroyed && !stdin.writableEnded) {
+        try {
+          stdin.end();
+        } catch {
+          // Ignore end errors on closing pipe
+        }
+      }
+    }
+  })();
 }
 
 export async function startExportJob(params: ExportJobParams): Promise<ExportJob> {
@@ -1176,7 +1273,32 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     pendingWrites.push(writeFile(path.join(jobDir, vignetteMaskFileName), vigBuf));
   }
 
-  await Promise.all(pendingWrites);
+  const hasVisualizer = Boolean(params.visualizer?.enabled);
+  const vizTrackPromise = hasVisualizer
+    ? getOrExtractVisualizerTrack(params.audio.id, params.audio.filePath)
+    : Promise.resolve(null);
+
+  let vizTrack: VisualizerTrackData | null = null;
+  try {
+    const [, resolvedVizTrack] = await Promise.all([Promise.all(pendingWrites), vizTrackPromise]);
+    vizTrack = resolvedVizTrack;
+  } catch (err) {
+    await cleanupJobDirAsync(jobDir);
+    throw err;
+  }
+
+  const safeDuration = Math.max(
+    0.5,
+    trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec
+  );
+  const fadeConfig = resolveExportFadeConfig({
+    exportConfig: params.exportConfig,
+    trimRange: {
+      ...trimRange,
+      clipDurationSec: safeDuration,
+    },
+  });
+  const fps = params.exportConfig.fps || 30;
 
   const { args } = buildFfmpegArgs({
     audioPath: params.audio.filePath,
@@ -1219,8 +1341,25 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   };
   jobs.set(id, job);
 
-  const proc = spawn("ffmpeg", args, { cwd: jobDir, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = hasVisualizer
+    ? spawn("ffmpeg", args, { cwd: jobDir, stdio: ["pipe", "pipe", "pipe"] })
+    : spawn("ffmpeg", args, { cwd: jobDir, stdio: ["ignore", "pipe", "pipe"] });
   job.process = proc;
+
+  if (hasVisualizer && vizTrack && params.visualizer) {
+    streamVisualizerMaskFrames({
+      proc,
+      job,
+      track: vizTrack,
+      visualizer: params.visualizer,
+      width,
+      height,
+      fps,
+      safeDuration,
+      trimRange,
+      fadeConfig,
+    });
+  }
 
   let stderrTail = "";
   proc.stderr.on("data", (chunk) => {
@@ -1346,6 +1485,7 @@ export function cancelExportJob(id: string): boolean {
   job.status = "cancelled";
   job.message = "Cancelling export...";
   try {
+    job.process?.stdin?.destroy();
     job.process?.kill("SIGTERM");
   } catch {
     // Ignore kill errors

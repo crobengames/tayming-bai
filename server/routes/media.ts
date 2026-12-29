@@ -11,6 +11,8 @@ import {
   streamAssetWithRanges,
   toPublicAsset,
 } from "../services/mediaStore.js";
+import { serializeVisualizerTrack } from "../../src/shared/visualizerEngine.js";
+import { getOrExtractVisualizerTrack } from "../services/visualizerService.js";
 import {
   clampWaveformBucketCount,
   getOrExtractWaveformPeaks,
@@ -76,6 +78,24 @@ export function createMediaRouter(): Router {
     } catch (err) {
       res.status(503).json({
         error: err instanceof Error ? err.message : "Failed to extract audio waveform.",
+      });
+    }
+  });
+
+  router.get("/:id/visualizer", async (req, res) => {
+    const asset = getAsset(req.params.id);
+    if (!asset || asset.kind !== "audio") {
+      throw notFound("Audio asset not found.");
+    }
+    try {
+      const track = await getOrExtractVisualizerTrack(asset.id, asset.filePath);
+      const encoded = serializeVisualizerTrack(track);
+      res.setHeader("Content-Type", "application/octet-stream");
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      res.send(Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength));
+    } catch (err) {
+      res.status(503).json({
+        error: err instanceof Error ? err.message : "Failed to analyze audio for visualizer.",
       });
     }
   });

@@ -8,6 +8,8 @@ import {
   DEFAULT_LYRICS_STYLE,
   DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_VISUALIZER_CONFIG,
+  VISUALIZER_MAX_HEIGHT_PCT,
+  VISUALIZER_STYLE_OPTIONS,
   getCurrentYearString,
 } from "../../../src/shared/types.js";
 import {
@@ -214,7 +216,7 @@ describe("buildFfmpegArgs", () => {
     expect(res.filterComplex).toContain("color=0x3771C8");
   });
 
-  it("adds showfreqs bars + alphamerge gradient visualizer underneath lyrics", () => {
+  it("adds piped grayscale visualizer mask + alphamerge gradient underneath lyrics", () => {
     const res = buildFfmpegArgs({
       audioPath: "song.mp3",
       visualizerGradientFileName: "visualizer_gradient.ppm",
@@ -226,47 +228,47 @@ describe("buildFfmpegArgs", () => {
       visualizer: DEFAULT_VISUALIZER_CONFIG,
       exportConfig: DEFAULT_EXPORT_CONFIG,
     });
+    expect(res.args).toContain("pipe:0");
+    expect(res.args).toContain("rawvideo");
+    expect(res.args).toContain("gray");
     expect(res.args).toContain("visualizer_gradient.ppm");
-    expect(res.filterComplex).toContain("showfreqs=");
-    expect(res.filterComplex).toContain("[vizblack][vizraw]overlay=0:0:eof_action=pass,format=gray[vizmask]");
-    expect(res.filterComplex).toContain("alphamerge");
+    expect(res.filterComplex).toContain("[1:v]format=gray[vizmask]");
+    expect(res.filterComplex).toContain("[vizfill][vizmask]alphamerge");
     expect(res.filterComplex).toContain("[withviz]ass=subtitles.ass[vout]");
   });
 
-  it("supports showwaves wave and line styles with solid color fill", () => {
-    const wave = buildFfmpegArgs({
-      audioPath: "song.mp3",
-      assFileName: "subtitles.ass",
-      outputFileName: "output.mp4",
-      durationSec: 45,
-      background: DEFAULT_BACKGROUND_CONFIG,
-      logo: DEFAULT_LOGO_CONFIG,
-      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, style: "wave", colorMode: "solid", color: "#00aa00" },
-      exportConfig: DEFAULT_EXPORT_CONFIG,
-    });
-    expect(wave.filterComplex).toContain("showwaves=");
-    expect(wave.filterComplex).toContain("mode=cline");
-    expect(wave.filterComplex).toContain("color=c=0x00AA00");
-
-    const line = buildFfmpegArgs({
-      audioPath: "song.mp3",
-      assFileName: "subtitles.ass",
-      outputFileName: "output.mp4",
-      durationSec: 45,
-      background: DEFAULT_BACKGROUND_CONFIG,
-      logo: DEFAULT_LOGO_CONFIG,
-      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, style: "line", colorMode: "solid" },
-      exportConfig: DEFAULT_EXPORT_CONFIG,
-    });
-    expect(line.filterComplex).toContain("mode=p2p");
+  it("supports all 9 visualizer styles with solid color fill via piped grayscale mask", () => {
+    for (const opt of VISUALIZER_STYLE_OPTIONS) {
+      const res = buildFfmpegArgs({
+        audioPath: "song.mp3",
+        assFileName: "subtitles.ass",
+        outputFileName: "output.mp4",
+        durationSec: 45,
+        background: DEFAULT_BACKGROUND_CONFIG,
+        logo: DEFAULT_LOGO_CONFIG,
+        visualizer: {
+          ...DEFAULT_VISUALIZER_CONFIG,
+          style: opt.id,
+          colorMode: "solid",
+          color: "#00aa00",
+        },
+        exportConfig: DEFAULT_EXPORT_CONFIG,
+      });
+      expect(res.args).toContain("pipe:0");
+      expect(res.filterComplex).toContain("[1:v]format=gray[vizmask]");
+      expect(res.filterComplex).toContain("color=c=0x00AA00");
+      expect(res.filterComplex).toContain("[vizfill][vizmask]alphamerge");
+    }
   });
 
-  it("allows audio visualizer width up to 100% of video width", () => {
+  it("allows audio visualizer width up to 100% and height up to 85% of video dimensions", () => {
     const size = getVisualizerPixelSize(1920, 1080, {
       ...DEFAULT_VISUALIZER_CONFIG,
       widthPct: 1,
+      heightPct: VISUALIZER_MAX_HEIGHT_PCT,
     });
     expect(size.vw).toBe(1920);
+    expect(size.vh).toBe(918);
   });
 
   it("composites dual-pass gradient lyrics using alphamerge and overlay", () => {
@@ -469,7 +471,7 @@ describe("buildFfmpegArgs", () => {
     }
   });
 
-  it("trims audio with atrim/asetpts, syncs visualizer via asplit, and applies optional edge fades", () => {
+  it("trims audio with atrim/asetpts, pipes visualizer mask, and applies optional edge fades", () => {
     const trimmedWithViz = buildFfmpegArgs({
       audioPath: "song.mp3",
       assFileName: "subtitles.ass",
@@ -487,9 +489,10 @@ describe("buildFfmpegArgs", () => {
     });
     expect(trimmedWithViz.filterComplex).toContain("d=30.000");
     expect(trimmedWithViz.filterComplex).toContain(
-      "[0:a:0]atrim=start=45.000:end=75.000,asetpts=PTS-STARTPTS,asplit=2[aout][aviz]"
+      "[0:a:0]atrim=start=45.000:end=75.000,asetpts=PTS-STARTPTS[aout]"
     );
-    expect(trimmedWithViz.filterComplex).toContain("[aviz]aresample=16000,showfreqs=");
+    expect(trimmedWithViz.args).toContain("pipe:0");
+    expect(trimmedWithViz.filterComplex).toContain("[1:v]format=gray[vizmask]");
     expect(trimmedWithViz.filterComplex).not.toContain("afade=");
     expect(trimmedWithViz.args).toContain("[aout]");
     expect(trimmedWithViz.args).not.toContain("0:a:0");
