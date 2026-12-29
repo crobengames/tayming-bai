@@ -1,0 +1,226 @@
+import {
+  DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_LOGO_CONFIG,
+  DEFAULT_LYRICS_STYLE,
+  DEFAULT_VISUALIZER_CONFIG,
+  stripMp4Extension,
+  type AspectRatio,
+  type BackgroundConfig,
+  type LogoConfig,
+  type LyricsStyleConfig,
+  type MediaAsset,
+  type VisualizerConfig,
+} from "./types.js";
+
+export const ASPECT_RATIOS: readonly AspectRatio[] = ["16:9", "9:16", "1:1"] as const;
+
+export const ASPECT_RATIO_FILE_SUFFIX: Record<AspectRatio, string> = {
+  "16:9": "16x9",
+  "9:16": "9x16",
+  "1:1": "1x1",
+};
+
+export const ASPECT_RATIO_META: Record<
+  AspectRatio,
+  { label: string; desc: string; shortcut: string; suffix: string }
+> = {
+  "16:9": { label: "16:9", desc: "Landscape", shortcut: "Alt+1", suffix: "16x9" },
+  "9:16": { label: "9:16", desc: "Reels / Shorts", shortcut: "Alt+2", suffix: "9x16" },
+  "1:1": { label: "1:1", desc: "Square / Social", shortcut: "Alt+3", suffix: "1x1" },
+};
+
+export interface AspectViewBase {
+  customized: boolean;
+  background: BackgroundConfig;
+  logo: LogoConfig;
+  style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
+}
+
+export interface AspectViewSnapshot extends AspectViewBase {
+  bgAsset: MediaAsset | null;
+  logoAsset: MediaAsset | null;
+}
+
+export type AspectViewsMap<T extends AspectViewBase = AspectViewBase> = Record<AspectRatio, T>;
+export type AspectViewsSnapshotMap = AspectViewsMap<AspectViewSnapshot>;
+
+export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "customized"> {
+  const { customized: _customized, ...rest } = view;
+  return {
+    ...rest,
+    background: { ...view.background },
+    logo: { ...view.logo },
+    style: {
+      ...view.style,
+      textGradientColors: [...view.style.textGradientColors],
+    },
+    visualizer: {
+      ...view.visualizer,
+      gradientColors: [...view.visualizer.gradientColors],
+    },
+  };
+}
+
+export function createDefaultAspectViewBase(customized = false): AspectViewBase {
+  return {
+    customized,
+    background: { ...DEFAULT_BACKGROUND_CONFIG },
+    logo: { ...DEFAULT_LOGO_CONFIG },
+    style: {
+      ...DEFAULT_LYRICS_STYLE,
+      textGradientColors: [...DEFAULT_LYRICS_STYLE.textGradientColors],
+    },
+    visualizer: {
+      ...DEFAULT_VISUALIZER_CONFIG,
+      gradientColors: [...DEFAULT_VISUALIZER_CONFIG.gradientColors],
+    },
+  };
+}
+
+export function createDefaultAspectViewSnapshot(customized = false): AspectViewSnapshot {
+  return {
+    ...createDefaultAspectViewBase(customized),
+    bgAsset: null,
+    logoAsset: null,
+  };
+}
+
+export function createInitialAspectViewsBase(): AspectViewsMap<AspectViewBase> {
+  return {
+    "16:9": createDefaultAspectViewBase(false),
+    "9:16": createDefaultAspectViewBase(false),
+    "1:1": createDefaultAspectViewBase(false),
+  };
+}
+
+export function createInitialAspectViewsSnapshot(): AspectViewsSnapshotMap {
+  return {
+    "16:9": createDefaultAspectViewSnapshot(false),
+    "9:16": createDefaultAspectViewSnapshot(false),
+    "1:1": createDefaultAspectViewSnapshot(false),
+  };
+}
+
+/**
+ * Applies a visual edit to the active aspect-ratio view:
+ * - Marks the active view as customized (independent).
+ * - Leaves all other customized views completely untouched.
+ * - Mirrors the updated visual state to any remaining unedited (customized === false) views
+ *   so unedited ratios always inherit fresh settings until edited.
+ */
+export function updateActiveAspectView<T extends AspectViewBase>(
+  views: AspectViewsMap<T>,
+  activeRatio: AspectRatio,
+  updater: (prev: T) => T
+): AspectViewsMap<T> {
+  const updatedActive = {
+    ...updater(views[activeRatio]),
+    customized: true,
+  } as T;
+
+  const next = { ...views, [activeRatio]: updatedActive };
+  for (const ratio of ASPECT_RATIOS) {
+    if (ratio === activeRatio) continue;
+    if (!views[ratio].customized) {
+      next[ratio] = {
+        ...cloneVisualFields(updatedActive),
+        customized: false,
+      } as T;
+    }
+  }
+  return next;
+}
+
+/**
+ * Switches active aspect-ratio view without locking an unedited destination view.
+ * If the destination view is unedited, it is seeded with the source view's assets and settings
+ * while remaining customized === false.
+ */
+export function switchActiveAspectView<T extends AspectViewBase>(
+  views: AspectViewsMap<T>,
+  fromRatio: AspectRatio,
+  toRatio: AspectRatio
+): AspectViewsMap<T> {
+  if (fromRatio === toRatio) return views;
+  if (views[toRatio].customized) return views;
+
+  return {
+    ...views,
+    [toRatio]: {
+      ...cloneVisualFields(views[fromRatio]),
+      customized: false,
+    } as T,
+  };
+}
+
+/**
+ * Explicitly copies visual settings and assets from sourceRatio into targetRatio
+ * and marks targetRatio as customized (independent).
+ */
+export function copyAspectView<T extends AspectViewBase>(
+  views: AspectViewsMap<T>,
+  sourceRatio: AspectRatio,
+  targetRatio: AspectRatio
+): AspectViewsMap<T> {
+  if (sourceRatio === targetRatio) return views;
+  return {
+    ...views,
+    [targetRatio]: {
+      ...cloneVisualFields(views[sourceRatio]),
+      customized: true,
+    } as T,
+  };
+}
+
+/**
+ * Resets a single aspect-ratio view back to default visual settings and clears its images.
+ * If other views are customized, keeps this view marked customized so edits to other views
+ * don't overwrite the explicit reset.
+ */
+export function resetAspectViewToDefaults(
+  views: AspectViewsSnapshotMap,
+  targetRatio: AspectRatio
+): AspectViewsSnapshotMap {
+  const hasOtherCustomized = ASPECT_RATIOS.some(
+    (ratio) => ratio !== targetRatio && views[ratio].customized
+  );
+
+  if (!hasOtherCustomized) {
+    return createInitialAspectViewsSnapshot();
+  }
+
+  return {
+    ...views,
+    [targetRatio]: createDefaultAspectViewSnapshot(true),
+  };
+}
+
+export function getCustomizedRatios<T extends AspectViewBase>(
+  views: AspectViewsMap<T>
+): AspectRatio[] {
+  return ASPECT_RATIOS.filter((ratio) => views[ratio].customized);
+}
+
+export function orderAspectRatios(ratios: Iterable<AspectRatio>): AspectRatio[] {
+  const set = new Set<AspectRatio>(ratios);
+  return ASPECT_RATIOS.filter((ratio) => set.has(ratio));
+}
+
+export function stripAspectRatioSuffix(name: string): string {
+  const base = stripMp4Extension(name);
+  const stripped = base.replace(/_(16x9|9x16|1x1)$/i, "").trim();
+  return stripped || base;
+}
+
+export function buildAspectRatioOutputName(
+  baseOutputName: string,
+  aspectRatio: AspectRatio,
+  isMultiExport: boolean
+): string {
+  const cleanBase = stripMp4Extension(baseOutputName) || "tayming-bai-video";
+  if (!isMultiExport) {
+    return cleanBase;
+  }
+  return `${cleanBase}_${ASPECT_RATIO_FILE_SUFFIX[aspectRatio]}`;
+}

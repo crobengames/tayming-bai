@@ -289,7 +289,10 @@ export function ProjectsModal({
                       <span>{proj.cueCount} cues</span>
                       <span>•</span>
                       <span className="font-mono">
-                        {proj.resolution} {proj.aspectRatio}
+                        {proj.resolution}{" "}
+                        {proj.customizedRatios && proj.customizedRatios.length > 1
+                          ? proj.customizedRatios.join(" + ")
+                          : proj.aspectRatio}
                       </span>
                       <span>•</span>
                       <span>{formatUpdatedAt(proj.updatedAt)}</span>

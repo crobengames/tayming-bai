@@ -204,6 +204,201 @@ describe("projectStore", () => {
     expect(deleteProject(saved.project.id)).toBe(true);
   });
 
+  it("persists and reloads 3 independent aspect-ratio views with isolated media and supports legacy project.json", async () => {
+    const bg169Path = path.join(TEST_FIXTURE_DIR, "bg-169.jpg");
+    const bg916Path = path.join(TEST_FIXTURE_DIR, "bg-916.jpg");
+    const logo11Path = path.join(TEST_FIXTURE_DIR, "logo-11.png");
+    writeFileSync(bg169Path, Buffer.from("FAKE_169_JPG"));
+    writeFileSync(bg916Path, Buffer.from("FAKE_916_JPG"));
+    writeFileSync(logo11Path, Buffer.from("FAKE_11_PNG"));
+
+    const upBg169 = await registerUploadedAsset(
+      {
+        path: bg169Path,
+        originalname: "wide.jpg",
+        mimetype: "image/jpeg",
+        size: 12,
+      } as Express.Multer.File,
+      "image"
+    );
+    const upBg916 = await registerUploadedAsset(
+      {
+        path: bg916Path,
+        originalname: "tall.jpg",
+        mimetype: "image/jpeg",
+        size: 12,
+      } as Express.Multer.File,
+      "image"
+    );
+    const upLogo11 = await registerUploadedAsset(
+      {
+        path: logo11Path,
+        originalname: "square-logo.png",
+        mimetype: "image/png",
+        size: 11,
+      } as Express.Multer.File,
+      "logo"
+    );
+
+    const view169 = {
+      customized: true,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image" as const,
+        imageVisible: true,
+        imageAssetId: upBg169.id,
+        scale: 1.2,
+      },
+      logo: { ...DEFAULT_LOGO_CONFIG },
+      style: { ...DEFAULT_LYRICS_STYLE, fontSizePx: 64, y: 0.45 },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, y: 0.88 },
+    };
+    const view916 = {
+      customized: true,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image" as const,
+        imageVisible: true,
+        imageAssetId: upBg916.id,
+        scale: 1.5,
+      },
+      logo: { ...DEFAULT_LOGO_CONFIG },
+      style: { ...DEFAULT_LYRICS_STYLE, fontSizePx: 42, y: 0.62 },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+    };
+    const view11 = {
+      customized: true,
+      background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "color" as const, color: "#123456" },
+      logo: { ...DEFAULT_LOGO_CONFIG, enabled: true, assetId: upLogo11.id, x: 0.5, y: 0.2 },
+      style: { ...DEFAULT_LYRICS_STYLE, fontSizePx: 50, y: 0.55 },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, style: "wave" as const },
+    };
+
+    const saved = await saveProject({
+      name: "Three Views Project",
+      languageCode: "ceb",
+      customLanguage: "",
+      pastedLyrics: "Line 1",
+      cues: [{ id: "c1", startSec: 0, endSec: 2, text: "Line 1" }],
+      background: view169.background,
+      logo: view169.logo,
+      style: view169.style,
+      visualizer: view169.visualizer,
+      exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "16:9" },
+      views: {
+        "16:9": view169,
+        "9:16": view916,
+        "1:1": view11,
+      },
+    });
+
+    const summaries = listProjects();
+    const summary = summaries.find((p) => p.id === saved.project.id);
+    expect(summary?.customizedRatios).toEqual(["16:9", "9:16", "1:1"]);
+
+    const loaded = await loadProject(saved.project.id);
+    expect(loaded.viewAssets?.["16:9"].bgAsset?.originalName).toBe("wide.jpg");
+    expect(loaded.viewAssets?.["9:16"].bgAsset?.originalName).toBe("tall.jpg");
+    expect(loaded.viewAssets?.["1:1"].bgAsset).toBeNull();
+    expect(loaded.viewAssets?.["1:1"].logoAsset?.originalName).toBe("square-logo.png");
+    expect(loaded.project.views?.["16:9"].style.fontSizePx).toBe(64);
+    expect(loaded.project.views?.["9:16"].style.fontSizePx).toBe(42);
+    expect(loaded.project.views?.["9:16"].visualizer.enabled).toBe(false);
+    expect(loaded.project.views?.["1:1"].background.color).toBe("#123456");
+
+    // Removing 16:9's background image on update must NOT affect 9:16's saved image
+    await saveProject(
+      {
+        name: "Three Views Project",
+        languageCode: "ceb",
+        customLanguage: "",
+        pastedLyrics: "Line 1",
+        cues: [{ id: "c1", startSec: 0, endSec: 2, text: "Line 1" }],
+        background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "color" },
+        logo: view169.logo,
+        style: view169.style,
+        visualizer: view169.visualizer,
+        exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "16:9" },
+        views: {
+          "16:9": {
+            ...view169,
+            background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "color" },
+          },
+          "9:16": {
+            ...view916,
+            background: {
+              ...view916.background,
+              imageAssetId: loaded.viewAssets?.["9:16"].bgAsset?.id,
+            },
+          },
+          "1:1": {
+            ...view11,
+            logo: {
+              ...view11.logo,
+              assetId: loaded.viewAssets?.["1:1"].logoAsset?.id,
+            },
+          },
+        },
+      },
+      saved.project.id
+    );
+
+    const reloaded = await loadProject(saved.project.id);
+    expect(reloaded.viewAssets?.["16:9"].bgAsset).toBeNull();
+    expect(reloaded.viewAssets?.["9:16"].bgAsset?.originalName).toBe("tall.jpg");
+    expect(reloaded.viewAssets?.["1:1"].logoAsset?.originalName).toBe("square-logo.png");
+
+    // Duplicating preserves all 3 views
+    const dup = await duplicateProject(saved.project.id, "Three Views Copy");
+    expect(dup.viewAssets?.["9:16"].bgAsset?.originalName).toBe("tall.jpg");
+    expect(dup.viewAssets?.["1:1"].logoAsset?.originalName).toBe("square-logo.png");
+
+    // Legacy project.json without `views` loads cleanly and seeds siblings
+    const legacyId = "proj_legacy_test";
+    const legacyDir = path.join(TEST_ROOT, legacyId);
+    mkdirSync(path.join(legacyDir, "media"), { recursive: true });
+    writeFileSync(path.join(legacyDir, "media", "background.jpg"), Buffer.from("LEGACY_BG"));
+    writeFileSync(
+      path.join(legacyDir, "project.json"),
+      JSON.stringify({
+        id: legacyId,
+        name: "Legacy Project",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        languageCode: "ceb",
+        customLanguage: "",
+        pastedLyrics: "",
+        cues: [],
+        background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image" },
+        logo: DEFAULT_LOGO_CONFIG,
+        style: { ...DEFAULT_LYRICS_STYLE, fontSizePx: 58 },
+        visualizer: DEFAULT_VISUALIZER_CONFIG,
+        exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "9:16" },
+        media: {
+          backgroundImage: {
+            fileName: "background.jpg",
+            originalName: "legacy-bg.jpg",
+            mimeType: "image/jpeg",
+            sizeBytes: 9,
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    const legacyLoaded = await loadProject(legacyId);
+    expect(legacyLoaded.project.views?.["9:16"].customized).toBe(true);
+    expect(legacyLoaded.project.views?.["16:9"].customized).toBe(false);
+    expect(legacyLoaded.project.views?.["1:1"].customized).toBe(false);
+    expect(legacyLoaded.viewAssets?.["9:16"].bgAsset?.originalName).toBe("legacy-bg.jpg");
+    expect(legacyLoaded.viewAssets?.["16:9"].bgAsset?.originalName).toBe("legacy-bg.jpg");
+    expect(legacyLoaded.project.views?.["16:9"].style.fontSizePx).toBe(58);
+
+    expect(deleteProject(saved.project.id)).toBe(true);
+    expect(deleteProject(dup.project.id)).toBe(true);
+    expect(deleteProject(legacyId)).toBe(true);
+  });
+
   it("remembers custom projects folder and resets cleanly to default", () => {
     const prevEnv = process.env.TAYMING_PROJECTS_DIR;
     delete process.env.TAYMING_PROJECTS_DIR;

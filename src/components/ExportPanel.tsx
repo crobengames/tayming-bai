@@ -20,11 +20,28 @@ import {
   type VideoResolution,
 } from "../shared/types";
 import {
+  ASPECT_RATIO_META,
+  ASPECT_RATIOS,
+  buildAspectRatioOutputName,
+  orderAspectRatios,
+} from "../shared/aspectViews";
+import {
   formatTimestamp,
   getOutputDimensions,
   resolveExportTrimRange,
 } from "../shared/subtitles";
 import { ExportRangeSlider } from "./ExportRangeSlider";
+
+export interface ExportBatchItemState {
+  aspectRatio: AspectRatio;
+  status: "pending" | "running" | "done" | "error" | "cancelled";
+  progress: number;
+  message: string;
+  jobId?: string;
+  downloadName?: string;
+  savedPath?: string;
+  error?: string;
+}
 
 export interface ExportState {
   status: "idle" | "running" | "done" | "error" | "cancelled";
@@ -34,15 +51,26 @@ export interface ExportState {
   downloadName?: string;
   savedPath?: string;
   error?: string;
+  items?: ExportBatchItemState[];
+}
+
+export interface PendingOverwriteItem {
+  aspectRatio: AspectRatio;
+  targetPath: string;
+  fileName: string;
+  exists: boolean;
 }
 
 export interface PendingOverwritePrompt {
-  targetPath: string;
-  fileName: string;
+  items: PendingOverwriteItem[];
+  existingItems: PendingOverwriteItem[];
 }
 
 interface ExportPanelProps {
   exportConfig: ExportConfig;
+  customizedByRatio: Record<AspectRatio, boolean>;
+  multiExportEnabled: boolean;
+  multiExportRatios: AspectRatio[];
   defaultArtist: string;
   exportDir: string;
   defaultExportDir: string;
@@ -58,6 +86,9 @@ interface ExportPanelProps {
   ffmpegAvailable: boolean;
   exportState: ExportState;
   onChangeExport: (patch: Partial<ExportConfig>) => void;
+  onSelectAspectRatio: (ratio: AspectRatio) => void;
+  onToggleMultiExport: (enabled: boolean) => void;
+  onToggleMultiExportRatio: (ratio: AspectRatio) => void;
   onTogglePreviewClip: () => void;
   onChangeExportDir: (dir: string) => void;
   onBrowseExportDir: () => void;
@@ -72,6 +103,9 @@ interface ExportPanelProps {
 
 export function ExportPanel({
   exportConfig,
+  customizedByRatio,
+  multiExportEnabled,
+  multiExportRatios,
   defaultArtist,
   exportDir,
   defaultExportDir,
@@ -87,6 +121,9 @@ export function ExportPanel({
   ffmpegAvailable,
   exportState,
   onChangeExport,
+  onSelectAspectRatio,
+  onToggleMultiExport,
+  onToggleMultiExportRatio,
   onTogglePreviewClip,
   onChangeExportDir,
   onBrowseExportDir,
@@ -116,7 +153,19 @@ export function ExportPanel({
     exportDir.toLowerCase() !== defaultExportDir.toLowerCase();
   const dirChanged = dirInput.trim() !== "" && dirInput.trim() !== exportDir;
 
-  const cleanFileName = `${(exportConfig.outputName || "tayming-bai-video").replace(/\.mp4$/i, "").trim() || "tayming-bai-video"}.mp4`;
+  const selectedRatios = multiExportEnabled
+    ? orderAspectRatios(multiExportRatios)
+    : [exportConfig.aspectRatio];
+  const effectiveExportCount = selectedRatios.length;
+  const isBatchMode = multiExportEnabled && effectiveExportCount > 0;
+
+  const previewFileNames = selectedRatios.map((ratio) => ({
+    ratio,
+    fileName: `${buildAspectRatioOutputName(exportConfig.outputName, ratio, multiExportEnabled)}.mp4`,
+  }));
+  const cleanFileName = previewFileNames[0]?.fileName ?? "tayming-bai-video.mp4";
+  const batchItems = exportState.items ?? [];
+  const isMultiProgress = batchItems.length > 1;
 
   return (
     <div className="h-full min-h-0 space-y-4 overflow-y-auto pr-1 text-xs">
@@ -148,33 +197,100 @@ export function ExportPanel({
       </section>
 
       {/* Aspect Ratio */}
-      <section className="space-y-1.5">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-          Aspect Ratio
+      <section className="space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+            Aspect Ratio View
+          </div>
+          <span className="text-[10px] text-neutral-500">Alt+1 / 2 / 3</span>
         </div>
         <div className="grid grid-cols-3 gap-1.5">
-          {(
-            [
-              { id: "16:9", label: "16:9", desc: "Landscape" },
-              { id: "9:16", label: "9:16", desc: "Reels / Shorts" },
-              { id: "1:1", label: "1:1", desc: "Square / Social" },
-            ] as Array<{ id: AspectRatio; label: string; desc: string }>
-          ).map((ratio) => (
-            <button
-              key={ratio.id}
-              type="button"
+          {ASPECT_RATIOS.map((ratio) => {
+            const meta = ASPECT_RATIO_META[ratio];
+            const isCustomized = customizedByRatio[ratio];
+            return (
+              <button
+                key={ratio}
+                type="button"
+                disabled={isRunning}
+                onClick={() => onSelectAspectRatio(ratio)}
+                title={`${meta.label} ${meta.desc} (${meta.shortcut}) — ${
+                  isCustomized ? "Independent saved view" : "Inherits from edited view until edited"
+                }`}
+                className={`rounded-md border px-2.5 py-2 text-left transition ${
+                  exportConfig.aspectRatio === ratio
+                    ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                    : "border-[#434343] bg-[#262626] text-neutral-300 hover:border-[#5a5a5a]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold">{meta.label}</span>
+                  {isCustomized && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00AA00]"
+                      title="Independent saved view"
+                    />
+                  )}
+                </div>
+                <div className="truncate text-[10px] text-neutral-400">{meta.desc}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Multi-Aspect-Ratio Export Checkbox */}
+        <div className="space-y-2 rounded-lg border border-[#434343] bg-[#1d1d1d] p-2.5">
+          <label className="flex cursor-pointer items-center gap-2 select-none">
+            <input
+              type="checkbox"
               disabled={isRunning}
-              onClick={() => onChangeExport({ aspectRatio: ratio.id })}
-              className={`rounded-md border px-2.5 py-2 text-left transition ${
-                exportConfig.aspectRatio === ratio.id
-                  ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                  : "border-[#434343] bg-[#262626] text-neutral-300 hover:border-[#5a5a5a]"
-              }`}
-            >
-              <div className="font-semibold">{ratio.label}</div>
-              <div className="truncate text-[10px] text-neutral-400">{ratio.desc}</div>
-            </button>
-          ))}
+              checked={multiExportEnabled}
+              onChange={(e) => onToggleMultiExport(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-[#3771C8]"
+            />
+            <span className="font-medium text-neutral-100">
+              Export multiple aspect ratios
+            </span>
+          </label>
+
+          {multiExportEnabled && (
+            <div className="space-y-1.5 pt-0.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                {ASPECT_RATIOS.map((ratio) => {
+                  const checked = selectedRatios.includes(ratio);
+                  const isOnlySelected = checked && selectedRatios.length === 1;
+                  const dims = getOutputDimensions(exportConfig.resolution, ratio);
+                  return (
+                    <label
+                      key={ratio}
+                      className={`flex cursor-pointer flex-col gap-0.5 rounded border px-2 py-1.5 transition select-none ${
+                        checked
+                          ? "border-[#3771C8]/70 bg-[#3771C8]/15 text-white"
+                          : "border-[#383838] bg-[#161616] text-neutral-400 hover:border-[#555]"
+                      } ${isRunning ? "pointer-events-none opacity-60" : ""}`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          disabled={isRunning || isOnlySelected}
+                          checked={checked}
+                          onChange={() => onToggleMultiExportRatio(ratio)}
+                          className="h-3 w-3 rounded accent-[#00AA00]"
+                        />
+                        <span className="font-mono text-[11px] font-semibold">{ratio}</span>
+                      </div>
+                      <span className="pl-4.5 font-mono text-[9px] text-neutral-400">
+                        {dims.width}×{dims.height}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-neutral-400">
+                Renders 1 MP4 per selected ratio using each ratio&apos;s own saved view.
+              </p>
+            </div>
+          )}
         </div>
       </section>
 
@@ -195,9 +311,13 @@ export function ExportPanel({
       {/* Summary card */}
       <section className="space-y-2 rounded-lg border border-[#434343] bg-[#262626] p-3">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="text-neutral-400">Output Dimensions</span>
+          <span className="text-neutral-400">
+            {isBatchMode && effectiveExportCount > 1 ? "Export Targets" : "Output Dimensions"}
+          </span>
           <span className="font-mono font-semibold text-white">
-            {width} × {height}
+            {isBatchMode && effectiveExportCount > 1
+              ? `${effectiveExportCount} ratios (${selectedRatios.join(", ")})`
+              : `${width} × ${height}`}
           </span>
         </div>
         {duration > 0 && (
@@ -347,9 +467,25 @@ export function ExportPanel({
             <span className="font-mono text-[11px] text-neutral-500">.mp4</span>
           </div>
         </label>
-        {exportDir && (
-          <div className="truncate font-mono text-[10px] text-neutral-500" title={`${exportDir}\\${cleanFileName}`}>
+        {exportDir && !multiExportEnabled && (
+          <div
+            className="truncate font-mono text-[10px] text-neutral-500"
+            title={`${exportDir}\\${cleanFileName}`}
+          >
             Will save to: {exportDir}\{cleanFileName}
+          </div>
+        )}
+        {exportDir && multiExportEnabled && (
+          <div className="space-y-0.5 rounded border border-[#333] bg-[#181818] px-2 py-1.5 font-mono text-[10px] text-neutral-400">
+            <div className="text-neutral-500">
+              Will save {effectiveExportCount} file{effectiveExportCount === 1 ? "" : "s"} to{" "}
+              {exportDir}:
+            </div>
+            {previewFileNames.map((entry) => (
+              <div key={entry.ratio} className="truncate text-neutral-300" title={`${exportDir}\\${entry.fileName}`}>
+                • {entry.fileName}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -428,12 +564,19 @@ export function ExportPanel({
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6600]" />
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-amber-100">File already exists</div>
-              <div className="mt-0.5 break-all font-mono text-[10px] text-amber-200/80">
-                {pendingOverwrite.targetPath}
+              <div className="text-xs font-semibold text-amber-100">
+                {pendingOverwrite.existingItems.length > 1
+                  ? `${pendingOverwrite.existingItems.length} files already exist`
+                  : "File already exists"}
+              </div>
+              <div className="mt-0.5 space-y-0.5 break-all font-mono text-[10px] text-amber-200/80">
+                {pendingOverwrite.existingItems.map((item) => (
+                  <div key={item.aspectRatio}>{item.targetPath}</div>
+                ))}
               </div>
               <div className="mt-1 text-[11px] text-neutral-300">
-                Do you want to overwrite the existing MP4 or pick a new location?
+                Do you want to overwrite the existing MP4
+                {pendingOverwrite.existingItems.length > 1 ? "s" : ""} or pick a new location?
               </div>
             </div>
           </div>
@@ -444,7 +587,9 @@ export function ExportPanel({
               onClick={onConfirmOverwrite}
               className="w-full rounded bg-[#FF6600] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#e55b00]"
             >
-              Overwrite Existing File
+              {pendingOverwrite.existingItems.length > 1
+                ? "Overwrite Existing Files"
+                : "Overwrite Existing File"}
             </button>
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -472,19 +617,25 @@ export function ExportPanel({
         <div className="grid grid-cols-[1fr_auto] gap-1.5">
           <button
             type="button"
-            disabled={!hasAudio || !ffmpegAvailable}
+            disabled={!hasAudio || !ffmpegAvailable || effectiveExportCount === 0}
             onClick={onStartExport}
             className="flex items-center justify-center gap-2 rounded-md bg-[#00AA00] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#009200] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Film className="h-4 w-4" />
-            Export MP4
+            {isBatchMode && effectiveExportCount > 1
+              ? `Export ${effectiveExportCount} MP4s`
+              : "Export MP4"}
           </button>
           <button
             type="button"
-            disabled={!hasAudio || !ffmpegAvailable || isBrowsingExportDir}
+            disabled={!hasAudio || !ffmpegAvailable || isBrowsingExportDir || effectiveExportCount === 0}
             onClick={onExportSaveAs}
             className="flex items-center justify-center gap-1.5 rounded-md border border-[#434343] bg-[#2a2a2a] px-3 py-2.5 text-xs font-medium text-neutral-100 transition hover:border-[#3771C8] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-            title="Choose exact file path & name before exporting"
+            title={
+              isBatchMode && effectiveExportCount > 1
+                ? "Choose folder & base filename for batch export"
+                : "Choose exact file path & name before exporting"
+            }
           >
             <Save className="h-3.5 w-3.5" />
             Save As...
@@ -531,19 +682,19 @@ export function ExportPanel({
             />
           </div>
 
-          {exportState.savedPath && exportState.status === "done" && (
+          {!isMultiProgress && exportState.savedPath && exportState.status === "done" && (
             <div className="mt-2 break-all rounded border border-[#00AA00]/30 bg-[#00AA00]/10 px-2 py-1.5 font-mono text-[10px] text-emerald-200">
               Saved: {exportState.savedPath}
             </div>
           )}
 
-          {exportState.error && (
+          {!isMultiProgress && exportState.error && (
             <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-black/40 p-2 font-mono text-[10px] text-red-300">
               {exportState.error}
             </pre>
           )}
 
-          {exportState.status === "done" && exportState.jobId && (
+          {!isMultiProgress && exportState.status === "done" && exportState.jobId && (
             <div className="mt-2.5 flex gap-1.5">
               {exportState.savedPath && (
                 <button
@@ -564,6 +715,83 @@ export function ExportPanel({
                 <Download className="h-3.5 w-3.5" />
                 Copy
               </a>
+            </div>
+          )}
+
+          {/* Per-ratio batch progress & results */}
+          {isMultiProgress && (
+            <div className="mt-2.5 space-y-1.5">
+              {batchItems.map((item) => (
+                <div
+                  key={item.aspectRatio}
+                  className="rounded border border-[#363636] bg-[#161616] px-2 py-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {item.status === "running" && (
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#FF6600]" />
+                      )}
+                      {item.status === "done" && (
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-[#00AA00]" />
+                      )}
+                      {item.status === "error" && (
+                        <XCircle className="h-3 w-3 shrink-0 text-red-400" />
+                      )}
+                      {item.status === "cancelled" && (
+                        <XCircle className="h-3 w-3 shrink-0 text-neutral-500" />
+                      )}
+                      {item.status === "pending" && (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-neutral-600" />
+                      )}
+                      <span className="rounded bg-[#262626] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-neutral-200">
+                        {item.aspectRatio}
+                      </span>
+                      <span className="truncate text-[10px] text-neutral-400">
+                        {item.status === "done" && item.downloadName
+                          ? item.downloadName
+                          : item.message}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] text-neutral-400">
+                      {item.status === "pending"
+                        ? "Queued"
+                        : item.status === "cancelled"
+                          ? "Cancelled"
+                          : `${item.progress}%`}
+                    </span>
+                  </div>
+
+                  {item.error && (
+                    <pre className="mt-1 max-h-16 overflow-auto whitespace-pre-wrap rounded bg-black/40 p-1.5 font-mono text-[10px] text-red-300">
+                      {item.error}
+                    </pre>
+                  )}
+
+                  {item.status === "done" && item.jobId && (
+                    <div className="mt-1.5 flex gap-1.5">
+                      {item.savedPath && (
+                        <button
+                          type="button"
+                          onClick={() => onRevealExport(item.savedPath!)}
+                          className="flex flex-1 items-center justify-center gap-1 rounded bg-[#3771C8] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#2f62b0]"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Show in Folder
+                        </button>
+                      )}
+                      <a
+                        href={`/api/export/${item.jobId}/download`}
+                        download={item.downloadName || "tayming-bai-video.mp4"}
+                        className="flex items-center justify-center gap-1 rounded border border-[#434343] bg-[#2a2a2a] px-2 py-1 text-[10px] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white"
+                        title="Download another copy via browser"
+                      >
+                        <Download className="h-3 w-3" />
+                        Copy
+                      </a>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>

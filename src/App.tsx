@@ -4,6 +4,7 @@ import {
   getCurrentYearString,
   stripMp4Extension,
   type AppServerConfig,
+  type AspectRatio,
   type BackgroundConfig,
   type ExportCheckResponse,
   type ExportConfig,
@@ -12,12 +13,26 @@ import {
   type LogoConfig,
   type LyricCue,
   type LyricJobProgress,
-  type LyricsStyleConfig,
   type MediaAsset,
   type ProjectsListResponse,
   type ProjectSummary,
-  type VisualizerConfig,
+  type SaveProjectViewPayload,
 } from "./shared/types";
+import {
+  ASPECT_RATIOS,
+  buildAspectRatioOutputName,
+  copyAspectView,
+  createInitialAspectViewsSnapshot,
+  orderAspectRatios,
+  resetAspectViewToDefaults,
+  stripAspectRatioSuffix,
+  switchActiveAspectView,
+  updateActiveAspectView,
+  type AspectViewBase,
+  type AspectViewSnapshot,
+  type AspectViewsMap,
+  type AspectViewsSnapshotMap,
+} from "./shared/aspectViews";
 import { parseLrc, parseSrt, resolveExportTrimRange } from "./shared/subtitles";
 import {
   DEFAULT_DRAFT,
@@ -26,13 +41,16 @@ import {
   useDebouncedDraftSave,
 } from "./hooks/useProjectDraft";
 import { useEditorHistory } from "./hooks/useEditorHistory";
+import { AspectViewSwitcher } from "./components/AspectViewSwitcher";
 import { MediaPanel } from "./components/MediaPanel";
 import { PreviewCanvas } from "./components/PreviewCanvas";
 import { CueEditor } from "./components/CueEditor";
 import { StylePanel } from "./components/StylePanel";
 import {
   ExportPanel,
+  type ExportBatchItemState,
   type ExportState,
+  type PendingOverwriteItem,
   type PendingOverwritePrompt,
 } from "./components/ExportPanel";
 import { SettingsModal } from "./components/SettingsModal";
@@ -68,21 +86,132 @@ async function fetchMediaMeta(id: string | undefined): Promise<MediaAsset | null
   }
 }
 
+function buildViewsFromDraft(
+  draftViews: AspectViewsMap<AspectViewBase>
+): AspectViewsSnapshotMap {
+  return {
+    "16:9": { ...draftViews["16:9"], bgAsset: null, logoAsset: null },
+    "9:16": { ...draftViews["9:16"], bgAsset: null, logoAsset: null },
+    "1:1": { ...draftViews["1:1"], bgAsset: null, logoAsset: null },
+  };
+}
+
+function buildViewsFromLoadedProject(loaded: LoadedProjectResponse): AspectViewsSnapshotMap {
+  const { project, bgAsset: activeBg, logoAsset: activeLogo, viewAssets } = loaded;
+  const result = {} as AspectViewsSnapshotMap;
+
+  for (const ratio of ASPECT_RATIOS) {
+    const savedView = project.views?.[ratio];
+    const assets = viewAssets?.[ratio] ?? {
+      bgAsset: ratio === project.exportConfig.aspectRatio ? activeBg : null,
+      logoAsset: ratio === project.exportConfig.aspectRatio ? activeLogo : null,
+    };
+
+    const rawBg = savedView ? savedView.background : project.background;
+    const rawLogo = savedView ? savedView.logo : project.logo;
+    const rawStyle = savedView ? savedView.style : project.style;
+    const rawVisualizer = savedView ? savedView.visualizer : project.visualizer;
+
+    const nextBg: BackgroundConfig = {
+      ...rawBg,
+      imageAssetId: assets.bgAsset?.id,
+    };
+    const nextLogo: LogoConfig = {
+      ...rawLogo,
+      assetId: assets.logoAsset?.id,
+      enabled: Boolean(rawLogo.enabled && assets.logoAsset),
+    };
+
+    result[ratio] = {
+      customized: savedView ? Boolean(savedView.customized) : ratio === project.exportConfig.aspectRatio,
+      bgAsset: assets.bgAsset,
+      logoAsset: assets.logoAsset,
+      background: nextBg,
+      logo: nextLogo,
+      style: rawStyle,
+      visualizer: rawVisualizer,
+    };
+  }
+
+  return result;
+}
+
+function serializeViewsForSave(
+  views: AspectViewsSnapshotMap
+): Record<AspectRatio, SaveProjectViewPayload> {
+  const out = {} as Record<AspectRatio, SaveProjectViewPayload>;
+  for (const ratio of ASPECT_RATIOS) {
+    const v = views[ratio];
+    out[ratio] = {
+      customized: v.customized,
+      background: v.background,
+      logo: v.logo,
+      style: v.style,
+      visualizer: v.visualizer,
+    };
+  }
+  return out;
+}
+
 function buildProjectFingerprint(params: {
   cues: LyricCue[];
   pastedLyrics: string;
   languageCode: string;
   customLanguage: string;
-  background: BackgroundConfig;
-  logo: LogoConfig;
-  style: LyricsStyleConfig;
-  visualizer: VisualizerConfig;
   exportConfig: ExportConfig;
   audioId: string | null;
-  bgId: string | null;
-  logoId: string | null;
+  views: AspectViewsSnapshotMap;
 }): string {
-  return JSON.stringify(params);
+  const normalizedViews: Record<
+    AspectRatio,
+    {
+      customized: boolean;
+      background: BackgroundConfig;
+      logo: LogoConfig;
+      style: AspectViewSnapshot["style"];
+      visualizer: AspectViewSnapshot["visualizer"];
+      bgId: string | null;
+      logoId: string | null;
+    }
+  > = {
+    "16:9": {
+      customized: params.views["16:9"].customized,
+      background: params.views["16:9"].background,
+      logo: params.views["16:9"].logo,
+      style: params.views["16:9"].style,
+      visualizer: params.views["16:9"].visualizer,
+      bgId: params.views["16:9"].bgAsset?.id ?? null,
+      logoId: params.views["16:9"].logoAsset?.id ?? null,
+    },
+    "9:16": {
+      customized: params.views["9:16"].customized,
+      background: params.views["9:16"].background,
+      logo: params.views["9:16"].logo,
+      style: params.views["9:16"].style,
+      visualizer: params.views["9:16"].visualizer,
+      bgId: params.views["9:16"].bgAsset?.id ?? null,
+      logoId: params.views["9:16"].logoAsset?.id ?? null,
+    },
+    "1:1": {
+      customized: params.views["1:1"].customized,
+      background: params.views["1:1"].background,
+      logo: params.views["1:1"].logo,
+      style: params.views["1:1"].style,
+      visualizer: params.views["1:1"].visualizer,
+      bgId: params.views["1:1"].bgAsset?.id ?? null,
+      logoId: params.views["1:1"].logoAsset?.id ?? null,
+    },
+  };
+
+  return JSON.stringify({
+    cues: params.cues,
+    pastedLyrics: params.pastedLyrics,
+    languageCode: params.languageCode,
+    customLanguage: params.customLanguage,
+    exportConfig: params.exportConfig,
+    audioId: params.audioId,
+    views: normalizedViews,
+  });
 }
 
 function patchExportConfig(prev: ExportConfig, patch: Partial<ExportConfig>): ExportConfig {
@@ -211,33 +340,45 @@ export default function App() {
     endTransaction: endHistoryTransaction,
   } = useEditorHistory({
     audioAsset: null,
-    bgAsset: null,
-    logoAsset: null,
     cues: initialDraft.cues,
     pastedLyrics: initialDraft.pastedLyrics,
     languageCode: initialDraft.languageCode,
     customLanguage: initialDraft.customLanguage,
-    background: initialDraft.background,
-    logo: initialDraft.logo,
-    style: initialDraft.style,
-    visualizer: initialDraft.visualizer,
     exportConfig: initialDraft.exportConfig,
+    views: buildViewsFromDraft(initialDraft.views),
   });
 
   const {
     audioAsset,
-    bgAsset,
-    logoAsset,
     cues,
     pastedLyrics,
     languageCode,
     customLanguage,
-    background,
-    logo,
-    style,
-    visualizer,
     exportConfig,
+    views,
   } = editor;
+
+  const activeRatio = exportConfig.aspectRatio;
+  const activeView = views[activeRatio];
+  const { bgAsset, logoAsset, background, logo, style, visualizer } = activeView;
+  const customizedByRatio: Record<AspectRatio, boolean> = {
+    "16:9": views["16:9"].customized,
+    "9:16": views["9:16"].customized,
+    "1:1": views["1:1"].customized,
+  };
+
+  const commitActiveView = (
+    updater: (view: AspectViewSnapshot) => AspectViewSnapshot,
+    options?: { coalesceKey?: string }
+  ) => {
+    commitEditor(
+      (prev) => ({
+        ...prev,
+        views: updateActiveAspectView(prev.views, prev.exportConfig.aspectRatio, updater),
+      }),
+      options
+    );
+  };
 
   // Saved project tracking
   const [activeProjectId, setActiveProjectId] = useState<string | null>(
@@ -271,6 +412,12 @@ export default function App() {
     progress: 0,
     message: "",
   });
+  const [multiExportEnabled, setMultiExportEnabled] = useState(false);
+  const [multiExportRatios, setMultiExportRatios] = useState<AspectRatio[]>([
+    "16:9",
+    "9:16",
+    "1:1",
+  ]);
   const [exportDir, setExportDir] = useState("");
   const [defaultExportDir, setDefaultExportDir] = useState("");
   const [recentExportDirs, setRecentExportDirs] = useState<string[]>([]);
@@ -287,6 +434,8 @@ export default function App() {
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const exportPollTimerRef = useRef<number | null>(null);
+  const batchCancelledRef = useRef(false);
+  const activeBatchJobIdRef = useRef<string | null>(null);
   const lyricsEventSourceRef = useRef<EventSource | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -297,45 +446,66 @@ export default function App() {
   const [isHydratingMedia, setIsHydratingMedia] = useState(
     Boolean(
       initialDraft.audioAssetId ||
-        initialDraft.background.imageAssetId ||
-        initialDraft.logo.assetId ||
-        initialDraft.activeProjectId
+        initialDraft.activeProjectId ||
+        ASPECT_RATIOS.some(
+          (r) =>
+            initialDraft.views[r].background.imageAssetId || initialDraft.views[r].logo.assetId
+        )
     )
   );
 
   // Auto-save draft locally (Wait until initial media hydration finishes so we don't clobber IDs)
-  const draftSnapshot = useMemo(
-    () => ({
+  const draftSnapshot = useMemo(() => {
+    const serializedViews = {} as AspectViewsMap<AspectViewBase>;
+    for (const ratio of ASPECT_RATIOS) {
+      const v = views[ratio];
+      const initView = initialDraft.views[ratio];
+      serializedViews[ratio] = {
+        customized: v.customized,
+        background: {
+          ...v.background,
+          imageAssetId:
+            v.background.imageAssetId ??
+            (isHydratingMedia ? initView.background.imageAssetId : undefined),
+        },
+        logo: {
+          ...v.logo,
+          assetId: v.logo.assetId ?? (isHydratingMedia ? initView.logo.assetId : undefined),
+        },
+        style: v.style,
+        visualizer: v.visualizer,
+      };
+    }
+    const activeSerialized = serializedViews[exportConfig.aspectRatio];
+    return {
       cues,
       pastedLyrics,
       languageCode,
       customLanguage,
-      background,
-      logo,
-      style,
-      visualizer,
+      background: activeSerialized.background,
+      logo: activeSerialized.logo,
+      style: activeSerialized.style,
+      visualizer: activeSerialized.visualizer,
       exportConfig,
+      views: serializedViews,
       audioAssetId: audioAsset?.id ?? (isHydratingMedia ? initialDraft.audioAssetId : undefined),
       activeProjectId,
       activeProjectName,
-    }),
-    [
-      cues,
-      pastedLyrics,
-      languageCode,
-      customLanguage,
-      background,
-      logo,
-      style,
-      visualizer,
-      exportConfig,
-      audioAsset?.id,
-      isHydratingMedia,
-      initialDraft.audioAssetId,
-      activeProjectId,
-      activeProjectName,
-    ]
-  );
+    };
+  }, [
+    cues,
+    pastedLyrics,
+    languageCode,
+    customLanguage,
+    exportConfig,
+    views,
+    audioAsset?.id,
+    isHydratingMedia,
+    initialDraft.audioAssetId,
+    initialDraft.views,
+    activeProjectId,
+    activeProjectName,
+  ]);
   useDebouncedDraftSave(draftSnapshot);
 
   const currentFingerprint = useMemo(
@@ -345,37 +515,32 @@ export default function App() {
         pastedLyrics,
         languageCode,
         customLanguage,
-        background,
-        logo,
-        style,
-        visualizer,
         exportConfig,
         audioId: audioAsset?.id ?? null,
-        bgId: bgAsset?.id ?? null,
-        logoId: logoAsset?.id ?? null,
+        views,
       }),
-    [
-      cues,
-      pastedLyrics,
-      languageCode,
-      customLanguage,
-      background,
-      logo,
-      style,
-      visualizer,
-      exportConfig,
-      audioAsset?.id,
-      bgAsset?.id,
-      logoAsset?.id,
-    ]
+    [cues, pastedLyrics, languageCode, customLanguage, exportConfig, audioAsset?.id, views]
   );
 
   const isDirty = useMemo(() => {
     if (!activeProjectId || !lastSavedFingerprint) {
-      return Boolean(audioAsset || cues.length > 0 || pastedLyrics.trim());
+      return Boolean(
+        audioAsset ||
+          cues.length > 0 ||
+          pastedLyrics.trim() ||
+          ASPECT_RATIOS.some((r) => views[r].customized)
+      );
     }
     return currentFingerprint !== lastSavedFingerprint;
-  }, [activeProjectId, lastSavedFingerprint, currentFingerprint, audioAsset, cues.length, pastedLyrics]);
+  }, [
+    activeProjectId,
+    lastSavedFingerprint,
+    currentFingerprint,
+    audioAsset,
+    cues.length,
+    pastedLyrics,
+    views,
+  ]);
 
   // Fetch local server config & rehydrate persisted media / active project on load
   useEffect(() => {
@@ -405,10 +570,17 @@ export default function App() {
 
     const restoreMediaAndProject = async () => {
       try {
-        const [audioMeta, bgMeta, logoMeta, projectRes] = await Promise.all([
+        const uniqueMediaIds = new Set<string>();
+        for (const ratio of ASPECT_RATIOS) {
+          const v = initialDraft.views[ratio];
+          if (v.background.imageAssetId) uniqueMediaIds.add(v.background.imageAssetId);
+          if (v.logo.assetId) uniqueMediaIds.add(v.logo.assetId);
+        }
+
+        const uniqueIdList = Array.from(uniqueMediaIds);
+        const [audioMeta, fetchedMediaList, projectRes] = await Promise.all([
           fetchMediaMeta(initialDraft.audioAssetId),
-          fetchMediaMeta(initialDraft.background.imageAssetId),
-          fetchMediaMeta(initialDraft.logo.assetId),
+          Promise.all(uniqueIdList.map((id) => fetchMediaMeta(id))),
           initialDraft.activeProjectId
             ? fetch(`/api/projects/${encodeURIComponent(initialDraft.activeProjectId)}`)
                 .then(async (res) => (res.ok ? ((await res.json()) as LoadedProjectResponse) : null))
@@ -418,55 +590,74 @@ export default function App() {
 
         if (cancelled) return;
 
-        const restoredAudio = audioMeta ?? projectRes?.audioAsset ?? null;
-        const restoredBg = bgMeta ?? projectRes?.bgAsset ?? null;
-        const restoredLogo = logoMeta ?? projectRes?.logoAsset ?? null;
+        const metaById = new Map<string, MediaAsset>();
+        uniqueIdList.forEach((id, idx) => {
+          const meta = fetchedMediaList[idx];
+          if (meta) metaById.set(id, meta);
+        });
 
+        const restoredAudio = audioMeta ?? projectRes?.audioAsset ?? null;
         if (restoredAudio?.durationSec) {
           setDuration(restoredAudio.durationSec);
         }
 
-        resetEditorHistory((prev) => ({
-          ...prev,
-          audioAsset: restoredAudio,
-          bgAsset: restoredBg,
-          logoAsset: restoredLogo,
-          background: restoredBg
-            ? { ...prev.background, imageAssetId: restoredBg.id }
-            : prev.background.mode === "image"
-              ? { ...prev.background, mode: "color", imageAssetId: undefined }
-              : { ...prev.background, imageAssetId: undefined },
-          logo: restoredLogo
-            ? { ...prev.logo, assetId: restoredLogo.id }
-            : { ...prev.logo, enabled: false, assetId: undefined },
-        }));
+        resetEditorHistory((prev) => {
+          const nextViews = {} as AspectViewsSnapshotMap;
+          for (const ratio of ASPECT_RATIOS) {
+            const prevView = prev.views[ratio];
+            const draftBgId = prevView.background.imageAssetId;
+            const draftLogoId = prevView.logo.assetId;
+            const projectViewAssets = projectRes?.viewAssets?.[ratio];
+            const fallbackProjectBg =
+              projectViewAssets?.bgAsset ??
+              (ratio === projectRes?.project.exportConfig.aspectRatio
+                ? projectRes.bgAsset
+                : null);
+            const fallbackProjectLogo =
+              projectViewAssets?.logoAsset ??
+              (ratio === projectRes?.project.exportConfig.aspectRatio
+                ? projectRes.logoAsset
+                : null);
+
+            const restoredBg = (draftBgId ? metaById.get(draftBgId) : null) ?? fallbackProjectBg ?? null;
+            const restoredLogo =
+              (draftLogoId ? metaById.get(draftLogoId) : null) ?? fallbackProjectLogo ?? null;
+
+            nextViews[ratio] = {
+              ...prevView,
+              bgAsset: restoredBg,
+              logoAsset: restoredLogo,
+              background: restoredBg
+                ? { ...prevView.background, imageAssetId: restoredBg.id }
+                : prevView.background.mode === "image"
+                  ? { ...prevView.background, mode: "color", imageAssetId: undefined }
+                  : { ...prevView.background, imageAssetId: undefined },
+              logo: restoredLogo
+                ? { ...prevView.logo, assetId: restoredLogo.id }
+                : { ...prevView.logo, enabled: false, assetId: undefined },
+            };
+          }
+
+          return {
+            ...prev,
+            audioAsset: restoredAudio,
+            views: nextViews,
+          };
+        });
 
         if (projectRes) {
           setActiveProjectId(projectRes.project.id);
           setActiveProjectName(projectRes.project.name);
-          const savedBg: BackgroundConfig = {
-            ...projectRes.project.background,
-            imageAssetId: projectRes.bgAsset?.id,
-          };
-          const savedLogo: LogoConfig = {
-            ...projectRes.project.logo,
-            assetId: projectRes.logoAsset?.id,
-            enabled: Boolean(projectRes.project.logo.enabled && projectRes.logoAsset),
-          };
+          const loadedViews = buildViewsFromLoadedProject(projectRes);
           setLastSavedFingerprint(
             buildProjectFingerprint({
               cues: projectRes.project.cues || [],
               pastedLyrics: projectRes.project.pastedLyrics || "",
               languageCode: projectRes.project.languageCode || DEFAULT_DRAFT.languageCode,
               customLanguage: projectRes.project.customLanguage || "",
-              background: savedBg,
-              logo: savedLogo,
-              style: projectRes.project.style,
-              visualizer: projectRes.project.visualizer,
               exportConfig: projectRes.project.exportConfig,
               audioId: projectRes.audioAsset?.id ?? null,
-              bgId: projectRes.bgAsset?.id ?? null,
-              logoId: projectRes.logoAsset?.id ?? null,
+              views: loadedViews,
             })
           );
         } else if (initialDraft.activeProjectId) {
@@ -526,6 +717,25 @@ export default function App() {
       }
 
       if (settingsOpen || projectsOpen) return;
+
+      // Alt+1 / Alt+2 / Alt+3: switch aspect-ratio view (16:9 / 9:16 / 1:1)
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.code === "Digit1") {
+          e.preventDefault();
+          handleSelectAspectRatio("16:9");
+          return;
+        }
+        if (e.code === "Digit2") {
+          e.preventDefault();
+          handleSelectAspectRatio("9:16");
+          return;
+        }
+        if (e.code === "Digit3") {
+          e.preventDefault();
+          handleSelectAspectRatio("1:1");
+          return;
+        }
+      }
 
       const target = e.target as HTMLElement | null;
       if (isTextInputElement(target)) return;
@@ -644,16 +854,62 @@ export default function App() {
     }
   };
 
+  const handleSelectAspectRatio = (targetRatio: AspectRatio) => {
+    if (exportState.status === "running") return;
+    if (targetRatio === exportConfig.aspectRatio) return;
+    setPendingOverwrite(null);
+    replaceEditorPresent((prev) => ({
+      ...prev,
+      exportConfig: { ...prev.exportConfig, aspectRatio: targetRatio },
+      views: switchActiveAspectView(prev.views, prev.exportConfig.aspectRatio, targetRatio),
+    }));
+  };
+
+  const handleCopyViewFrom = (sourceRatio: AspectRatio) => {
+    if (sourceRatio === exportConfig.aspectRatio) return;
+    commitEditor((prev) => ({
+      ...prev,
+      views: copyAspectView(prev.views, sourceRatio, prev.exportConfig.aspectRatio),
+    }));
+  };
+
+  const handleResetActiveView = () => {
+    commitEditor((prev) => ({
+      ...prev,
+      views: resetAspectViewToDefaults(prev.views, prev.exportConfig.aspectRatio),
+    }));
+  };
+
+  const handleToggleMultiExport = (enabled: boolean) => {
+    setPendingOverwrite(null);
+    setMultiExportEnabled(enabled);
+    if (enabled && multiExportRatios.length === 0) {
+      setMultiExportRatios([...ASPECT_RATIOS]);
+    }
+  };
+
+  const handleToggleMultiExportRatio = (ratio: AspectRatio) => {
+    setPendingOverwrite(null);
+    setMultiExportRatios((prev) => {
+      const exists = prev.includes(ratio);
+      if (exists) {
+        if (prev.length <= 1) return prev;
+        return orderAspectRatios(prev.filter((r) => r !== ratio));
+      }
+      return orderAspectRatios([...prev, ratio]);
+    });
+  };
+
   const handleUploadBg = async (file: File) => {
     setIsUploadingBg(true);
     setToastError("");
     try {
       const asset = await uploadMediaFile(file, "image");
-      commitEditor((prev) => ({
-        ...prev,
+      commitActiveView((prevView) => ({
+        ...prevView,
         bgAsset: asset,
         background: {
-          ...prev.background,
+          ...prevView.background,
           mode: "image",
           imageVisible: true,
           imageAssetId: asset.id,
@@ -668,10 +924,10 @@ export default function App() {
 
   const handleRemoveBg = () => {
     // Keep uploaded file on disk for the session so Undo can restore it cleanly
-    commitEditor((prev) => ({
-      ...prev,
+    commitActiveView((prevView) => ({
+      ...prevView,
       bgAsset: null,
-      background: { ...prev.background, mode: "color", imageAssetId: undefined },
+      background: { ...prevView.background, mode: "color", imageAssetId: undefined },
     }));
   };
 
@@ -680,10 +936,10 @@ export default function App() {
     setToastError("");
     try {
       const asset = await uploadMediaFile(file, "logo");
-      commitEditor((prev) => ({
-        ...prev,
+      commitActiveView((prevView) => ({
+        ...prevView,
         logoAsset: asset,
-        logo: { ...prev.logo, enabled: true, assetId: asset.id },
+        logo: { ...prevView.logo, enabled: true, assetId: asset.id },
       }));
     } catch (err) {
       setToastError((err as Error).message);
@@ -694,10 +950,10 @@ export default function App() {
 
   const handleRemoveLogo = () => {
     // Keep uploaded file on disk for the session so Undo can restore it cleanly
-    commitEditor((prev) => ({
-      ...prev,
+    commitActiveView((prevView) => ({
+      ...prevView,
       logoAsset: null,
-      logo: { ...prev.logo, enabled: false, assetId: undefined },
+      logo: { ...prevView.logo, enabled: false, assetId: undefined },
     }));
   };
 
@@ -966,33 +1222,20 @@ export default function App() {
   };
 
   const applyLoadedProject = (loaded: LoadedProjectResponse) => {
-    const { project, audioAsset: a, bgAsset: b, logoAsset: l } = loaded;
+    const { project, audioAsset: a } = loaded;
     pendingPlaybackRestoreRef.current = null;
     setActiveProjectId(project.id);
     setActiveProjectName(project.name);
 
-    const nextBg: BackgroundConfig = {
-      ...project.background,
-      imageAssetId: b?.id,
-    };
-    const nextLogo: LogoConfig = {
-      ...project.logo,
-      assetId: l?.id,
-      enabled: Boolean(project.logo.enabled && l),
-    };
+    const nextViews = buildViewsFromLoadedProject(loaded);
     resetEditorHistory({
       audioAsset: a,
-      bgAsset: b,
-      logoAsset: l,
       cues: project.cues || [],
       pastedLyrics: project.pastedLyrics || "",
       languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
       customLanguage: project.customLanguage || "",
-      background: nextBg,
-      logo: nextLogo,
-      style: project.style,
-      visualizer: project.visualizer,
       exportConfig: project.exportConfig,
+      views: nextViews,
     });
     setCurrentTime(0);
     setDuration(a?.durationSec || 0);
@@ -1005,20 +1248,15 @@ export default function App() {
         pastedLyrics: project.pastedLyrics || "",
         languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
         customLanguage: project.customLanguage || "",
-        background: nextBg,
-        logo: nextLogo,
-        style: project.style,
-        visualizer: project.visualizer,
         exportConfig: project.exportConfig,
         audioId: a?.id ?? null,
-        bgId: b?.id ?? null,
-        logoId: l?.id ?? null,
+        views: nextViews,
       })
     );
   };
 
   const applySavedProject = (loaded: LoadedProjectResponse) => {
-    const { project, audioAsset: a, bgAsset: b, logoAsset: l } = loaded;
+    const { project, audioAsset: a } = loaded;
     const el = audioRef.current;
     const prevTime = el ? el.currentTime : currentTime;
     const wasPlaying = Boolean(el && !el.paused);
@@ -1031,24 +1269,13 @@ export default function App() {
     setActiveProjectId(project.id);
     setActiveProjectName(project.name);
 
-    const nextBg: BackgroundConfig = {
-      ...project.background,
-      imageAssetId: b?.id,
-    };
-    const nextLogo: LogoConfig = {
-      ...project.logo,
-      assetId: l?.id,
-      enabled: Boolean(project.logo.enabled && l),
-    };
+    const nextViews = buildViewsFromLoadedProject(loaded);
 
     // Preserve undo/redo stack when updating re-mounted server asset IDs after save
     replaceEditorPresent((prev) => ({
       ...prev,
       audioAsset: audioUrlChanged || a?.id !== prev.audioAsset?.id ? a : prev.audioAsset,
-      bgAsset: b,
-      logoAsset: l,
-      background: nextBg,
-      logo: nextLogo,
+      views: nextViews,
     }));
 
     setLastSavedFingerprint(
@@ -1057,14 +1284,9 @@ export default function App() {
         pastedLyrics: project.pastedLyrics || "",
         languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
         customLanguage: project.customLanguage || "",
-        background: nextBg,
-        logo: nextLogo,
-        style: project.style,
-        visualizer: project.visualizer,
         exportConfig: project.exportConfig,
         audioId: a?.id ?? null,
-        bgId: b?.id ?? null,
-        logoId: l?.id ?? null,
+        views: nextViews,
       })
     );
   };
@@ -1084,6 +1306,7 @@ export default function App() {
         style,
         visualizer,
         exportConfig,
+        views: serializeViewsForSave(views),
         audioAssetId: audioAsset?.id,
       };
       const url = targetId ? `/api/projects/${targetId}` : "/api/projects";
@@ -1166,17 +1389,12 @@ export default function App() {
     setLastSavedFingerprint(null);
     resetEditorHistory({
       audioAsset: null,
-      bgAsset: null,
-      logoAsset: null,
       cues: [],
       pastedLyrics: "",
       languageCode: DEFAULT_DRAFT.languageCode,
       customLanguage: "",
-      background: DEFAULT_DRAFT.background,
-      logo: DEFAULT_DRAFT.logo,
-      style: DEFAULT_DRAFT.style,
-      visualizer: DEFAULT_DRAFT.visualizer,
       exportConfig: DEFAULT_DRAFT.exportConfig,
+      views: createInitialAspectViewsSnapshot(),
     });
     setCurrentTime(0);
     setDuration(0);
@@ -1265,96 +1483,212 @@ export default function App() {
     };
   }, []);
 
-  const executeExportJob = async (explicitDestinationPath?: string) => {
-    if (!audioAsset) return;
-    stopExportWatchers();
-    setPendingOverwrite(null);
-    setRightTab("export");
-    setExportState({ status: "running", progress: 0, message: "Preparing FFmpeg job..." });
+  const runSingleExportJob = (params: {
+    aspectRatio: AspectRatio;
+    outputName: string;
+    destinationPath?: string;
+    targetExportDir?: string;
+    view: AspectViewSnapshot;
+    baseExportConfig: ExportConfig;
+    onProgressUpdate: (item: ExportBatchItemState) => void;
+  }): Promise<ExportBatchItemState> => {
+    const {
+      aspectRatio,
+      outputName,
+      destinationPath,
+      targetExportDir,
+      view,
+      baseExportConfig,
+      onProgressUpdate,
+    } = params;
 
-    try {
-      const effectiveExportConfig: ExportConfig = {
-        ...exportConfig,
-        artist: (exportConfig.artist ?? "").trim() || settings.defaultArtist.trim(),
-        title:
-          typeof exportConfig.title === "string"
-            ? exportConfig.title.trim()
-            : stripMp4Extension(exportConfig.outputName),
-        year:
-          typeof exportConfig.year === "string"
-            ? exportConfig.year.trim()
-            : getCurrentYearString(),
-      };
-      const res = await fetch("/api/export", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioAssetId: audioAsset.id,
-          background,
-          logo,
-          style,
-          visualizer,
-          exportConfig: effectiveExportConfig,
-          cues,
-          exportDir: exportDir || undefined,
-          destinationPath: explicitDestinationPath,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to start export.");
-
-      const { jobId, downloadName, targetPath } = data as {
-        jobId: string;
-        downloadName: string;
-        targetPath?: string;
-      };
-      setExportState({
-        status: "running",
-        progress: 0,
-        message: "Rendering video...",
-        jobId,
-        downloadName,
-        savedPath: targetPath,
-      });
-
-      let isTerminal = false;
-      const applyProgressPayload = (payload: {
-        status: ExportState["status"];
-        progress: number;
-        message: string;
-        savedPath?: string;
-        error?: string;
-      }) => {
-        setExportState({
-          status: payload.status,
-          progress: payload.progress,
-          message: payload.message,
-          savedPath: payload.savedPath ?? targetPath,
-          error: payload.error,
-          jobId,
-          downloadName,
-        });
-        if (payload.status !== "running") {
-          isTerminal = true;
-          stopExportWatchers();
+    return new Promise((resolve) => {
+      void (async () => {
+        if (!audioAsset) {
+          const failed: ExportBatchItemState = {
+            aspectRatio,
+            status: "error",
+            progress: 0,
+            message: "Audio file is missing.",
+            error: "Please upload an audio file first.",
+          };
+          onProgressUpdate(failed);
+          resolve(failed);
+          return;
         }
-      };
 
-      const startStatusPollingFallback = () => {
-        if (isTerminal || exportPollTimerRef.current !== null) return;
-        let consecutiveFailures = 0;
-        const pollOnce = async () => {
-          if (isTerminal) {
-            stopExportWatchers();
+        stopExportWatchers();
+        let finished = false;
+        const finish = (finalState: ExportBatchItemState) => {
+          if (finished) return;
+          finished = true;
+          stopExportWatchers();
+          if (activeBatchJobIdRef.current === finalState.jobId) {
+            activeBatchJobIdRef.current = null;
+          }
+          onProgressUpdate(finalState);
+          resolve(finalState);
+        };
+
+        try {
+          const effectiveExportConfig: ExportConfig = {
+            ...baseExportConfig,
+            aspectRatio,
+            outputName,
+            artist: (baseExportConfig.artist ?? "").trim() || settings.defaultArtist.trim(),
+            title:
+              typeof baseExportConfig.title === "string"
+                ? baseExportConfig.title.trim()
+                : stripMp4Extension(baseExportConfig.outputName),
+            year:
+              typeof baseExportConfig.year === "string"
+                ? baseExportConfig.year.trim()
+                : getCurrentYearString(),
+          };
+
+          const res = await fetch("/api/export", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              audioAssetId: audioAsset.id,
+              background: view.background,
+              logo: view.logo,
+              style: view.style,
+              visualizer: view.visualizer,
+              exportConfig: effectiveExportConfig,
+              cues,
+              exportDir: targetExportDir || exportDir || undefined,
+              destinationPath,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Failed to start export.");
+
+          const { jobId, downloadName, targetPath } = data as {
+            jobId: string;
+            downloadName: string;
+            targetPath?: string;
+          };
+          activeBatchJobIdRef.current = jobId;
+
+          if (batchCancelledRef.current) {
+            await fetch(`/api/export/${jobId}/cancel`, { method: "POST" }).catch(() => {});
+            finish({
+              aspectRatio,
+              status: "cancelled",
+              progress: 0,
+              message: "Export cancelled.",
+              jobId,
+              downloadName,
+              savedPath: targetPath,
+            });
             return;
           }
-          try {
-            const statusRes = await fetch(`/api/export/${encodeURIComponent(jobId)}/status`, {
-              cache: "no-store",
-            });
-            if (statusRes.ok) {
-              consecutiveFailures = 0;
-              const payload = (await statusRes.json()) as {
+
+          onProgressUpdate({
+            aspectRatio,
+            status: "running",
+            progress: 0,
+            message: "Rendering video...",
+            jobId,
+            downloadName,
+            savedPath: targetPath,
+          });
+
+          const applyProgressPayload = (payload: {
+            status: ExportState["status"];
+            progress: number;
+            message: string;
+            savedPath?: string;
+            error?: string;
+          }) => {
+            const mappedStatus: ExportBatchItemState["status"] =
+              payload.status === "idle" ? "running" : payload.status;
+            const nextItem: ExportBatchItemState = {
+              aspectRatio,
+              status: mappedStatus,
+              progress: payload.progress,
+              message: payload.message,
+              savedPath: payload.savedPath ?? targetPath,
+              error: payload.error,
+              jobId,
+              downloadName,
+            };
+            if (mappedStatus !== "running") {
+              finish(nextItem);
+            } else {
+              onProgressUpdate(nextItem);
+            }
+          };
+
+          const startStatusPollingFallback = () => {
+            if (finished || exportPollTimerRef.current !== null) return;
+            let consecutiveFailures = 0;
+            const pollOnce = async () => {
+              if (finished) {
+                stopExportWatchers();
+                return;
+              }
+              try {
+                const statusRes = await fetch(`/api/export/${encodeURIComponent(jobId)}/status`, {
+                  cache: "no-store",
+                });
+                if (statusRes.ok) {
+                  consecutiveFailures = 0;
+                  const payload = (await statusRes.json()) as {
+                    status: ExportState["status"];
+                    progress: number;
+                    message: string;
+                    savedPath?: string;
+                    error?: string;
+                  };
+                  applyProgressPayload(payload);
+                  return;
+                }
+                if (statusRes.status === 404) {
+                  finish({
+                    aspectRatio,
+                    status: "error",
+                    progress: 0,
+                    message: "Export session was lost.",
+                    error:
+                      "The local server restarted before export finished. Please try exporting again.",
+                    jobId,
+                    downloadName,
+                    savedPath: targetPath,
+                  });
+                  return;
+                }
+                consecutiveFailures += 1;
+              } catch {
+                consecutiveFailures += 1;
+              }
+              if (consecutiveFailures >= 20) {
+                finish({
+                  aspectRatio,
+                  status: "error",
+                  progress: 0,
+                  message: "Lost connection to local server.",
+                  error: "Could not reconnect to the local export server on port 3001.",
+                  jobId,
+                  downloadName,
+                  savedPath: targetPath,
+                });
+              }
+            };
+
+            void pollOnce();
+            exportPollTimerRef.current = window.setInterval(() => {
+              void pollOnce();
+            }, 1500);
+          };
+
+          const es = new EventSource(`/api/export/${jobId}/progress`);
+          eventSourceRef.current = es;
+
+          es.onmessage = (event) => {
+            try {
+              const payload = JSON.parse(event.data) as {
                 status: ExportState["status"];
                 progress: number;
                 message: string;
@@ -1362,76 +1696,233 @@ export default function App() {
                 error?: string;
               };
               applyProgressPayload(payload);
-              return;
+            } catch {
+              // Ignore malformed event
             }
-            if (statusRes.status === 404) {
-              isTerminal = true;
-              stopExportWatchers();
-              setExportState((prev) => ({
-                ...prev,
-                status: "error",
-                message: "Export session was lost.",
-                error: "The local server restarted before export finished. Please try exporting again.",
-              }));
-              return;
-            }
-            consecutiveFailures += 1;
-          } catch {
-            consecutiveFailures += 1;
-          }
-          if (consecutiveFailures >= 20) {
-            isTerminal = true;
-            stopExportWatchers();
-            setExportState((prev) => ({
-              ...prev,
-              status: "error",
-              message: "Lost connection to local server.",
-              error: "Could not reconnect to the local export server on port 3001.",
-            }));
-          }
-        };
-
-        void pollOnce();
-        exportPollTimerRef.current = window.setInterval(() => {
-          void pollOnce();
-        }, 1500);
-      };
-
-      const es = new EventSource(`/api/export/${jobId}/progress`);
-      eventSourceRef.current = es;
-
-      es.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data) as {
-            status: ExportState["status"];
-            progress: number;
-            message: string;
-            savedPath?: string;
-            error?: string;
           };
-          applyProgressPayload(payload);
-        } catch {
-          // Ignore malformed event
-        }
-      };
 
-      es.onerror = () => {
-        es.close();
-        if (eventSourceRef.current === es) {
-          eventSourceRef.current = null;
+          es.onerror = () => {
+            es.close();
+            if (eventSourceRef.current === es) {
+              eventSourceRef.current = null;
+            }
+            if (!finished) {
+              startStatusPollingFallback();
+            }
+          };
+        } catch (err) {
+          finish({
+            aspectRatio,
+            status: "error",
+            progress: 0,
+            message: "Export failed to start.",
+            error: (err as Error).message,
+          });
         }
-        if (!isTerminal) {
-          startStatusPollingFallback();
-        }
-      };
-    } catch (err) {
-      setExportState({
-        status: "error",
-        progress: 0,
-        message: "Export failed to start.",
-        error: (err as Error).message,
+      })();
+    });
+  };
+
+  const executeExportBatch = async (
+    planItems: Array<{
+      aspectRatio: AspectRatio;
+      outputName: string;
+      targetPath?: string;
+    }>,
+    overrideExportDir?: string
+  ) => {
+    if (!audioAsset || planItems.length === 0) return;
+    stopExportWatchers();
+    setPendingOverwrite(null);
+    setRightTab("export");
+    batchCancelledRef.current = false;
+    activeBatchJobIdRef.current = null;
+
+    const viewsSnapshot = views;
+    const baseExportConfig = exportConfig;
+    const total = planItems.length;
+    const isMulti = total > 1;
+
+    const batchItems: ExportBatchItemState[] = planItems.map((item) => ({
+      aspectRatio: item.aspectRatio,
+      status: "pending",
+      progress: 0,
+      message: "Queued...",
+      savedPath: item.targetPath,
+    }));
+
+    const syncBatchState = (
+      activeIdx: number,
+      overallStatus: ExportState["status"],
+      overrideMessage?: string
+    ) => {
+      const sumProgress = batchItems.reduce(
+        (acc, it) => acc + (it.status === "done" ? 100 : it.progress),
+        0
+      );
+      const overallProgress = Math.min(100, Math.round(sumProgress / total));
+      const activeItem = batchItems[Math.min(activeIdx, total - 1)];
+
+      if (!isMulti) {
+        setExportState({
+          status: overallStatus,
+          progress: activeItem.progress,
+          message: overrideMessage ?? activeItem.message,
+          jobId: activeItem.jobId,
+          downloadName: activeItem.downloadName,
+          savedPath: activeItem.savedPath,
+          error: activeItem.error,
+          items: [...batchItems],
+        });
+      } else {
+        const defaultMsg =
+          overallStatus === "running"
+            ? `Exporting ${activeIdx + 1}/${total} (${activeItem.aspectRatio})...`
+            : overrideMessage || activeItem.message;
+        setExportState({
+          status: overallStatus,
+          progress: overallProgress,
+          message: overrideMessage ?? defaultMsg,
+          jobId: activeItem.jobId,
+          downloadName: activeItem.downloadName,
+          savedPath: activeItem.savedPath,
+          error: batchItems.find((i) => i.error)?.error,
+          items: [...batchItems],
+        });
+      }
+    };
+
+    syncBatchState(
+      0,
+      "running",
+      isMulti ? `Preparing ${total} aspect-ratio exports...` : "Preparing FFmpeg job..."
+    );
+
+    for (let i = 0; i < total; i++) {
+      if (batchCancelledRef.current) {
+        batchItems[i] = {
+          ...batchItems[i],
+          status: "cancelled",
+          message: "Export cancelled.",
+        };
+        continue;
+      }
+
+      const plan = planItems[i];
+      const finalItem = await runSingleExportJob({
+        aspectRatio: plan.aspectRatio,
+        outputName: plan.outputName,
+        destinationPath: plan.targetPath,
+        targetExportDir: overrideExportDir,
+        view: viewsSnapshot[plan.aspectRatio],
+        baseExportConfig,
+        onProgressUpdate: (updated) => {
+          batchItems[i] = updated;
+          if (!batchCancelledRef.current) {
+            syncBatchState(i, "running");
+          }
+        },
       });
+      batchItems[i] = finalItem;
+
+      if (finalItem.status === "cancelled" || batchCancelledRef.current) {
+        batchCancelledRef.current = true;
+        for (let j = i + 1; j < total; j++) {
+          batchItems[j] = {
+            ...batchItems[j],
+            status: "cancelled",
+            message: "Export cancelled.",
+          };
+        }
+        break;
+      }
     }
+
+    if (batchCancelledRef.current) {
+      syncBatchState(total - 1, "cancelled", "Export cancelled.");
+      return;
+    }
+
+    const doneCount = batchItems.filter((it) => it.status === "done").length;
+    const errorCount = batchItems.filter((it) => it.status === "error").length;
+
+    if (!isMulti) {
+      const only = batchItems[0];
+      syncBatchState(
+        0,
+        only.status === "done" ? "done" : only.status === "cancelled" ? "cancelled" : "error",
+        only.message
+      );
+      return;
+    }
+
+    if (errorCount === 0 && doneCount === total) {
+      syncBatchState(total - 1, "done", `Exported ${doneCount} of ${total} videos!`);
+    } else if (doneCount > 0) {
+      syncBatchState(
+        total - 1,
+        "error",
+        `Exported ${doneCount} of ${total} videos (${errorCount} failed).`
+      );
+    } else {
+      syncBatchState(total - 1, "error", "Batch export failed.");
+    }
+  };
+
+  const checkTargetsAndExport = async (params: {
+    baseOutputName: string;
+    targetDir?: string;
+  }) => {
+    const ratiosToExport = multiExportEnabled
+      ? orderAspectRatios(multiExportRatios)
+      : [exportConfig.aspectRatio];
+    if (ratiosToExport.length === 0) return;
+
+    const checkedItems: PendingOverwriteItem[] = await Promise.all(
+      ratiosToExport.map(async (ratio) => {
+        const outputName = buildAspectRatioOutputName(
+          params.baseOutputName,
+          ratio,
+          multiExportEnabled
+        );
+        const checkRes = await fetch("/api/export/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            outputName,
+            exportDir: params.targetDir || exportDir || undefined,
+          }),
+        });
+        const checkData = (await checkRes.json()) as ExportCheckResponse & { error?: string };
+        if (!checkRes.ok) {
+          throw new Error(checkData.error || "Failed to check output destination.");
+        }
+        return {
+          aspectRatio: ratio,
+          targetPath: checkData.targetPath,
+          fileName: checkData.fileName,
+          exists: checkData.exists,
+        };
+      })
+    );
+
+    const existingItems = checkedItems.filter((item) => item.exists);
+    if (existingItems.length > 0) {
+      setPendingOverwrite({
+        items: checkedItems,
+        existingItems,
+      });
+      return;
+    }
+
+    await executeExportBatch(
+      checkedItems.map((item) => ({
+        aspectRatio: item.aspectRatio,
+        outputName: stripMp4Extension(item.fileName),
+        targetPath: item.targetPath,
+      })),
+      params.targetDir
+    );
   };
 
   const handleStartExport = async () => {
@@ -1439,26 +1930,10 @@ export default function App() {
     setRightTab("export");
     setToastError("");
     try {
-      const checkRes = await fetch("/api/export/check", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          outputName: exportConfig.outputName,
-          exportDir: exportDir || undefined,
-        }),
+      await checkTargetsAndExport({
+        baseOutputName: exportConfig.outputName,
+        targetDir: exportDir || undefined,
       });
-      const checkData = (await checkRes.json()) as ExportCheckResponse & { error?: string };
-      if (!checkRes.ok) {
-        throw new Error(checkData.error || "Failed to check output destination.");
-      }
-      if (checkData.exists) {
-        setPendingOverwrite({
-          targetPath: checkData.targetPath,
-          fileName: checkData.fileName,
-        });
-        return;
-      }
-      await executeExportJob(checkData.targetPath);
     } catch (err) {
       setToastError((err as Error).message);
     }
@@ -1487,13 +1962,37 @@ export default function App() {
         return;
       }
       applyExportLocationInfo(data as ExportLocationInfo);
-      if (typeof data.outputName === "string" && data.outputName.trim()) {
+      const chosenBaseName =
+        typeof data.outputName === "string" && data.outputName.trim()
+          ? multiExportEnabled
+            ? stripAspectRatioSuffix(data.outputName)
+            : data.outputName
+          : exportConfig.outputName;
+
+      if (chosenBaseName.trim()) {
         commitEditor((prev) => ({
           ...prev,
-          exportConfig: patchExportConfig(prev.exportConfig, { outputName: data.outputName }),
+          exportConfig: patchExportConfig(prev.exportConfig, { outputName: chosenBaseName }),
         }));
       }
-      await executeExportJob(data.filePath as string);
+
+      if (!multiExportEnabled) {
+        await executeExportBatch(
+          [
+            {
+              aspectRatio: exportConfig.aspectRatio,
+              outputName: stripMp4Extension(data.fileName || chosenBaseName),
+              targetPath: data.filePath as string,
+            },
+          ],
+          data.dir as string | undefined
+        );
+      } else {
+        await checkTargetsAndExport({
+          baseOutputName: chosenBaseName,
+          targetDir: data.dir as string | undefined,
+        });
+      }
     } catch (err) {
       setToastError((err as Error).message);
     } finally {
@@ -1518,13 +2017,21 @@ export default function App() {
   };
 
   const handleCancelExport = async () => {
-    if (!exportState.jobId) return;
+    batchCancelledRef.current = true;
+    const jobIdToCancel = activeBatchJobIdRef.current || exportState.jobId;
     stopExportWatchers();
-    await fetch(`/api/export/${exportState.jobId}/cancel`, { method: "POST" }).catch(() => {});
+    if (jobIdToCancel) {
+      await fetch(`/api/export/${jobIdToCancel}/cancel`, { method: "POST" }).catch(() => {});
+    }
     setExportState((prev) => ({
       ...prev,
       status: "cancelled",
       message: "Export cancelled.",
+      items: prev.items?.map((item) =>
+        item.status === "running" || item.status === "pending"
+          ? { ...item, status: "cancelled", message: "Export cancelled." }
+          : item
+      ),
     }));
   };
 
@@ -1594,9 +2101,15 @@ export default function App() {
             <h1 className="text-sm font-bold tracking-tight text-white">Tayming Bai</h1>
             <p className="text-[10px] text-neutral-400">Lyric & Subtitle Video Studio</p>
           </div>
-          <span className="ml-2 rounded border border-[#434343] bg-[#2b2b2b] px-2 py-0.5 font-mono text-[10px] text-neutral-300">
-            {exportConfig.resolution} • {exportConfig.aspectRatio}
-          </span>
+          <AspectViewSwitcher
+            resolution={exportConfig.resolution}
+            activeRatio={exportConfig.aspectRatio}
+            customizedByRatio={customizedByRatio}
+            disabled={exportState.status === "running"}
+            onSelectRatio={handleSelectAspectRatio}
+            onCopyFromRatio={handleCopyViewFrom}
+            onResetActiveView={handleResetActiveView}
+          />
 
           {activeProjectName && (
             <span className="flex items-center gap-1.5 rounded border border-[#434343] bg-[#181818] px-2 py-0.5 text-[11px] text-neutral-200">
@@ -1687,14 +2200,18 @@ export default function App() {
             onClick={() => {
               setRightTab("export");
               if (audioAsset && exportState.status !== "running") {
-                handleStartExport();
+                void handleStartExport();
               }
             }}
             disabled={!audioAsset}
             className="flex items-center gap-1.5 rounded-md bg-[#00AA00] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#009200] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Film className="h-3.5 w-3.5" />
-            <span>Export MP4</span>
+            <span>
+              {multiExportEnabled && multiExportRatios.length > 1
+                ? `Export ${multiExportRatios.length} MP4s`
+                : "Export MP4"}
+            </span>
           </button>
         </div>
       </header>
@@ -1739,14 +2256,20 @@ export default function App() {
           onUploadLogo={handleUploadLogo}
           onRemoveLogo={handleRemoveLogo}
           onChangeBackground={(patch) =>
-            commitEditor(
-              (prev) => ({ ...prev, background: { ...prev.background, ...patch } }),
+            commitActiveView(
+              (prevView) => ({
+                ...prevView,
+                background: { ...prevView.background, ...patch },
+              }),
               { coalesceKey: getPatchCoalesceKey("bg", patch, BG_CONTINUOUS_KEYS) }
             )
           }
           onChangeLogo={(patch) =>
-            commitEditor(
-              (prev) => ({ ...prev, logo: { ...prev.logo, ...patch } }),
+            commitActiveView(
+              (prevView) => ({
+                ...prevView,
+                logo: { ...prevView.logo, ...patch },
+              }),
               { coalesceKey: getPatchCoalesceKey("logo", patch, LOGO_CONTINUOUS_KEYS) }
             )
           }
@@ -1807,46 +2330,49 @@ export default function App() {
             )
           }
           onChangeLogoPos={(x, y) =>
-            commitEditor((prev) => ({ ...prev, logo: { ...prev.logo, x, y } }))
+            commitActiveView((prevView) => ({ ...prevView, logo: { ...prevView.logo, x, y } }))
           }
           onChangeLyricsPos={(x, y) =>
-            commitEditor((prev) => ({ ...prev, style: { ...prev.style, x, y } }))
+            commitActiveView((prevView) => ({ ...prevView, style: { ...prevView.style, x, y } }))
           }
           onChangeVisualizerPos={(x, y) =>
-            commitEditor((prev) => ({ ...prev, visualizer: { ...prev.visualizer, x, y } }))
+            commitActiveView((prevView) => ({
+              ...prevView,
+              visualizer: { ...prevView.visualizer, x, y },
+            }))
           }
           onDragStart={beginHistoryTransaction}
           onDragEnd={endHistoryTransaction}
           onToggleBgVisible={() => {
             if (!bgAsset) return;
-            commitEditor((prev) => {
+            commitActiveView((prevView) => {
               const currentlyVisible =
-                prev.background.mode === "image" && prev.background.imageVisible !== false;
+                prevView.background.mode === "image" && prevView.background.imageVisible !== false;
               return {
-                ...prev,
+                ...prevView,
                 background: currentlyVisible
-                  ? { ...prev.background, imageVisible: false }
-                  : { ...prev.background, mode: "image", imageVisible: true },
+                  ? { ...prevView.background, imageVisible: false }
+                  : { ...prevView.background, mode: "image", imageVisible: true },
               };
             });
           }}
           onToggleLogoVisible={() => {
             if (!logoAsset) return;
-            commitEditor((prev) => ({
-              ...prev,
-              logo: { ...prev.logo, enabled: !prev.logo.enabled },
+            commitActiveView((prevView) => ({
+              ...prevView,
+              logo: { ...prevView.logo, enabled: !prevView.logo.enabled },
             }));
           }}
           onToggleVisualizerVisible={() =>
-            commitEditor((prev) => ({
-              ...prev,
-              visualizer: { ...prev.visualizer, enabled: !prev.visualizer.enabled },
+            commitActiveView((prevView) => ({
+              ...prevView,
+              visualizer: { ...prevView.visualizer, enabled: !prevView.visualizer.enabled },
             }))
           }
           onToggleLyricsVisible={() =>
-            commitEditor((prev) => ({
-              ...prev,
-              style: { ...prev.style, enabled: prev.style.enabled === false },
+            commitActiveView((prevView) => ({
+              ...prevView,
+              style: { ...prevView.style, enabled: prevView.style.enabled === false },
             }))
           }
         />
@@ -1887,9 +2413,9 @@ export default function App() {
                 outputName={exportConfig.outputName}
                 lyricsVisible={style.enabled !== false}
                 onToggleLyricsVisible={() =>
-                  commitEditor((prev) => ({
-                    ...prev,
-                    style: { ...prev.style, enabled: prev.style.enabled === false },
+                  commitActiveView((prevView) => ({
+                    ...prevView,
+                    style: { ...prevView.style, enabled: prevView.style.enabled === false },
                   }))
                 }
                 onChangeCues={(nextCues) =>
@@ -1907,20 +2433,23 @@ export default function App() {
                 visualizer={visualizer}
                 aspectRatio={exportConfig.aspectRatio}
                 onChangeStyle={(patch) =>
-                  commitEditor(
-                    (prev) => ({ ...prev, style: { ...prev.style, ...patch } }),
+                  commitActiveView(
+                    (prevView) => ({ ...prevView, style: { ...prevView.style, ...patch } }),
                     { coalesceKey: getPatchCoalesceKey("style", patch, STYLE_CONTINUOUS_KEYS) }
                   )
                 }
                 onChangeVisualizer={(patch) =>
-                  commitEditor(
-                    (prev) => ({ ...prev, visualizer: { ...prev.visualizer, ...patch } }),
+                  commitActiveView(
+                    (prevView) => ({
+                      ...prevView,
+                      visualizer: { ...prevView.visualizer, ...patch },
+                    }),
                     { coalesceKey: getPatchCoalesceKey("viz", patch, VIZ_CONTINUOUS_KEYS) }
                   )
                 }
                 onResetStyleAndVisualizer={() =>
-                  commitEditor((prev) => ({
-                    ...prev,
+                  commitActiveView((prevView) => ({
+                    ...prevView,
                     style: DEFAULT_DRAFT.style,
                     visualizer: DEFAULT_DRAFT.visualizer,
                   }))
@@ -1930,6 +2459,9 @@ export default function App() {
             {rightTab === "export" && (
               <ExportPanel
                 exportConfig={exportConfig}
+                customizedByRatio={customizedByRatio}
+                multiExportEnabled={multiExportEnabled}
+                multiExportRatios={multiExportRatios}
                 defaultArtist={settings.defaultArtist}
                 exportDir={exportDir}
                 defaultExportDir={defaultExportDir}
@@ -1950,6 +2482,19 @@ export default function App() {
                     clipPreviewEndRef.current = null;
                     setIsPreviewingClip(false);
                   }
+                  if (patch.aspectRatio !== undefined) {
+                    handleSelectAspectRatio(patch.aspectRatio);
+                    const { aspectRatio: _ignored, ...restPatch } = patch;
+                    if (Object.keys(restPatch).length === 0) return;
+                    commitEditor(
+                      (prev) => ({
+                        ...prev,
+                        exportConfig: patchExportConfig(prev.exportConfig, restPatch),
+                      }),
+                      { coalesceKey: getPatchCoalesceKey("export", restPatch, EXPORT_CONTINUOUS_KEYS) }
+                    );
+                    return;
+                  }
                   commitEditor(
                     (prev) => ({
                       ...prev,
@@ -1958,15 +2503,25 @@ export default function App() {
                     { coalesceKey: getPatchCoalesceKey("export", patch, EXPORT_CONTINUOUS_KEYS) }
                   );
                 }}
+                onSelectAspectRatio={handleSelectAspectRatio}
+                onToggleMultiExport={handleToggleMultiExport}
+                onToggleMultiExportRatio={handleToggleMultiExportRatio}
                 onTogglePreviewClip={handleTogglePreviewClip}
                 onChangeExportDir={(dir) => void handleChangeExportDir(dir)}
                 onBrowseExportDir={() => void handleBrowseExportDir()}
                 onResetExportDir={() => void handleChangeExportDir(null)}
                 onStartExport={() => void handleStartExport()}
                 onExportSaveAs={() => void handleExportSaveAs()}
-                onConfirmOverwrite={() =>
-                  void executeExportJob(pendingOverwrite?.targetPath)
-                }
+                onConfirmOverwrite={() => {
+                  if (!pendingOverwrite) return;
+                  void executeExportBatch(
+                    pendingOverwrite.items.map((item) => ({
+                      aspectRatio: item.aspectRatio,
+                      outputName: stripMp4Extension(item.fileName),
+                      targetPath: item.targetPath,
+                    }))
+                  );
+                }}
                 onCancelOverwrite={() => setPendingOverwrite(null)}
                 onCancelExport={() => void handleCancelExport()}
                 onRevealExport={(fp) => void handleRevealExport(fp)}

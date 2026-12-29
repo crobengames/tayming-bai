@@ -12,6 +12,7 @@ import {
   normalizeLyricsStyleConfig,
   normalizeVisualizerConfig,
   type AlignmentSpeed,
+  type AspectRatio,
   type BackgroundConfig,
   type ExportConfig,
   type LogoConfig,
@@ -19,6 +20,14 @@ import {
   type LyricsStyleConfig,
   type VisualizerConfig,
 } from "../shared/types";
+import {
+  ASPECT_RATIOS,
+  cloneVisualFields,
+  createDefaultAspectViewBase,
+  createInitialAspectViewsBase,
+  type AspectViewBase,
+  type AspectViewsMap,
+} from "../shared/aspectViews";
 
 const DRAFT_KEY = "tayming-bai:draft:v1";
 const SETTINGS_KEY = "tayming-bai:settings:v1";
@@ -33,6 +42,7 @@ export interface ProjectDraft {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   exportConfig: ExportConfig;
+  views: AspectViewsMap<AspectViewBase>;
   audioAssetId?: string;
   activeProjectId?: string | null;
   activeProjectName?: string | null;
@@ -56,45 +66,119 @@ export const DEFAULT_DRAFT: ProjectDraft = {
   style: DEFAULT_LYRICS_STYLE,
   visualizer: DEFAULT_VISUALIZER_CONFIG,
   exportConfig: DEFAULT_EXPORT_CONFIG,
+  views: createInitialAspectViewsBase(),
   audioAssetId: undefined,
   activeProjectId: null,
   activeProjectName: null,
 };
+
+function normalizeDraftView(raw?: Partial<AspectViewBase> | null): AspectViewBase {
+  const normalizedBg = normalizeBackgroundConfig(raw?.background);
+  const background: BackgroundConfig = {
+    ...normalizedBg,
+    mode:
+      normalizedBg.mode === "image" && normalizedBg.imageAssetId
+        ? "image"
+        : normalizedBg.mode === "image"
+          ? "color"
+          : normalizedBg.mode,
+  };
+  const normalizedLogo = normalizeLogoConfig(raw?.logo);
+  const logo: LogoConfig = {
+    ...normalizedLogo,
+    enabled: Boolean(normalizedLogo.enabled && normalizedLogo.assetId),
+  };
+
+  return {
+    customized: Boolean(raw?.customized),
+    background,
+    logo,
+    style: normalizeLyricsStyleConfig(raw?.style),
+    visualizer: normalizeVisualizerConfig(raw?.visualizer),
+  };
+}
+
+function isViewDifferentFromDefault(view: AspectViewBase): boolean {
+  const def = createDefaultAspectViewBase(false);
+  return (
+    JSON.stringify(cloneVisualFields(view)) !== JSON.stringify(cloneVisualFields(def))
+  );
+}
 
 export function loadInitialDraft(): ProjectDraft {
   try {
     const raw = localStorage.getItem(DRAFT_KEY);
     if (!raw) return DEFAULT_DRAFT;
     const parsed = JSON.parse(raw) as Partial<ProjectDraft>;
-    const parsedBg = parsed.background;
-    const parsedLogo = parsed.logo;
+    const exportConfig = normalizeExportConfig(parsed.exportConfig);
+    const activeRatio = exportConfig.aspectRatio;
+
+    let views: AspectViewsMap<AspectViewBase>;
+    if (parsed.views && typeof parsed.views === "object") {
+      const normalized = {} as AspectViewsMap<AspectViewBase>;
+      const missing: AspectRatio[] = [];
+      for (const ratio of ASPECT_RATIOS) {
+        const rv = parsed.views[ratio];
+        if (rv) {
+          normalized[ratio] = normalizeDraftView(rv);
+        } else {
+          missing.push(ratio);
+        }
+      }
+      const fallbackView =
+        normalized[activeRatio] ??
+        normalizeDraftView({
+          customized: false,
+          background: parsed.background,
+          logo: parsed.logo,
+          style: parsed.style,
+          visualizer: parsed.visualizer,
+        });
+      for (const ratio of missing) {
+        normalized[ratio] = {
+          ...cloneVisualFields(fallbackView),
+          customized: false,
+        };
+      }
+      views = normalized;
+    } else {
+      const legacyView = normalizeDraftView({
+        customized: false,
+        background: parsed.background,
+        logo: parsed.logo,
+        style: parsed.style,
+        visualizer: parsed.visualizer,
+      });
+      const wasEdited = isViewDifferentFromDefault(legacyView);
+      views = {
+        "16:9": {
+          ...cloneVisualFields(legacyView),
+          customized: wasEdited && activeRatio === "16:9",
+        },
+        "9:16": {
+          ...cloneVisualFields(legacyView),
+          customized: wasEdited && activeRatio === "9:16",
+        },
+        "1:1": {
+          ...cloneVisualFields(legacyView),
+          customized: wasEdited && activeRatio === "1:1",
+        },
+      };
+    }
+
+    const activeView = views[activeRatio];
+
     return {
       cues: Array.isArray(parsed.cues) ? parsed.cues : [],
       pastedLyrics: typeof parsed.pastedLyrics === "string" ? parsed.pastedLyrics : "",
       languageCode: parsed.languageCode || DEFAULT_LANGUAGE_CODE,
       customLanguage: typeof parsed.customLanguage === "string" ? parsed.customLanguage : "",
-      background: (() => {
-        const normalized = normalizeBackgroundConfig(parsedBg);
-        return {
-          ...normalized,
-          mode:
-            normalized.mode === "image" && normalized.imageAssetId
-              ? "image"
-              : normalized.mode === "image"
-                ? "color"
-                : normalized.mode,
-        };
-      })(),
-      logo: (() => {
-        const normalized = normalizeLogoConfig(parsedLogo);
-        return {
-          ...normalized,
-          enabled: Boolean(normalized.enabled && normalized.assetId),
-        };
-      })(),
-      style: normalizeLyricsStyleConfig(parsed.style),
-      visualizer: normalizeVisualizerConfig(parsed.visualizer),
-      exportConfig: normalizeExportConfig(parsed.exportConfig),
+      background: activeView.background,
+      logo: activeView.logo,
+      style: activeView.style,
+      visualizer: activeView.visualizer,
+      exportConfig,
+      views,
       audioAssetId:
         typeof parsed.audioAssetId === "string" && parsed.audioAssetId.trim()
           ? parsed.audioAssetId

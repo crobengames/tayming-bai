@@ -222,6 +222,31 @@ export interface SavedMediaMeta {
   height?: number;
 }
 
+export interface SavedProjectView {
+  customized: boolean;
+  background: Omit<BackgroundConfig, "imageAssetId">;
+  logo: Omit<LogoConfig, "assetId">;
+  style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
+  media?: {
+    backgroundImage?: SavedMediaMeta;
+    logoImage?: SavedMediaMeta;
+  };
+}
+
+export interface SaveProjectViewPayload {
+  customized: boolean;
+  background: BackgroundConfig;
+  logo: LogoConfig;
+  style: LyricsStyleConfig;
+  visualizer: VisualizerConfig;
+}
+
+export interface LoadedProjectViewAssets {
+  bgAsset: MediaAsset | null;
+  logoAsset: MediaAsset | null;
+}
+
 export interface ProjectData {
   id: string;
   name: string;
@@ -236,6 +261,7 @@ export interface ProjectData {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   exportConfig: ExportConfig;
+  views?: Record<AspectRatio, SavedProjectView>;
   media: {
     audio?: SavedMediaMeta;
     backgroundImage?: SavedMediaMeta;
@@ -251,6 +277,7 @@ export interface ProjectSummary {
   audioName?: string;
   resolution: VideoResolution;
   aspectRatio: AspectRatio;
+  customizedRatios?: AspectRatio[];
 }
 
 export interface SaveProjectPayload {
@@ -264,6 +291,7 @@ export interface SaveProjectPayload {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   exportConfig: ExportConfig;
+  views?: Record<AspectRatio, SaveProjectViewPayload>;
   audioAssetId?: string;
 }
 
@@ -272,6 +300,7 @@ export interface LoadedProjectResponse {
   audioAsset: MediaAsset | null;
   bgAsset: MediaAsset | null;
   logoAsset: MediaAsset | null;
+  viewAssets?: Record<AspectRatio, LoadedProjectViewAssets>;
 }
 
 export interface ExportLocationInfo {

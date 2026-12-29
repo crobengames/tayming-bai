@@ -1,13 +1,14 @@
 import { useCallback, useRef, useState } from "react";
 import type {
-  BackgroundConfig,
   ExportConfig,
-  LogoConfig,
   LyricCue,
-  LyricsStyleConfig,
   MediaAsset,
-  VisualizerConfig,
 } from "../shared/types";
+import {
+  ASPECT_RATIOS,
+  type AspectViewSnapshot,
+  type AspectViewsSnapshotMap,
+} from "../shared/aspectViews";
 import {
   canRedo,
   canUndo,
@@ -21,19 +22,16 @@ import {
   type HistoryState,
 } from "../shared/history";
 
+export type { AspectViewSnapshot, AspectViewsSnapshotMap };
+
 export interface EditorSnapshot {
   audioAsset: MediaAsset | null;
-  bgAsset: MediaAsset | null;
-  logoAsset: MediaAsset | null;
   cues: LyricCue[];
   pastedLyrics: string;
   languageCode: string;
   customLanguage: string;
-  background: BackgroundConfig;
-  logo: LogoConfig;
-  style: LyricsStyleConfig;
-  visualizer: VisualizerConfig;
   exportConfig: ExportConfig;
+  views: AspectViewsSnapshotMap;
 }
 
 export interface CommitOptions {
@@ -49,22 +47,32 @@ function shallowOrJsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function areEditorSnapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean {
+function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): boolean {
   if (Object.is(a, b)) return true;
   return (
-    a.audioAsset?.id === b.audioAsset?.id &&
+    a.customized === b.customized &&
     a.bgAsset?.id === b.bgAsset?.id &&
     a.logoAsset?.id === b.logoAsset?.id &&
-    a.pastedLyrics === b.pastedLyrics &&
-    a.languageCode === b.languageCode &&
-    a.customLanguage === b.customLanguage &&
-    shallowOrJsonEqual(a.cues, b.cues) &&
     shallowOrJsonEqual(a.background, b.background) &&
     shallowOrJsonEqual(a.logo, b.logo) &&
     shallowOrJsonEqual(a.style, b.style) &&
-    shallowOrJsonEqual(a.visualizer, b.visualizer) &&
-    shallowOrJsonEqual(a.exportConfig, b.exportConfig)
+    shallowOrJsonEqual(a.visualizer, b.visualizer)
   );
+}
+
+export function areEditorSnapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    a.audioAsset?.id !== b.audioAsset?.id ||
+    a.pastedLyrics !== b.pastedLyrics ||
+    a.languageCode !== b.languageCode ||
+    a.customLanguage !== b.customLanguage ||
+    !shallowOrJsonEqual(a.cues, b.cues) ||
+    !shallowOrJsonEqual(a.exportConfig, b.exportConfig)
+  ) {
+    return false;
+  }
+  return ASPECT_RATIOS.every((ratio) => areAspectViewsEqual(a.views[ratio], b.views[ratio]));
 }
 
 export function useEditorHistory(initialSnapshot: EditorSnapshot) {
