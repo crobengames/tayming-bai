@@ -62,7 +62,7 @@ describe("presetStore", () => {
   });
 
   it("lists built-in presets by default and saves, loads, updates, renames, duplicates, and deletes user presets with bundled media", async () => {
-    const initialList = listPresets();
+    const initialList = await listPresets();
     expect(initialList.presets.length).toBe(4);
     expect(initialList.presets.every((p) => p.builtIn)).toBe(true);
     expect(initialList.defaultPresetId).toBeNull();
@@ -150,7 +150,7 @@ describe("presetStore", () => {
     expect(updateDefaultPreset(saved.preset.id)).toBe(saved.preset.id);
     expect(getDefaultPresetId()).toBe(saved.preset.id);
 
-    const listed = listPresets();
+    const listed = await listPresets();
     expect(listed.defaultPresetId).toBe(saved.preset.id);
     const savedSummary = listed.presets.find((p) => p.id === saved.preset.id);
     expect(savedSummary?.isDefault).toBe(true);
@@ -219,9 +219,9 @@ describe("presetStore", () => {
     expect(copy.viewAssets["16:9"].logoAsset?.originalName).toBe("brand-logo.png");
 
     // Delete original (default) -> defaultPresetId auto-clears
-    expect(deletePreset(saved.preset.id)).toBe(true);
+    expect(await deletePreset(saved.preset.id)).toBe(true);
     expect(getDefaultPresetId()).toBeNull();
-    expect(deletePreset(copy.preset.id)).toBe(true);
+    expect(await deletePreset(copy.preset.id)).toBe(true);
   });
 
   it("protects built-in presets from deletion/edits and allows duplicating or marking them as default", async () => {
@@ -229,18 +229,18 @@ describe("presetStore", () => {
     expect(loadedBuiltIn.preset.builtIn).toBe(true);
     expect(loadedBuiltIn.preset.aspectRatio).toBe("9:16");
 
-    expect(() => deletePreset("builtin:reels-safe")).toThrow(/read-only/i);
+    await expect(deletePreset("builtin:reels-safe")).rejects.toThrow(/read-only/i);
     await expect(renamePreset("builtin:reels-safe", "Hacked")).rejects.toThrow(/read-only/i);
 
     expect(updateDefaultPreset("builtin:reels-safe")).toBe("builtin:reels-safe");
-    expect(listPresets().defaultPresetId).toBe("builtin:reels-safe");
+    expect((await listPresets()).defaultPresetId).toBe("builtin:reels-safe");
 
     const duplicated = await duplicatePreset("builtin:reels-safe", "My Reels Copy");
     expect(duplicated.preset.builtIn).toBe(false);
     expect(duplicated.preset.name).toBe("My Reels Copy");
     expect(duplicated.preset.aspectRatio).toBe("9:16");
 
-    expect(deletePreset(duplicated.preset.id)).toBe(true);
+    expect(await deletePreset(duplicated.preset.id)).toBe(true);
     updateDefaultPreset(null);
   });
 

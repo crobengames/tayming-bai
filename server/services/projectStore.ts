@@ -1,12 +1,6 @@
 import { randomUUID } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-} from "node:fs";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   AspectRatio,
@@ -27,6 +21,13 @@ import {
   ASPECT_RATIOS,
 } from "../../src/shared/aspectViews.js";
 import {
+  assertSafeChildPath,
+  removePathSafeAsync,
+  writeJsonAtomicAsync,
+} from "./fsAtomic.js";
+import { badRequest, notFound } from "./httpError.js";
+import {
+  flushManifest,
   getAsset,
   registerExistingFile,
   toPublicAsset,
@@ -39,16 +40,17 @@ import {
 } from "./preferencesStore.js";
 import { pickFolderNative as pickFolderDialog } from "./nativeDialogs.js";
 import {
-  cleanupOrphanedMediaFiles,
+  cleanupOrphanedMediaFilesAsync,
   cloneSavedView,
   collectViewsMediaFiles,
+  fillMissingAspectViews,
   mountViewsMedia,
   normalizeSavedView,
-  persistMediaSlot,
-  writeJsonAtomic,
+  persistMediaSlotAsync,
 } from "./viewMediaStore.js";
 
 const PROJECT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const LIST_CONCURRENCY = 8;
 
 export { getDefaultProjectsRoot, getProjectsLocationInfo, getProjectsRoot, setProjectsRoot };
 
@@ -64,7 +66,7 @@ export async function pickFolderNative(
 function assertValidProjectId(id: string): string {
   const trimmed = String(id || "").trim();
   if (!PROJECT_ID_RE.test(trimmed)) {
-    throw new Error("Invalid project ID.");
+    throw badRequest("Invalid project ID.");
   }
   return trimmed;
 }
@@ -74,16 +76,10 @@ function getProjectDir(id: string): string {
   return path.join(getProjectsRoot(), validId);
 }
 
-function ensureProjectsRoot(): string {
+async function ensureProjectsRootAsync(): Promise<string> {
   const root = getProjectsRoot();
-  if (!existsSync(root)) {
-    mkdirSync(root, { recursive: true });
-  }
+  await mkdir(root, { recursive: true });
   return root;
-}
-
-function writeProjectJsonAtomic(projectDir: string, data: ProjectData): void {
-  writeJsonAtomic(path.join(projectDir, "project.json"), data);
 }
 
 function collectProjectMediaFiles(project?: ProjectData): Set<string> {
@@ -112,8 +108,7 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
 
   let views: Record<AspectRatio, SavedProjectView>;
   if (raw.views && typeof raw.views === "object") {
-    const partial = {} as Record<AspectRatio, SavedProjectView>;
-    const missingRatios: AspectRatio[] = [];
+    const partial: Partial<Record<AspectRatio, SavedProjectView>> = {};
     for (const ratio of ASPECT_RATIOS) {
       const rv = raw.views[ratio];
       if (rv) {
@@ -126,23 +121,10 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
               }
             : undefined
         );
-      } else {
-        missingRatios.push(ratio);
       }
     }
-
-    const seedSource =
-      (partial[activeRatio]?.customized ? partial[activeRatio] : undefined) ??
-      ASPECT_RATIOS.map((r) => partial[r]).find((v) => v?.customized) ??
-      partial[activeRatio] ??
-      topLevelView;
-
-    for (const ratio of missingRatios) {
-      partial[ratio] = cloneSavedView(seedSource, false);
-    }
-    views = partial;
+    views = fillMissingAspectViews(partial, activeRatio, topLevelView);
   } else {
-    // Legacy project without `views`: active ratio holds the saved view, siblings mirror it unedited
     views = {
       "16:9": cloneSavedView(topLevelView, activeRatio === "16:9"),
       "9:16": cloneSavedView(topLevelView, activeRatio === "9:16"),
@@ -177,32 +159,51 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
   };
 }
 
-export function listProjects(): ProjectSummary[] {
-  const root = ensureProjectsRoot();
-  const entries = readdirSync(root, { withFileTypes: true });
+function extractProjectSummary(raw: Partial<ProjectData>, fallbackId: string): ProjectSummary {
+  const exportConfig = normalizeExportConfig(raw.exportConfig);
+  const activeRatio = exportConfig.aspectRatio;
+  const customizedRatios =
+    raw.views && typeof raw.views === "object"
+      ? ASPECT_RATIOS.filter((r) => Boolean(raw.views?.[r]?.customized))
+      : [activeRatio];
+
+  return {
+    id: raw.id || fallbackId,
+    name: raw.name || "Untitled Project",
+    updatedAt: raw.updatedAt || new Date().toISOString(),
+    cueCount: Array.isArray(raw.cues) ? raw.cues.length : 0,
+    audioName: raw.media?.audio?.originalName,
+    resolution: exportConfig.resolution,
+    aspectRatio: activeRatio,
+    customizedRatios,
+  };
+}
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  const root = await ensureProjectsRootAsync();
+  const entries = await readdir(root, { withFileTypes: true });
+  const candidateNames = entries
+    .filter((entry) => entry.isDirectory() && PROJECT_ID_RE.test(entry.name))
+    .map((entry) => entry.name);
+
   const summaries: ProjectSummary[] = [];
-
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !PROJECT_ID_RE.test(entry.name)) continue;
-    const jsonPath = path.join(root, entry.name, "project.json");
-    if (!existsSync(jsonPath)) continue;
-
-    try {
-      const raw = JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<ProjectData>;
-      const proj = normalizeLoadedProject(raw, entry.name);
-      const customizedRatios = ASPECT_RATIOS.filter((r) => proj.views?.[r]?.customized);
-      summaries.push({
-        id: proj.id,
-        name: proj.name,
-        updatedAt: proj.updatedAt,
-        cueCount: proj.cues.length,
-        audioName: proj.media.audio?.originalName,
-        resolution: proj.exportConfig.resolution,
-        aspectRatio: proj.exportConfig.aspectRatio,
-        customizedRatios,
-      });
-    } catch {
-      // Skip corrupted folders without breaking listing
+  for (let i = 0; i < candidateNames.length; i += LIST_CONCURRENCY) {
+    const batch = candidateNames.slice(i, i + LIST_CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(async (dirName) => {
+        const jsonPath = path.join(root, dirName, "project.json");
+        if (!existsSync(jsonPath)) return null;
+        try {
+          const raw = JSON.parse(await readFile(jsonPath, "utf8")) as Partial<ProjectData>;
+          return extractProjectSummary(raw, dirName);
+        } catch {
+          // Skip corrupted folders without breaking listing
+          return null;
+        }
+      })
+    );
+    for (const item of results) {
+      if (item) summaries.push(item);
     }
   }
 
@@ -213,31 +214,31 @@ export async function saveProject(
   payload: SaveProjectPayload,
   existingId?: string
 ): Promise<LoadedProjectResponse> {
-  ensureProjectsRoot();
+  await ensureProjectsRootAsync();
   const isUpdate = Boolean(existingId);
   const id = existingId ? assertValidProjectId(existingId) : `proj_${randomUUID().slice(0, 12)}`;
   const projectDir = getProjectDir(id);
   const mediaDir = path.join(projectDir, "media");
+  const jsonPath = path.join(projectDir, "project.json");
 
   let existingProject: ProjectData | undefined;
-  const jsonPath = path.join(projectDir, "project.json");
   if (isUpdate) {
     if (!existsSync(jsonPath)) {
-      throw new Error("Project not found.");
+      throw notFound("Project not found.");
     }
     existingProject = normalizeLoadedProject(
-      JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<ProjectData>,
+      JSON.parse(await readFile(jsonPath, "utf8")) as Partial<ProjectData>,
       id
     );
   }
 
-  mkdirSync(mediaDir, { recursive: true });
+  await mkdir(mediaDir, { recursive: true });
 
   const exportConfig = normalizeExportConfig(payload.exportConfig);
   const activeRatio = exportConfig.aspectRatio;
 
   const audioAsset = getAsset(payload.audioAssetId);
-  const audioMeta = persistMediaSlot(
+  const audioMeta = await persistMediaSlotAsync(
     mediaDir,
     "audio",
     audioAsset,
@@ -245,90 +246,80 @@ export async function saveProject(
     Boolean(audioAsset || payload.audioAssetId)
   );
 
-  // Build incoming per-view payloads (falling back to top-level fields if caller omitted `views`)
   const incomingViews = {} as Record<AspectRatio, SaveProjectViewPayload>;
   for (const ratio of ASPECT_RATIOS) {
     const rawView = payload.views?.[ratio];
-    if (rawView) {
-      incomingViews[ratio] = rawView;
-    } else {
-      incomingViews[ratio] = {
-        customized: ratio === activeRatio,
-        background: payload.background,
-        logo: payload.logo,
-        style: payload.style,
-        visualizer: payload.visualizer,
-      };
-    }
-  }
-
-  // Persist isolated media files for each customized view (plus the active view)
-  const savedViews = {} as Record<AspectRatio, SavedProjectView>;
-  for (const ratio of ASPECT_RATIOS) {
-    const viewPayload = incomingViews[ratio];
-    if (!viewPayload.customized && ratio !== activeRatio) {
-      continue;
-    }
-
-    const suffix = ASPECT_RATIO_FILE_SUFFIX[ratio];
-    const bgAsset = getAsset(viewPayload.background.imageAssetId);
-    const logoAsset = getAsset(viewPayload.logo.assetId);
-    const prevViewMedia = existingProject?.views?.[ratio]?.media;
-    const fallbackPrevBg =
-      prevViewMedia?.backgroundImage ??
-      (ratio === existingProject?.exportConfig.aspectRatio
-        ? existingProject?.media.backgroundImage
-        : undefined);
-    const fallbackPrevLogo =
-      prevViewMedia?.logoImage ??
-      (ratio === existingProject?.exportConfig.aspectRatio
-        ? existingProject?.media.logoImage
-        : undefined);
-
-    const bgMeta = persistMediaSlot(
-      mediaDir,
-      `background_${suffix}`,
-      bgAsset,
-      fallbackPrevBg,
-      Boolean(bgAsset || viewPayload.background.imageAssetId)
-    );
-    const logoMeta = persistMediaSlot(
-      mediaDir,
-      `logo_${suffix}`,
-      logoAsset,
-      fallbackPrevLogo,
-      Boolean(logoAsset || viewPayload.logo.assetId)
-    );
-
-    const { imageAssetId: _bgId, ...cleanBg } = viewPayload.background;
-    const { assetId: _logoId, ...cleanLogo } = viewPayload.logo;
-    savedViews[ratio] = {
-      customized: viewPayload.customized,
-      background: cleanBg,
-      logo: cleanLogo,
-      style: viewPayload.style,
-      visualizer: viewPayload.visualizer,
-      media:
-        bgMeta || logoMeta
-          ? {
-              ...(bgMeta ? { backgroundImage: bgMeta } : {}),
-              ...(logoMeta ? { logoImage: logoMeta } : {}),
-            }
-          : undefined,
+    incomingViews[ratio] = rawView ?? {
+      customized: ratio === activeRatio,
+      background: payload.background,
+      logo: payload.logo,
+      style: payload.style,
+      visualizer: payload.visualizer,
     };
   }
 
-  // Unedited non-active views inherit from the active view (or first customized view)
-  const seedView = savedViews[activeRatio]?.customized
-    ? savedViews[activeRatio]
-    : (ASPECT_RATIOS.map((r) => savedViews[r]).find((v) => v?.customized) ??
-      savedViews[activeRatio]);
+  const partialSaved: Partial<Record<AspectRatio, SavedProjectView>> = {};
+  await Promise.all(
+    ASPECT_RATIOS.map(async (ratio) => {
+      const viewPayload = incomingViews[ratio];
+      if (!viewPayload.customized && ratio !== activeRatio) {
+        return;
+      }
 
-  for (const ratio of ASPECT_RATIOS) {
-    if (!savedViews[ratio]) {
-      savedViews[ratio] = cloneSavedView(seedView, false);
-    }
-  }
+      const suffix = ASPECT_RATIO_FILE_SUFFIX[ratio];
+      const bgAsset = getAsset(viewPayload.background.imageAssetId);
+      const logoAsset = getAsset(viewPayload.logo.assetId);
+      const prevViewMedia = existingProject?.views?.[ratio]?.media;
+      const fallbackPrevBg =
+        prevViewMedia?.backgroundImage ??
+        (ratio === existingProject?.exportConfig.aspectRatio
+          ? existingProject?.media.backgroundImage
+          : undefined);
+      const fallbackPrevLogo =
+        prevViewMedia?.logoImage ??
+        (ratio === existingProject?.exportConfig.aspectRatio
+          ? existingProject?.media.logoImage
+          : undefined);
+
+      const [bgMeta, logoMeta] = await Promise.all([
+        persistMediaSlotAsync(
+          mediaDir,
+          `background_${suffix}`,
+          bgAsset,
+          fallbackPrevBg,
+          Boolean(bgAsset || viewPayload.background.imageAssetId)
+        ),
+        persistMediaSlotAsync(
+          mediaDir,
+          `logo_${suffix}`,
+          logoAsset,
+          fallbackPrevLogo,
+          Boolean(logoAsset || viewPayload.logo.assetId)
+        ),
+      ]);
+
+      partialSaved[ratio] = normalizeSavedView({
+        customized: viewPayload.customized,
+        background: viewPayload.background,
+        logo: viewPayload.logo,
+        style: viewPayload.style,
+        visualizer: viewPayload.visualizer,
+        media:
+          bgMeta || logoMeta
+            ? {
+                ...(bgMeta ? { backgroundImage: bgMeta } : {}),
+                ...(logoMeta ? { logoImage: logoMeta } : {}),
+              }
+            : undefined,
+      });
+    })
+  );
+
+  const savedViews = fillMissingAspectViews(
+    partialSaved,
+    activeRatio,
+    normalizeSavedView({ customized: false })
+  );
 
   const activeSavedView = savedViews[activeRatio];
   const now = new Date().toISOString();
@@ -357,8 +348,8 @@ export async function saveProject(
     },
   };
 
-  writeProjectJsonAtomic(projectDir, projectData);
-  cleanupOrphanedMediaFiles(
+  await writeJsonAtomicAsync(jsonPath, projectData);
+  await cleanupOrphanedMediaFilesAsync(
     mediaDir,
     collectProjectMediaFiles(existingProject),
     collectProjectMediaFiles(projectData)
@@ -375,14 +366,15 @@ async function mountProjectMedia(
   let mountedAudio: MediaAsset | null = null;
 
   if (projectData.media.audio) {
-    const p = path.join(mediaDir, projectData.media.audio.fileName);
-    if (existsSync(p)) {
+    const safeAudioPath = assertSafeChildPath(mediaDir, projectData.media.audio.fileName);
+    if (existsSync(safeAudioPath)) {
       const stored = await registerExistingFile({
-        filePath: p,
+        filePath: safeAudioPath,
         originalName: projectData.media.audio.originalName,
         mimeType: projectData.media.audio.mimeType,
         kind: "audio",
         existingInfo: projectData.media.audio,
+        deferSave: true,
       });
       mountedAudio = toPublicAsset(stored);
     }
@@ -393,6 +385,7 @@ async function mountProjectMedia(
     backgroundImage: projectData.media.backgroundImage,
     logoImage: projectData.media.logoImage,
   });
+  flushManifest();
 
   const activeAssets = viewAssets[projectData.exportConfig.aspectRatio];
 
@@ -409,10 +402,10 @@ export async function loadProject(id: string): Promise<LoadedProjectResponse> {
   const projectDir = getProjectDir(id);
   const jsonPath = path.join(projectDir, "project.json");
   if (!existsSync(jsonPath)) {
-    throw new Error("Project not found.");
+    throw notFound("Project not found.");
   }
 
-  const raw = JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<ProjectData>;
+  const raw = JSON.parse(await readFile(jsonPath, "utf8")) as Partial<ProjectData>;
   const projectData = normalizeLoadedProject(raw, id);
   return mountProjectMedia(projectDir, projectData);
 }
@@ -424,15 +417,15 @@ export async function duplicateProject(
   const srcDir = getProjectDir(id);
   const jsonPath = path.join(srcDir, "project.json");
   if (!existsSync(jsonPath)) {
-    throw new Error("Project not found.");
+    throw notFound("Project not found.");
   }
 
-  const raw = JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<ProjectData>;
+  const raw = JSON.parse(await readFile(jsonPath, "utf8")) as Partial<ProjectData>;
   const src = normalizeLoadedProject(raw, id);
 
   const newId = `proj_${randomUUID().slice(0, 12)}`;
   const destDir = getProjectDir(newId);
-  cpSync(srcDir, destDir, { recursive: true });
+  await cp(srcDir, destDir, { recursive: true });
 
   const now = new Date().toISOString();
   const cloned: ProjectData = {
@@ -442,13 +435,13 @@ export async function duplicateProject(
     createdAt: now,
     updatedAt: now,
   };
-  writeProjectJsonAtomic(destDir, cloned);
+  await writeJsonAtomicAsync(path.join(destDir, "project.json"), cloned);
   return mountProjectMedia(destDir, cloned);
 }
 
-export function deleteProject(id: string): boolean {
+export async function deleteProject(id: string): Promise<boolean> {
   const projectDir = getProjectDir(id);
   if (!existsSync(projectDir)) return false;
-  rmSync(projectDir, { recursive: true, force: true });
+  await removePathSafeAsync(projectDir);
   return true;
 }

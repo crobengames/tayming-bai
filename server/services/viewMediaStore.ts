@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { copyFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import type {
   AspectRatio,
@@ -16,21 +17,24 @@ import {
   normalizeLogoConfig,
 } from "../../src/shared/backgroundConfig.js";
 import { ASPECT_RATIOS } from "../../src/shared/aspectViews.js";
-import { registerExistingFile, toPublicAsset, type StoredAsset } from "./mediaStore.js";
+import {
+  assertSafeChildPath,
+  sanitizeFileExtension,
+} from "./fsAtomic.js";
+import {
+  flushManifest,
+  registerExistingFile,
+  toPublicAsset,
+  type StoredAsset,
+} from "./mediaStore.js";
 
-export function writeJsonAtomic(filePath: string, data: unknown): void {
-  const tmp = `${filePath}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-  renameSync(tmp, filePath);
-}
-
-export function persistMediaSlot(
+export async function persistMediaSlotAsync(
   mediaDir: string,
   slotPrefix: string,
   asset: StoredAsset | undefined,
   previousMeta: SavedMediaMeta | undefined,
   shouldKeep: boolean
-): SavedMediaMeta | undefined {
+): Promise<SavedMediaMeta | undefined> {
   if (!shouldKeep) {
     return undefined;
   }
@@ -39,13 +43,13 @@ export function persistMediaSlot(
     return previousMeta;
   }
 
-  const ext = path.extname(asset.originalName).replace(/[^a-zA-Z0-9.]/g, "") || ".bin";
+  const ext = sanitizeFileExtension(asset.originalName);
   const destFileName = `${slotPrefix}${ext}`;
-  const destPath = path.join(mediaDir, destFileName);
+  const destPath = assertSafeChildPath(mediaDir, destFileName);
 
   // If asset already points to this exact file on disk, reuse in place
   if (path.resolve(asset.filePath) !== path.resolve(destPath)) {
-    copyFileSync(asset.filePath, destPath);
+    await copyFile(asset.filePath, destPath);
   }
 
   return {
@@ -110,6 +114,28 @@ export function normalizeSavedView(
   };
 }
 
+/**
+ * Fills any missing aspect-ratio views by cloning from the best available seed view
+ * (active customized view -> first customized view -> active view -> fallback).
+ */
+export function fillMissingAspectViews(
+  partial: Partial<Record<AspectRatio, SavedProjectView>>,
+  activeRatio: AspectRatio,
+  fallbackView: SavedProjectView
+): Record<AspectRatio, SavedProjectView> {
+  const seedSource =
+    (partial[activeRatio]?.customized ? partial[activeRatio] : undefined) ??
+    ASPECT_RATIOS.map((r) => partial[r]).find((v) => v?.customized) ??
+    partial[activeRatio] ??
+    fallbackView;
+
+  const result = {} as Record<AspectRatio, SavedProjectView>;
+  for (const ratio of ASPECT_RATIOS) {
+    result[ratio] = partial[ratio] ?? cloneSavedView(seedSource, false);
+  }
+  return result;
+}
+
 export function collectViewsMediaFiles(
   views?: Partial<Record<AspectRatio, SavedProjectView>>
 ): Set<string> {
@@ -123,22 +149,26 @@ export function collectViewsMediaFiles(
   return files;
 }
 
-export function cleanupOrphanedMediaFiles(
+export async function cleanupOrphanedMediaFilesAsync(
   mediaDir: string,
   prevFiles: ReadonlySet<string>,
   nextFiles: ReadonlySet<string>
-): void {
+): Promise<void> {
+  const deletions: Promise<void>[] = [];
   for (const oldFile of prevFiles) {
-    if (!nextFiles.has(oldFile)) {
-      const oldPath = path.join(mediaDir, oldFile);
-      if (existsSync(oldPath)) {
-        try {
-          unlinkSync(oldPath);
-        } catch {
-          // Ignore cleanup errors
-        }
-      }
+    if (nextFiles.has(oldFile)) continue;
+    let oldPath: string;
+    try {
+      oldPath = assertSafeChildPath(mediaDir, oldFile);
+    } catch {
+      continue;
     }
+    if (existsSync(oldPath)) {
+      deletions.push(unlink(oldPath).catch(() => {}));
+    }
+  }
+  if (deletions.length > 0) {
+    await Promise.all(deletions);
   }
 }
 
@@ -151,51 +181,59 @@ export async function mountViewsMedia(
     logoImage?: SavedMediaMeta;
   }
 ): Promise<Record<AspectRatio, LoadedProjectViewAssets>> {
-  const mountedCache = new Map<string, MediaAsset>();
+  const mountedPromises = new Map<string, Promise<MediaAsset | null>>();
 
-  const mountMeta = async (
+  const mountMeta = (
     meta: SavedMediaMeta | undefined,
     kind: "image" | "logo"
   ): Promise<MediaAsset | null> => {
-    if (!meta) return null;
+    if (!meta) return Promise.resolve(null);
     const cacheKey = `${kind}:${meta.fileName}`;
-    const cached = mountedCache.get(cacheKey);
-    if (cached) return cached;
+    const existing = mountedPromises.get(cacheKey);
+    if (existing) return existing;
 
-    const p = path.join(mediaDir, meta.fileName);
-    if (!existsSync(p)) return null;
+    const promise = (async () => {
+      const safePath = assertSafeChildPath(mediaDir, meta.fileName);
+      if (!existsSync(safePath)) return null;
 
-    const stored = await registerExistingFile({
-      filePath: p,
-      originalName: meta.originalName,
-      mimeType: meta.mimeType,
-      kind,
-      existingInfo: meta,
-    });
-    const pub = toPublicAsset(stored);
-    mountedCache.set(cacheKey, pub);
-    return pub;
+      const stored = await registerExistingFile({
+        filePath: safePath,
+        originalName: meta.originalName,
+        mimeType: meta.mimeType,
+        kind,
+        existingInfo: meta,
+        deferSave: true,
+      });
+      return toPublicAsset(stored);
+    })();
+
+    mountedPromises.set(cacheKey, promise);
+    return promise;
   };
 
   const viewAssets = {} as Record<AspectRatio, LoadedProjectViewAssets>;
-  for (const ratio of ASPECT_RATIOS) {
-    const v = views[ratio];
-    const bgMeta =
-      v?.media?.backgroundImage ??
-      (fallbackActive && ratio === fallbackActive.activeRatio
-        ? fallbackActive.backgroundImage
-        : undefined);
-    const logoMeta =
-      v?.media?.logoImage ??
-      (fallbackActive && ratio === fallbackActive.activeRatio
-        ? fallbackActive.logoImage
-        : undefined);
+  await Promise.all(
+    ASPECT_RATIOS.map(async (ratio) => {
+      const v = views[ratio];
+      const bgMeta =
+        v?.media?.backgroundImage ??
+        (fallbackActive && ratio === fallbackActive.activeRatio
+          ? fallbackActive.backgroundImage
+          : undefined);
+      const logoMeta =
+        v?.media?.logoImage ??
+        (fallbackActive && ratio === fallbackActive.activeRatio
+          ? fallbackActive.logoImage
+          : undefined);
 
-    viewAssets[ratio] = {
-      bgAsset: await mountMeta(bgMeta, "image"),
-      logoAsset: await mountMeta(logoMeta, "logo"),
-    };
-  }
+      const [bgAsset, logoAsset] = await Promise.all([
+        mountMeta(bgMeta, "image"),
+        mountMeta(logoMeta, "logo"),
+      ]);
+      viewAssets[ratio] = { bgAsset, logoAsset };
+    })
+  );
 
+  flushManifest();
   return viewAssets;
 }

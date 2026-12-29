@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { copyFile, mkdir, rename, rm } from "node:fs/promises";
+import { existsSync, rmSync } from "node:fs";
+import { copyFile, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   getCurrentYearString,
@@ -23,9 +23,12 @@ import {
 } from "../../src/shared/backgroundConfig.js";
 import { parseHexRgb, toFfmpegHexColor } from "../../src/shared/colorUtils.js";
 import {
+  clipCuesToRange,
   getOutputDimensions,
   resolveExportFadeConfig,
   resolveExportTrimRange,
+  type ExportTrimRange,
+  type ResolvedExportFadeConfig,
 } from "../../src/shared/exportTiming.js";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
@@ -37,9 +40,11 @@ import {
   buildBackgroundFilterGraph,
   generateVignettePgmBuffer,
 } from "./backgroundFilters.js";
+import { removePathSafeAsync, retryFsOp, TRANSIENT_FS_CODES } from "./fsAtomic.js";
 import type { StoredAsset } from "./mediaStore.js";
 
 const TMP_JOBS_DIR = path.resolve(process.cwd(), "server", "tmp", "jobs");
+const JOB_RETENTION_MS = 30 * 60_000; // 30 minutes after completion/error/cancel
 
 export interface ExportJobParams {
   audio: StoredAsset;
@@ -74,7 +79,43 @@ export function getExportJob(id: string): ExportJob | undefined {
   return jobs.get(id);
 }
 
-function interpolateStops(stops: Array<[number, number, number]>, t: number): [number, number, number] {
+function scheduleJobEviction(job: ExportJob): void {
+  setTimeout(() => {
+    const current = jobs.get(job.id);
+    if (!current || current !== job || current.status === "running") return;
+    jobs.delete(job.id);
+    current.process = undefined;
+    current.emitter.removeAllListeners();
+    if (!current.savedPath) {
+      void cleanupJobDirAsync(current.jobDir);
+    }
+  }, JOB_RETENTION_MS).unref();
+}
+
+/**
+ * Startup sweep removing abandoned FFmpeg job directories left behind by crashes/restarts.
+ */
+export async function sweepOrphanedJobDirs(): Promise<number> {
+  if (!existsSync(TMP_JOBS_DIR)) return 0;
+  let swept = 0;
+  try {
+    const entries = await readdir(TMP_JOBS_DIR, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (jobs.has(entry.name)) continue;
+      await removePathSafeAsync(path.join(TMP_JOBS_DIR, entry.name)).catch(() => {});
+      swept++;
+    }
+  } catch {
+    // Ignore sweep errors
+  }
+  return swept;
+}
+
+function interpolateStops(
+  stops: Array<[number, number, number]>,
+  t: number
+): [number, number, number] {
   if (stops.length === 0) return [255, 255, 255];
   if (stops.length === 1) return stops[0];
 
@@ -121,19 +162,21 @@ export function generateGradientPpmBuffer(
   const spanLen = Math.max(1, spanEnd - spanStart);
 
   if (direction === "vertical") {
+    const rowBytes = safeW * 3;
+    const rowBuf = Buffer.allocUnsafe(rowBytes);
+    const triplet = Buffer.allocUnsafe(3);
     for (let y = 0; y < safeH; y++) {
       const t = (y - spanStart) / spanLen;
       const [r, g, b] = interpolateStops(stops, t);
-      const rowOffset = y * safeW * 3;
-      for (let x = 0; x < safeW; x++) {
-        const p = rowOffset + x * 3;
-        pixels[p] = r;
-        pixels[p + 1] = g;
-        pixels[p + 2] = b;
-      }
+      triplet[0] = r;
+      triplet[1] = g;
+      triplet[2] = b;
+      rowBuf.fill(triplet);
+      rowBuf.copy(pixels, y * rowBytes);
     }
   } else {
-    const firstRow = Buffer.allocUnsafe(safeW * 3);
+    const rowBytes = safeW * 3;
+    const firstRow = Buffer.allocUnsafe(rowBytes);
     for (let x = 0; x < safeW; x++) {
       const t = (x - spanStart) / spanLen;
       const [r, g, b] = interpolateStops(stops, t);
@@ -143,7 +186,7 @@ export function generateGradientPpmBuffer(
       firstRow[p + 2] = b;
     }
     for (let y = 0; y < safeH; y++) {
-      firstRow.copy(pixels, y * safeW * 3);
+      firstRow.copy(pixels, y * rowBytes);
     }
   }
 
@@ -162,10 +205,7 @@ export function getLyricsGradientSpan(
     const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
     const anchorY = Math.round(height * style.y);
     const lines = Math.max(1, maxActiveLines);
-    const halfH = Math.max(
-      8,
-      Math.round(activeFontSize * ACTIVE_LINE_HEIGHT_MULT * lines * 0.5)
-    );
+    const halfH = Math.max(8, Math.round(activeFontSize * ACTIVE_LINE_HEIGHT_MULT * lines * 0.5));
     return {
       start: Math.max(0, anchorY - halfH),
       end: Math.min(height - 1, anchorY + halfH),
@@ -215,29 +255,6 @@ export function resolveExportTargetPath(params: {
   };
 }
 
-const TRANSIENT_FS_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function retryFsOp<T>(op: () => Promise<T>, maxAttempts = 8): Promise<T> {
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await op();
-    } catch (err) {
-      lastErr = err;
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (!code || !TRANSIENT_FS_CODES.has(code) || attempt === maxAttempts) {
-        throw err;
-      }
-      await delay(Math.min(1500, 150 * attempt));
-    }
-  }
-  throw lastErr;
-}
-
 /**
  * Moves or copies the completed MP4 to destinationPath without blocking Node's event loop,
  * retrying transient Windows EPERM/EBUSY locks (e.g. Explorer or antivirus scans).
@@ -255,12 +272,8 @@ export async function saveExportFileAtomically(
     return;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
-    if (code !== "EXDEV") {
-      // Fall through to temp-copy path if rename failed on an existing locked target,
-      // otherwise rethrow non-cross-device errors after attempting fallback only for EXDEV
-      if (!code || !TRANSIENT_FS_CODES.has(code)) {
-        throw err;
-      }
+    if (code !== "EXDEV" && (!code || !TRANSIENT_FS_CODES.has(code))) {
+      throw err;
     }
   }
 
@@ -289,8 +302,14 @@ export function getVisualizerPixelSize(
   videoHeight: number,
   visualizer: VisualizerConfig
 ): { vw: number; vh: number } {
-  const vw = Math.min(videoWidth, roundEven(videoWidth * Math.max(0.15, Math.min(1, visualizer.widthPct)), 64));
-  const vh = Math.min(videoHeight, roundEven(videoHeight * Math.max(0.04, Math.min(0.4, visualizer.heightPct)), 24));
+  const vw = Math.min(
+    videoWidth,
+    roundEven(videoWidth * Math.max(0.15, Math.min(1, visualizer.widthPct)), 64)
+  );
+  const vh = Math.min(
+    videoHeight,
+    roundEven(videoHeight * Math.max(0.04, Math.min(0.4, visualizer.heightPct)), 24)
+  );
   return { vw, vh };
 }
 
@@ -298,6 +317,259 @@ export interface FilterGraphResult {
   args: string[];
   filterComplex: string;
   outputLabel: string;
+}
+
+class InputRegistry {
+  readonly args: string[] = ["-y"];
+  private nextIndex = 0;
+
+  add(filePath: string): number {
+    const idx = this.nextIndex++;
+    this.args.push("-i", filePath);
+    return idx;
+  }
+
+  addIf(condition: boolean, filePath: string | undefined): number {
+    if (!condition || !filePath) return -1;
+    return this.add(filePath);
+  }
+}
+
+function appendLogoAndLoopFilters(params: {
+  filters: string[];
+  currentLabel: string;
+  hasLogo: boolean;
+  logoInputIdx: number;
+  logo: LogoConfig;
+  isStaticSingleFrame: boolean;
+  width: number;
+  fps: number;
+  safeDuration: number;
+}): string {
+  const {
+    filters,
+    currentLabel,
+    hasLogo,
+    logoInputIdx,
+    logo,
+    isStaticSingleFrame,
+    width,
+    fps,
+    safeDuration,
+  } = params;
+
+  if (hasLogo) {
+    const logoWidth = Math.max(24, Math.round(width * Math.max(0.03, Math.min(0.6, logo.widthPct))));
+    const opacity = Math.max(0.05, Math.min(1, logo.opacity)).toFixed(3);
+    const xPct = Math.max(LOGO_POS_MIN, Math.min(LOGO_POS_MAX, logo.x)).toFixed(4);
+    const yPct = Math.max(LOGO_POS_MIN, Math.min(LOGO_POS_MAX, logo.y)).toFixed(4);
+
+    filters.push(
+      `[${logoInputIdx}:v]scale=${logoWidth}:-1,format=rgba,colorchannelmixer=aa=${opacity}[logo]`,
+      `[${currentLabel}][logo]overlay=x=W*(${xPct})-w/2:y=H*(${yPct})-h/2:shortest=1,format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[withlogo]`
+    );
+    return "withlogo";
+  }
+
+  if (isStaticSingleFrame) {
+    filters.push(
+      `[${currentLabel}]format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[bgloop]`
+    );
+    return "bgloop";
+  }
+
+  return currentLabel;
+}
+
+function appendAudioFilterStage(params: {
+  filters: string[];
+  trimRange: ExportTrimRange;
+  fadeConfig: ResolvedExportFadeConfig;
+  safeDuration: number;
+  hasVisualizer: boolean;
+}): { audioMapArg: string; vizAudioInput: string } {
+  const { filters, trimRange, fadeConfig, safeDuration, hasVisualizer } = params;
+  if (!trimRange.isTrimmed && !fadeConfig.fadeAudio) {
+    return { audioMapArg: "0:a:0", vizAudioInput: "0:a:0" };
+  }
+
+  const audioChain: string[] = [];
+  if (trimRange.isTrimmed) {
+    audioChain.push(
+      `atrim=start=${trimRange.startSec.toFixed(3)}:end=${trimRange.endSec.toFixed(3)}`,
+      "asetpts=PTS-STARTPTS"
+    );
+  }
+  if (fadeConfig.fadeAudio) {
+    if (fadeConfig.fadeInSec > 0) {
+      audioChain.push(`afade=t=in:st=0:d=${fadeConfig.fadeInSec.toFixed(3)}`);
+    }
+    if (fadeConfig.fadeOutSec > 0) {
+      const fadeOutStart = Math.max(0, safeDuration - fadeConfig.fadeOutSec);
+      audioChain.push(
+        `afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeConfig.fadeOutSec.toFixed(3)}`
+      );
+    }
+  }
+
+  if (hasVisualizer) {
+    filters.push(`[0:a:0]${audioChain.join(",")},asplit=2[aout][aviz]`);
+    return { audioMapArg: "[aout]", vizAudioInput: "aviz" };
+  }
+
+  filters.push(`[0:a:0]${audioChain.join(",")}[aout]`);
+  return { audioMapArg: "[aout]", vizAudioInput: "0:a:0" };
+}
+
+function appendVisualizerStage(params: {
+  filters: string[];
+  currentLabel: string;
+  visualizer: VisualizerConfig;
+  vizAudioInput: string;
+  useVizGradient: boolean;
+  vizGradInputIdx: number;
+  width: number;
+  height: number;
+  fps: number;
+  safeDuration: number;
+}): string {
+  const {
+    filters,
+    currentLabel,
+    visualizer,
+    vizAudioInput,
+    useVizGradient,
+    vizGradInputIdx,
+    width,
+    height,
+    fps,
+    safeDuration,
+  } = params;
+
+  const { vw, vh } = getVisualizerPixelSize(width, height, visualizer);
+  const vizOpacity = Math.max(0.05, Math.min(1, visualizer.opacity)).toFixed(3);
+  const vxPct = Math.max(0, Math.min(1, visualizer.x)).toFixed(4);
+  const vyPct = Math.max(0, Math.min(1, visualizer.y)).toFixed(4);
+
+  if (visualizer.style === "wave") {
+    filters.push(
+      `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
+    );
+  } else if (visualizer.style === "line") {
+    filters.push(
+      `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
+    );
+  } else {
+    filters.push(
+      `[${vizAudioInput}]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizraw]`
+    );
+  }
+
+  // Pad mask from t=0 with black (transparent alpha) so alphamerge never leaks a solid
+  // gradient bar before showwaves/showfreqs emits its first audio-primed frame (or after EOF).
+  filters.push(
+    `color=c=0x000000:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=gray[vizblack]`,
+    `[vizblack][vizraw]overlay=0:0:eof_action=pass,format=gray[vizmask]`
+  );
+
+  if (useVizGradient) {
+    filters.push(
+      `[${vizGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[vizfill]`
+    );
+  } else {
+    const vizHex = toFfmpegHexColor(visualizer.color);
+    filters.push(
+      `color=c=${vizHex}:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=rgba[vizfill]`
+    );
+  }
+
+  filters.push(
+    `[vizfill][vizmask]alphamerge,colorchannelmixer=aa=${vizOpacity}[viz]`,
+    `[${currentLabel}][viz]overlay=x=W*${vxPct}-w/2:y=H*${vyPct}-h/2:shortest=1[withviz]`
+  );
+  return "withviz";
+}
+
+function appendLyricsStage(params: {
+  filters: string[];
+  currentLabel: string;
+  assFileName?: string;
+  useLyricsGradient: boolean;
+  lyricsGradientMaskAssFileName?: string;
+  lyricGradInputIdx: number;
+  width: number;
+  height: number;
+  fps: number;
+  safeDuration: number;
+}): string {
+  const {
+    filters,
+    currentLabel,
+    assFileName,
+    useLyricsGradient,
+    lyricsGradientMaskAssFileName,
+    lyricGradInputIdx,
+    width,
+    height,
+    fps,
+    safeDuration,
+  } = params;
+
+  if (!assFileName) {
+    return `[${currentLabel}]`;
+  }
+
+  if (useLyricsGradient && lyricsGradientMaskAssFileName) {
+    filters.push(
+      `[${currentLabel}]ass=${assFileName}[lyricbase]`,
+      `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${lyricsGradientMaskAssFileName},format=gray[lyricmask]`,
+      `[${lyricGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[lyricgrad]`,
+      `[lyricgrad][lyricmask]alphamerge[lyricfill]`,
+      `[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]`
+    );
+  } else {
+    filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
+  }
+
+  return "[vout]";
+}
+
+function appendVideoFadeStage(params: {
+  filters: string[];
+  outputLabel: string;
+  fadeConfig: ResolvedExportFadeConfig;
+  safeDuration: number;
+}): string {
+  const { filters, outputLabel, fadeConfig, safeDuration } = params;
+  if (!fadeConfig.fadeVideo) return outputLabel;
+
+  const videoFades: string[] = [];
+  if (fadeConfig.fadeInSec > 0) {
+    videoFades.push(`fade=t=in:st=0:d=${fadeConfig.fadeInSec.toFixed(3)}`);
+  }
+  if (fadeConfig.fadeOutSec > 0) {
+    const fadeOutStart = Math.max(0, safeDuration - fadeConfig.fadeOutSec);
+    videoFades.push(`fade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeConfig.fadeOutSec.toFixed(3)}`);
+  }
+  if (videoFades.length === 0) return outputLabel;
+
+  filters.push(`${outputLabel}${videoFades.join(",")}[vfaded]`);
+  return "[vfaded]";
+}
+
+function buildMetadataArgs(exportConfig: ExportConfig): string[] {
+  const metadataArgs: string[] = ["-map_metadata", "-1"];
+  const cleanArtist = typeof exportConfig.artist === "string" ? exportConfig.artist.trim() : "";
+  const cleanTitle =
+    typeof exportConfig.title === "string"
+      ? exportConfig.title.trim()
+      : stripMp4Extension(exportConfig.outputName);
+  const cleanYear =
+    typeof exportConfig.year === "string" ? exportConfig.year.trim() : getCurrentYearString();
+  if (cleanArtist) metadataArgs.push("-metadata", `artist=${cleanArtist}`);
+  if (cleanTitle) metadataArgs.push("-metadata", `title=${cleanTitle}`);
+  if (cleanYear) metadataArgs.push("-metadata", `date=${cleanYear}`);
+  return metadataArgs;
 }
 
 /**
@@ -321,6 +593,7 @@ export function buildFfmpegArgs(params: {
   logo: LogoConfig;
   visualizer?: VisualizerConfig;
   exportConfig: ExportConfig;
+  precomputedTrimRange?: ExportTrimRange;
 }): FilterGraphResult {
   const {
     audioPath,
@@ -339,18 +612,24 @@ export function buildFfmpegArgs(params: {
     logo,
     visualizer,
     exportConfig,
+    precomputedTrimRange,
   } = params;
 
   const normalizedBg = normalizeBackgroundConfig(background);
   const { width, height } = getOutputDimensions(exportConfig.resolution, exportConfig.aspectRatio);
   const fps = exportConfig.fps || 30;
   const fullDurationSec = Math.max(0.5, durationSec);
-  const trimRange = resolveExportTrimRange({
-    trimStartSec: exportConfig.trimStartSec,
-    trimEndSec: exportConfig.trimEndSec,
-    totalDurationSec: fullDurationSec,
-  });
-  const safeDuration = Math.max(0.5, trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec);
+  const trimRange =
+    precomputedTrimRange ??
+    resolveExportTrimRange({
+      trimStartSec: exportConfig.trimStartSec,
+      trimEndSec: exportConfig.trimEndSec,
+      totalDurationSec: fullDurationSec,
+    });
+  const safeDuration = Math.max(
+    0.5,
+    trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec
+  );
   const fadeConfig = resolveExportFadeConfig({
     exportConfig,
     trimRange: {
@@ -377,37 +656,15 @@ export function buildFfmpegArgs(params: {
   const useLyricsGradient =
     hasLyrics && Boolean(lyricsGradientFileName && lyricsGradientMaskAssFileName);
 
-  const inputArgs: string[] = ["-y", "-i", audioPath];
-  let nextInputIdx = 1;
-  let bgInputIdx = -1;
-  let vignetteMaskInputIdx = -1;
-  let logoInputIdx = -1;
-  let vizGradInputIdx = -1;
-  let lyricGradInputIdx = -1;
+  const inputs = new InputRegistry();
+  inputs.add(audioPath); // input 0 is always audio
+  const bgInputIdx = inputs.addIf(hasBgImage, backgroundImagePath);
+  const vignetteMaskInputIdx = inputs.addIf(useVignetteMask, vignetteMaskFileName);
+  const logoInputIdx = inputs.addIf(hasLogo, logoImagePath);
+  const vizGradInputIdx = inputs.addIf(useVizGradient, visualizerGradientFileName);
+  const lyricGradInputIdx = inputs.addIf(useLyricsGradient, lyricsGradientFileName);
 
   const isStaticSingleFrame = hasBgImage || hasLogo;
-
-  if (hasBgImage && backgroundImagePath) {
-    bgInputIdx = nextInputIdx++;
-    inputArgs.push("-i", backgroundImagePath);
-  }
-  if (useVignetteMask && vignetteMaskFileName) {
-    vignetteMaskInputIdx = nextInputIdx++;
-    inputArgs.push("-i", vignetteMaskFileName);
-  }
-  if (hasLogo && logoImagePath) {
-    logoInputIdx = nextInputIdx++;
-    inputArgs.push("-i", logoImagePath);
-  }
-  if (useVizGradient && visualizerGradientFileName) {
-    vizGradInputIdx = nextInputIdx++;
-    inputArgs.push("-i", visualizerGradientFileName);
-  }
-  if (useLyricsGradient && lyricsGradientFileName) {
-    lyricGradInputIdx = nextInputIdx++;
-    inputArgs.push("-i", lyricsGradientFileName);
-  }
-
   const filters: string[] = [];
 
   // 1 & 2. Background layer, transform, image effects, and dim/vignette overlay
@@ -427,154 +684,71 @@ export function buildFfmpegArgs(params: {
   filters.push(...bgGraph.filters);
   let currentLabel = bgGraph.outputLabel;
 
-  // 3. Optional logo overlay (composited once on the static frame before looping to fps)
-  if (hasLogo) {
-    const logoWidth = Math.max(24, Math.round(width * Math.max(0.03, Math.min(0.6, logo.widthPct))));
-    const opacity = Math.max(0.05, Math.min(1, logo.opacity)).toFixed(3);
-    const xPct = Math.max(LOGO_POS_MIN, Math.min(LOGO_POS_MAX, logo.x)).toFixed(4);
-    const yPct = Math.max(LOGO_POS_MIN, Math.min(LOGO_POS_MAX, logo.y)).toFixed(4);
+  // 3. Optional logo overlay & static-frame loop
+  currentLabel = appendLogoAndLoopFilters({
+    filters,
+    currentLabel,
+    hasLogo,
+    logoInputIdx,
+    logo,
+    isStaticSingleFrame,
+    width,
+    fps,
+    safeDuration,
+  });
 
-    filters.push(
-      `[${logoInputIdx}:v]scale=${logoWidth}:-1,format=rgba,colorchannelmixer=aa=${opacity}[logo]`,
-      `[${currentLabel}][logo]overlay=x=W*(${xPct})-w/2:y=H*(${yPct})-h/2:shortest=1,format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[withlogo]`
-    );
-    currentLabel = "withlogo";
-  } else if (isStaticSingleFrame) {
-    filters.push(
-      `[${currentLabel}]format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[bgloop]`
-    );
-    currentLabel = "bgloop";
-  }
-
-  // 3.5 Optional sample-accurate audio trim & independent audio fade-in/out (full or trimmed)
-  let audioMapArg = "0:a:0";
-  let vizAudioInput = "0:a:0";
-  if (trimRange.isTrimmed || fadeConfig.fadeAudio) {
-    const audioChain: string[] = [];
-    if (trimRange.isTrimmed) {
-      audioChain.push(
-        `atrim=start=${trimRange.startSec.toFixed(3)}:end=${trimRange.endSec.toFixed(3)}`,
-        "asetpts=PTS-STARTPTS"
-      );
-    }
-    if (fadeConfig.fadeAudio) {
-      if (fadeConfig.fadeInSec > 0) {
-        audioChain.push(`afade=t=in:st=0:d=${fadeConfig.fadeInSec.toFixed(3)}`);
-      }
-      if (fadeConfig.fadeOutSec > 0) {
-        const fadeOutStart = Math.max(0, safeDuration - fadeConfig.fadeOutSec);
-        audioChain.push(
-          `afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeConfig.fadeOutSec.toFixed(3)}`
-        );
-      }
-    }
-    if (hasVisualizer) {
-      filters.push(`[0:a:0]${audioChain.join(",")},asplit=2[aout][aviz]`);
-      vizAudioInput = "aviz";
-    } else {
-      filters.push(`[0:a:0]${audioChain.join(",")}[aout]`);
-    }
-    audioMapArg = "[aout]";
-  }
+  // 3.5 Optional sample-accurate audio trim & independent audio fade-in/out
+  const { audioMapArg, vizAudioInput } = appendAudioFilterStage({
+    filters,
+    trimRange,
+    fadeConfig,
+    safeDuration,
+    hasVisualizer,
+  });
 
   // 4. Optional Audio Visualizer (underneath lyrics so text stays crisp on top)
   if (hasVisualizer && visualizer) {
-    const { vw, vh } = getVisualizerPixelSize(width, height, visualizer);
-    const vizOpacity = Math.max(0.05, Math.min(1, visualizer.opacity)).toFixed(3);
-    const vxPct = Math.max(0, Math.min(1, visualizer.x)).toFixed(4);
-    const vyPct = Math.max(0, Math.min(1, visualizer.y)).toFixed(4);
-
-    if (visualizer.style === "wave") {
-      filters.push(
-        `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=cline:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
-      );
-    } else if (visualizer.style === "line") {
-      filters.push(
-        `[${vizAudioInput}]showwaves=s=${vw}x${vh}:mode=p2p:rate=${fps}:colors=0xFFFFFF:scale=sqrt,format=gray[vizraw]`
-      );
-    } else {
-      filters.push(
-        `[${vizAudioInput}]aresample=16000,showfreqs=s=${vw}x${vh}:rate=${fps}:mode=bar:ascale=cbrt:fscale=log:colors=0xFFFFFF:win_size=1024,format=gray[vizraw]`
-      );
-    }
-
-    // Pad mask from t=0 with black (transparent alpha) so alphamerge never leaks a solid
-    // gradient bar before showwaves/showfreqs emits its first audio-primed frame (or after EOF).
-    filters.push(
-      `color=c=0x000000:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=gray[vizblack]`,
-      `[vizblack][vizraw]overlay=0:0:eof_action=pass,format=gray[vizmask]`
-    );
-
-    if (useVizGradient) {
-      filters.push(
-        `[${vizGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[vizfill]`
-      );
-    } else {
-      const vizHex = toFfmpegHexColor(visualizer.color);
-      filters.push(`color=c=${vizHex}:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=rgba[vizfill]`);
-    }
-
-    filters.push(
-      `[vizfill][vizmask]alphamerge,colorchannelmixer=aa=${vizOpacity}[viz]`,
-      `[${currentLabel}][viz]overlay=x=W*${vxPct}-w/2:y=H*${vyPct}-h/2:shortest=1[withviz]`
-    );
-    currentLabel = "withviz";
+    currentLabel = appendVisualizerStage({
+      filters,
+      currentLabel,
+      visualizer,
+      vizAudioInput,
+      useVizGradient,
+      vizGradInputIdx,
+      width,
+      height,
+      fps,
+      safeDuration,
+    });
   }
 
   // 5. Optional lyrics subtitle burn-in via relative ASS filename(s) inside job cwd
-  let outputLabel = `[${currentLabel}]`;
-  if (hasLyrics && assFileName) {
-    if (useLyricsGradient && lyricsGradientMaskAssFileName) {
-      filters.push(
-        `[${currentLabel}]ass=${assFileName}[lyricbase]`,
-        `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${lyricsGradientMaskAssFileName},format=gray[lyricmask]`,
-        `[${lyricGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[lyricgrad]`,
-        `[lyricgrad][lyricmask]alphamerge[lyricfill]`,
-        `[lyricbase][lyricfill]overlay=0:0:shortest=1[vout]`
-      );
-    } else {
-      filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
-    }
-    outputLabel = "[vout]";
-  }
+  let outputLabel = appendLyricsStage({
+    filters,
+    currentLabel,
+    assFileName,
+    useLyricsGradient,
+    lyricsGradientMaskAssFileName,
+    lyricGradInputIdx,
+    width,
+    height,
+    fps,
+    safeDuration,
+  });
 
   // 5.5 Optional Video Fade In / Fade Out from/to black (when fadeMode === "audio-video")
-  if (fadeConfig.fadeVideo) {
-    const videoFades: string[] = [];
-    if (fadeConfig.fadeInSec > 0) {
-      videoFades.push(`fade=t=in:st=0:d=${fadeConfig.fadeInSec.toFixed(3)}`);
-    }
-    if (fadeConfig.fadeOutSec > 0) {
-      const fadeOutStart = Math.max(0, safeDuration - fadeConfig.fadeOutSec);
-      videoFades.push(`fade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeConfig.fadeOutSec.toFixed(3)}`);
-    }
-    if (videoFades.length > 0) {
-      filters.push(`${outputLabel}${videoFades.join(",")}[vfaded]`);
-      outputLabel = "[vfaded]";
-    }
-  }
-  const filterComplex = filters.join(";");
+  outputLabel = appendVideoFadeStage({
+    filters,
+    outputLabel,
+    fadeConfig,
+    safeDuration,
+  });
 
-  const metadataArgs: string[] = ["-map_metadata", "-1"];
-  const cleanArtist = typeof exportConfig.artist === "string" ? exportConfig.artist.trim() : "";
-  const cleanTitle =
-    typeof exportConfig.title === "string"
-      ? exportConfig.title.trim()
-      : stripMp4Extension(exportConfig.outputName);
-  const cleanYear =
-    typeof exportConfig.year === "string" ? exportConfig.year.trim() : getCurrentYearString();
-  if (cleanArtist) {
-    metadataArgs.push("-metadata", `artist=${cleanArtist}`);
-  }
-  if (cleanTitle) {
-    metadataArgs.push("-metadata", `title=${cleanTitle}`);
-  }
-  if (cleanYear) {
-    metadataArgs.push("-metadata", `date=${cleanYear}`);
-  }
+  const filterComplex = filters.join(";");
+  const metadataArgs = buildMetadataArgs(exportConfig);
 
   const args = [
-    ...inputArgs,
+    ...inputs.args,
     "-filter_complex",
     filterComplex,
     "-map",
@@ -608,10 +782,10 @@ export function buildFfmpegArgs(params: {
   return { args, filterComplex, outputLabel };
 }
 
-export function startExportJob(params: ExportJobParams): ExportJob {
+export async function startExportJob(params: ExportJobParams): Promise<ExportJob> {
   const id = randomUUID();
   const jobDir = path.join(TMP_JOBS_DIR, id);
-  mkdirSync(jobDir, { recursive: true });
+  await mkdir(jobDir, { recursive: true });
 
   const { width, height } = getOutputDimensions(
     params.exportConfig.resolution,
@@ -641,6 +815,9 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     : undefined;
   const outputFileName = "output.mp4";
   const outputPath = path.join(jobDir, outputFileName);
+
+  const pendingWrites: Promise<void>[] = [];
+
   if (lyricsEnabled && assFileName) {
     const assContent = generateAssSubtitle({
       cues: params.cues,
@@ -654,7 +831,7 @@ export function startExportJob(params: ExportJobParams): ExportJob {
         : {}),
       renderPass: useLyricsGradient ? "gradient-base" : "full",
     });
-    writeFileSync(path.join(jobDir, assFileName), assContent, "utf8");
+    pendingWrites.push(writeFile(path.join(jobDir, assFileName), assContent, "utf8"));
   }
 
   let lyricsGradientMaskAssFileName: string | undefined;
@@ -673,7 +850,9 @@ export function startExportJob(params: ExportJobParams): ExportJob {
         : {}),
       renderPass: "gradient-mask",
     });
-    writeFileSync(path.join(jobDir, lyricsGradientMaskAssFileName), maskAssContent, "utf8");
+    pendingWrites.push(
+      writeFile(path.join(jobDir, lyricsGradientMaskAssFileName), maskAssContent, "utf8")
+    );
 
     lyricsGradientFileName = "lyrics_gradient.ppm";
     const maxChars = computeMaxCharsPerLine({
@@ -684,7 +863,10 @@ export function startExportJob(params: ExportJobParams): ExportJob {
       bold: params.style.bold,
       fontFamily: params.style.fontFamily,
     });
-    const maxActiveLines = params.cues.reduce(
+    const effectiveCues = trimRange.isTrimmed
+      ? clipCuesToRange(params.cues, trimRange.startSec, trimRange.endSec)
+      : params.cues;
+    const maxActiveLines = effectiveCues.reduce(
       (max, c) => Math.max(max, wrapLyricText(c.text, maxChars).length),
       1
     );
@@ -696,7 +878,7 @@ export function startExportJob(params: ExportJobParams): ExportJob {
       params.style.textGradientDirection || "horizontal",
       span
     );
-    writeFileSync(path.join(jobDir, lyricsGradientFileName), lyricPpm);
+    pendingWrites.push(writeFile(path.join(jobDir, lyricsGradientFileName), lyricPpm));
   }
 
   let visualizerGradientFileName: string | undefined;
@@ -713,7 +895,7 @@ export function startExportJob(params: ExportJobParams): ExportJob {
       params.visualizer.gradientColors,
       params.visualizer.gradientDirection
     );
-    writeFileSync(path.join(jobDir, visualizerGradientFileName), ppmBuf);
+    pendingWrites.push(writeFile(path.join(jobDir, visualizerGradientFileName), ppmBuf));
   }
 
   let vignetteMaskFileName: string | undefined;
@@ -732,8 +914,10 @@ export function startExportJob(params: ExportJobParams): ExportJob {
       normalizedBg.overlayOpacity,
       normalizedBg.vignetteSoftness
     );
-    writeFileSync(path.join(jobDir, vignetteMaskFileName), vigBuf);
+    pendingWrites.push(writeFile(path.join(jobDir, vignetteMaskFileName), vigBuf));
   }
+
+  await Promise.all(pendingWrites);
 
   const { args } = buildFfmpegArgs({
     audioPath: params.audio.filePath,
@@ -752,6 +936,7 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     logo: params.logo,
     visualizer: params.visualizer,
     exportConfig: params.exportConfig,
+    precomputedTrimRange: trimRange,
   });
 
   const job: ExportJob = {
@@ -805,23 +990,29 @@ export function startExportJob(params: ExportJobParams): ExportJob {
     job.status = "error";
     job.error = err.message;
     job.message = `FFmpeg failed to start: ${err.message}`;
+    job.process = undefined;
+    void cleanupJobDirAsync(jobDir);
     job.emitter.emit("progress", {
       status: job.status,
       progress: job.progress,
       message: job.message,
       error: job.error,
     });
+    scheduleJobEviction(job);
   });
 
   proc.on("close", (code) => {
     void (async () => {
+      job.process = undefined;
+
       if (job.status === "cancelled") {
-        cleanupJobDir(jobDir);
+        await cleanupJobDirAsync(jobDir);
         job.emitter.emit("progress", {
           status: "cancelled",
           progress: job.progress,
           message: "Export cancelled.",
         });
+        scheduleJobEviction(job);
         return;
       }
 
@@ -837,18 +1028,19 @@ export function startExportJob(params: ExportJobParams): ExportJob {
           try {
             await saveExportFileAtomically(outputPath, params.destinationPath);
             job.savedPath = params.destinationPath;
-            // Clean up temporary render artifacts promptly since final MP4 is safely on disk
             void cleanupJobDirAsync(jobDir);
           } catch (err) {
             job.status = "error";
             job.error = (err as Error).message || "Failed to write exported file to destination.";
             job.message = "Failed to save exported MP4.";
+            void cleanupJobDirAsync(jobDir);
             job.emitter.emit("progress", {
               status: "error",
               progress: job.progress,
               message: job.message,
               error: job.error,
             });
+            scheduleJobEviction(job);
             return;
           }
         }
@@ -862,16 +1054,19 @@ export function startExportJob(params: ExportJobParams): ExportJob {
           message: job.message,
           savedPath: job.savedPath,
         });
+        scheduleJobEviction(job);
       } else {
         job.status = "error";
         job.error = stderrTail.trim() || `FFmpeg exited with code ${code}`;
         job.message = "FFmpeg render failed.";
+        void cleanupJobDirAsync(jobDir);
         job.emitter.emit("progress", {
           status: "error",
           progress: job.progress,
           message: job.message,
           error: job.error,
         });
+        scheduleJobEviction(job);
       }
     })();
   });
@@ -902,11 +1097,9 @@ export function cleanupJobDir(jobDir: string): void {
   }
 }
 
-async function cleanupJobDirAsync(jobDir: string): Promise<void> {
+export async function cleanupJobDirAsync(jobDir: string): Promise<void> {
   try {
-    if (existsSync(jobDir)) {
-      await retryFsOp(() => rm(jobDir, { recursive: true, force: true }), 5);
-    }
+    await removePathSafeAsync(jobDir, 5);
   } catch {
     // Ignore cleanup errors
   }

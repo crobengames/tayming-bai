@@ -20,9 +20,44 @@ function escapePowerShellSingleQuoted(value: string): string {
   return value.replace(/'/g, "''");
 }
 
-function runPowerShellSta(script: string): Promise<{ code: number | null; stdout: string; stderr: string; error?: string }> {
+function escapeAppleScriptString(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/**
+ * Wraps a Windows Forms dialog snippet with a hidden TopMost owner form so modern
+ * Explorer dialogs always appear in the foreground.
+ */
+function buildWinFormsTopMostScript(dialogBodyLines: string[]): string {
+  return [
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "Add-Type -AssemblyName System.Windows.Forms",
+    "Add-Type -AssemblyName System.Drawing",
+    "[System.Windows.Forms.Application]::EnableVisualStyles()",
+    "$owner = New-Object System.Windows.Forms.Form",
+    "$owner.TopMost = $true",
+    "$owner.ShowInTaskbar = $false",
+    "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None",
+    "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
+    "$owner.Location = New-Object System.Drawing.Point(-32000, -32000)",
+    "$owner.Size = New-Object System.Drawing.Size(1, 1)",
+    "$owner.Show()",
+    "$owner.Activate()",
+    "try {",
+    ...dialogBodyLines,
+    "} finally {",
+    "  $owner.Close()",
+    "  $owner.Dispose()",
+    "}",
+  ].join("\n");
+}
+
+function runPowerShellSta(
+  script: string
+): Promise<{ code: number | null; stdout: string; stderr: string; error?: string }> {
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
   return new Promise((resolve) => {
-    const proc = spawn("powershell.exe", ["-NoProfile", "-STA", "-Command", script], {
+    const proc = spawn("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -42,7 +77,9 @@ function runPowerShellSta(script: string): Promise<{ code: number | null; stdout
   });
 }
 
-function runOsascript(script: string): Promise<{ code: number | null; stdout: string; error?: string }> {
+function runOsascript(
+  script: string
+): Promise<{ code: number | null; stdout: string; error?: string }> {
   return new Promise((resolve) => {
     const proc = spawn("osascript", ["-e", script], {
       stdio: ["ignore", "pipe", "pipe"],
@@ -65,10 +102,12 @@ function runOsascript(script: string): Promise<{ code: number | null; stdout: st
  * On Windows, uses AutoUpgradeEnabled OpenFileDialog (modern Explorer UI) with a topmost owner form
  * so the dialog always opens in the foreground instead of the legacy Win95 FolderBrowserDialog.
  */
-export async function pickFolderNative(options: {
-  initialDir?: string;
-  title?: string;
-} = {}): Promise<FolderPickResult> {
+export async function pickFolderNative(
+  options: {
+    initialDir?: string;
+    title?: string;
+  } = {}
+): Promise<FolderPickResult> {
   const startDir =
     options.initialDir && existsSync(options.initialDir)
       ? path.resolve(options.initialDir)
@@ -79,45 +118,30 @@ export async function pickFolderNative(options: {
     const escapedStart = escapePowerShellSingleQuoted(startDir);
     const escapedTitle = escapePowerShellSingleQuoted(title);
 
-    const psScript = [
-      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
-      "Add-Type -AssemblyName System.Windows.Forms;",
-      "Add-Type -AssemblyName System.Drawing;",
-      "[System.Windows.Forms.Application]::EnableVisualStyles();",
-      "$owner = New-Object System.Windows.Forms.Form;",
-      "$owner.TopMost = $true;",
-      "$owner.ShowInTaskbar = $false;",
-      "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;",
-      "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual;",
-      "$owner.Location = New-Object System.Drawing.Point(-32000, -32000);",
-      "$owner.Size = New-Object System.Drawing.Size(1, 1);",
-      "$owner.Show();",
-      "$owner.Activate();",
-      "$dialog = New-Object System.Windows.Forms.OpenFileDialog;",
-      "$dialog.AutoUpgradeEnabled = $true;",
-      `$dialog.Title = '${escapedTitle}';`,
-      `$dialog.InitialDirectory = '${escapedStart}';`,
-      "$dialog.ValidateNames = $false;",
-      "$dialog.CheckFileExists = $false;",
-      "$dialog.CheckPathExists = $true;",
-      "$dialog.DereferenceLinks = $true;",
-      "$dialog.RestoreDirectory = $true;",
-      "$dialog.FileName = 'Select Folder';",
-      "$dialog.Filter = 'Folders|*.this.directory';",
-      "$res = $dialog.ShowDialog($owner);",
-      "$owner.Close();",
-      "$owner.Dispose();",
-      "if ($res -eq [System.Windows.Forms.DialogResult]::OK) {",
-      "  $rawPath = $dialog.FileName;",
-      "  if ([System.IO.Directory]::Exists($rawPath)) {",
-      "    Write-Output $rawPath;",
-      "  } else {",
-      "    $selected = [System.IO.Path]::GetDirectoryName($rawPath);",
-      "    if ([string]::IsNullOrWhiteSpace($selected)) { $selected = $rawPath }",
-      "    Write-Output $selected;",
+    const psScript = buildWinFormsTopMostScript([
+      "  $dialog = New-Object System.Windows.Forms.OpenFileDialog",
+      "  $dialog.AutoUpgradeEnabled = $true",
+      `  $dialog.Title = '${escapedTitle}'`,
+      `  $dialog.InitialDirectory = '${escapedStart}'`,
+      "  $dialog.ValidateNames = $false",
+      "  $dialog.CheckFileExists = $false",
+      "  $dialog.CheckPathExists = $true",
+      "  $dialog.DereferenceLinks = $true",
+      "  $dialog.RestoreDirectory = $true",
+      "  $dialog.FileName = 'Select Folder'",
+      "  $dialog.Filter = 'Folders|*.this.directory'",
+      "  $res = $dialog.ShowDialog($owner)",
+      "  if ($res -eq [System.Windows.Forms.DialogResult]::OK) {",
+      "    $rawPath = $dialog.FileName",
+      "    if ([System.IO.Directory]::Exists($rawPath)) {",
+      "      Write-Output $rawPath",
+      "    } else {",
+      "      $selected = [System.IO.Path]::GetDirectoryName($rawPath)",
+      "      if ([string]::IsNullOrWhiteSpace($selected)) { $selected = $rawPath }",
+      "      Write-Output $selected",
+      "    }",
       "  }",
-      "}",
-    ].join(" ");
+    ]);
 
     const result = await runPowerShellSta(psScript);
     if (result.error) {
@@ -134,7 +158,7 @@ export async function pickFolderNative(options: {
   }
 
   if (process.platform === "darwin") {
-    const safeTitle = title.replace(/"/g, '\\"');
+    const safeTitle = escapeAppleScriptString(title);
     const result = await runOsascript(`POSIX path of (choose folder with prompt "${safeTitle}")`);
     if (result.error) {
       return { cancelled: true, supported: false, error: result.error };
@@ -157,13 +181,15 @@ export async function pickFolderNative(options: {
  * Opens the native modern OS Save File dialog (File Explorer Save As on Windows)
  * with built-in overwrite confirmation.
  */
-export async function pickSaveFileNative(options: {
-  initialDir?: string;
-  defaultFileName?: string;
-  title?: string;
-  filter?: string;
-  defaultExt?: string;
-} = {}): Promise<SaveFilePickResult> {
+export async function pickSaveFileNative(
+  options: {
+    initialDir?: string;
+    defaultFileName?: string;
+    title?: string;
+    filter?: string;
+    defaultExt?: string;
+  } = {}
+): Promise<SaveFilePickResult> {
   const startDir =
     options.initialDir && existsSync(options.initialDir)
       ? path.resolve(options.initialDir)
@@ -180,37 +206,22 @@ export async function pickSaveFileNative(options: {
     const escapedFilter = escapePowerShellSingleQuoted(filter);
     const escapedExt = escapePowerShellSingleQuoted(defaultExt);
 
-    const psScript = [
-      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
-      "Add-Type -AssemblyName System.Windows.Forms;",
-      "Add-Type -AssemblyName System.Drawing;",
-      "[System.Windows.Forms.Application]::EnableVisualStyles();",
-      "$owner = New-Object System.Windows.Forms.Form;",
-      "$owner.TopMost = $true;",
-      "$owner.ShowInTaskbar = $false;",
-      "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;",
-      "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual;",
-      "$owner.Location = New-Object System.Drawing.Point(-32000, -32000);",
-      "$owner.Size = New-Object System.Drawing.Size(1, 1);",
-      "$owner.Show();",
-      "$owner.Activate();",
-      "$dialog = New-Object System.Windows.Forms.SaveFileDialog;",
-      "$dialog.AutoUpgradeEnabled = $true;",
-      "$dialog.OverwritePrompt = $true;",
-      "$dialog.AddExtension = $true;",
-      "$dialog.RestoreDirectory = $true;",
-      `$dialog.Title = '${escapedTitle}';`,
-      `$dialog.InitialDirectory = '${escapedStart}';`,
-      `$dialog.FileName = '${escapedFile}';`,
-      `$dialog.Filter = '${escapedFilter}';`,
-      `$dialog.DefaultExt = '${escapedExt}';`,
-      "$res = $dialog.ShowDialog($owner);",
-      "$owner.Close();",
-      "$owner.Dispose();",
-      "if ($res -eq [System.Windows.Forms.DialogResult]::OK) {",
-      "  Write-Output $dialog.FileName;",
-      "}",
-    ].join(" ");
+    const psScript = buildWinFormsTopMostScript([
+      "  $dialog = New-Object System.Windows.Forms.SaveFileDialog",
+      "  $dialog.AutoUpgradeEnabled = $true",
+      "  $dialog.OverwritePrompt = $true",
+      "  $dialog.AddExtension = $true",
+      "  $dialog.RestoreDirectory = $true",
+      `  $dialog.Title = '${escapedTitle}'`,
+      `  $dialog.InitialDirectory = '${escapedStart}'`,
+      `  $dialog.FileName = '${escapedFile}'`,
+      `  $dialog.Filter = '${escapedFilter}'`,
+      `  $dialog.DefaultExt = '${escapedExt}'`,
+      "  $res = $dialog.ShowDialog($owner)",
+      "  if ($res -eq [System.Windows.Forms.DialogResult]::OK) {",
+      "    Write-Output $dialog.FileName",
+      "  }",
+    ]);
 
     const result = await runPowerShellSta(psScript);
     if (result.error) {
@@ -227,8 +238,8 @@ export async function pickSaveFileNative(options: {
   }
 
   if (process.platform === "darwin") {
-    const safeTitle = title.replace(/"/g, '\\"');
-    const safeName = defaultFileName.replace(/"/g, '\\"');
+    const safeTitle = escapeAppleScriptString(title);
+    const safeName = escapeAppleScriptString(defaultFileName);
     const result = await runOsascript(
       `POSIX path of (choose file name with prompt "${safeTitle}" default name "${safeName}")`
     );

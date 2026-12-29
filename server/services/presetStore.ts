@@ -1,22 +1,16 @@
 import { randomUUID } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-} from "node:fs";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import type {
-  AspectRatio,
-  LoadedPresetResponse,
-  LoadedPresetViewAssets,
-  PresetData,
-  PresetSummary,
-  SavedPresetView,
-  SavePresetPayload,
-  VideoResolution,
+import {
+  normalizeExportConfig,
+  type AspectRatio,
+  type LoadedPresetResponse,
+  type LoadedPresetViewAssets,
+  type PresetData,
+  type PresetSummary,
+  type SavedPresetView,
+  type SavePresetPayload,
 } from "../../src/shared/types.js";
 import {
   ASPECT_RATIO_FILE_SUFFIX,
@@ -28,6 +22,8 @@ import {
   getBuiltInPresetById,
   isBuiltInPresetId,
 } from "../../src/shared/presets.js";
+import { removePathSafeAsync, writeJsonAtomicAsync } from "./fsAtomic.js";
+import { badRequest, notFound } from "./httpError.js";
 import { getAsset } from "./mediaStore.js";
 import {
   getDefaultPresetId,
@@ -39,16 +35,17 @@ import {
 } from "./preferencesStore.js";
 import { pickFolderNative as pickFolderDialog } from "./nativeDialogs.js";
 import {
-  cleanupOrphanedMediaFiles,
+  cleanupOrphanedMediaFilesAsync,
   cloneSavedView,
   collectViewsMediaFiles,
+  fillMissingAspectViews,
   mountViewsMedia,
   normalizeSavedView,
-  persistMediaSlot,
-  writeJsonAtomic,
+  persistMediaSlotAsync,
 } from "./viewMediaStore.js";
 
 const PRESET_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const LIST_CONCURRENCY = 8;
 
 export {
   getDefaultPresetId,
@@ -70,10 +67,10 @@ export async function pickPresetsFolderNative(
 function assertValidUserPresetId(id: string): string {
   const trimmed = String(id || "").trim();
   if (isBuiltInPresetId(trimmed)) {
-    throw new Error("Built-in presets are read-only.");
+    throw badRequest("Built-in presets are read-only.");
   }
   if (!PRESET_ID_RE.test(trimmed)) {
-    throw new Error("Invalid preset ID.");
+    throw badRequest("Invalid preset ID.");
   }
   return trimmed;
 }
@@ -83,57 +80,36 @@ function getPresetDir(id: string): string {
   return path.join(getPresetsRoot(), validId);
 }
 
-function ensurePresetsRoot(): string {
+async function ensurePresetsRootAsync(): Promise<string> {
   const root = getPresetsRoot();
-  if (!existsSync(root)) {
-    mkdirSync(root, { recursive: true });
-  }
+  await mkdir(root, { recursive: true });
   return root;
 }
 
-function normalizeResolution(raw?: string): VideoResolution {
-  return raw === "720p" ? "720p" : "1080p";
-}
-
-function normalizeAspectRatio(raw?: string): AspectRatio {
-  if (raw === "9:16" || raw === "1:1") return raw;
-  return "16:9";
-}
-
 function normalizeLoadedPreset(raw: Partial<PresetData>, fallbackId: string): PresetData {
-  const resolution = normalizeResolution(raw.resolution);
-  const aspectRatio = normalizeAspectRatio(raw.aspectRatio);
+  const { resolution, aspectRatio } = normalizeExportConfig({
+    resolution: raw.resolution,
+    aspectRatio: raw.aspectRatio,
+  });
   const fallbackView = normalizeSavedView({ customized: true });
 
-  const views = {} as Record<AspectRatio, SavedPresetView>;
-  const missingRatios: AspectRatio[] = [];
-
+  const partial: Partial<Record<AspectRatio, SavedPresetView>> = {};
   for (const ratio of ASPECT_RATIOS) {
     const rv = raw.views?.[ratio];
     if (rv) {
-      views[ratio] = normalizeSavedView(rv);
-    } else {
-      missingRatios.push(ratio);
+      partial[ratio] = normalizeSavedView(rv);
     }
   }
-
-  const seedSource =
-    (views[aspectRatio]?.customized ? views[aspectRatio] : undefined) ??
-    ASPECT_RATIOS.map((r) => views[r]).find((v) => v?.customized) ??
-    views[aspectRatio] ??
-    fallbackView;
-
-  for (const ratio of missingRatios) {
-    views[ratio] = cloneSavedView(seedSource, false);
-  }
+  const views = fillMissingAspectViews(partial, aspectRatio, fallbackView);
 
   const now = new Date().toISOString();
   return {
     id: raw.id || fallbackId,
     name: String(raw.name || "Untitled Preset").trim() || "Untitled Preset",
-    description: typeof raw.description === "string" && raw.description.trim()
-      ? raw.description.trim()
-      : undefined,
+    description:
+      typeof raw.description === "string" && raw.description.trim()
+        ? raw.description.trim()
+        : undefined,
     builtIn: false,
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || now,
@@ -151,22 +127,35 @@ function createEmptyViewAssets(): Record<AspectRatio, LoadedPresetViewAssets> {
   };
 }
 
-export function listPresets(): { presets: PresetSummary[]; defaultPresetId: string | null } {
-  const root = ensurePresetsRoot();
+export async function listPresets(): Promise<{
+  presets: PresetSummary[];
+  defaultPresetId: string | null;
+}> {
+  const root = await ensurePresetsRootAsync();
   const rawDefaultId = getDefaultPresetId();
-  const entries = readdirSync(root, { withFileTypes: true });
+  const entries = await readdir(root, { withFileTypes: true });
+  const candidateNames = entries
+    .filter((entry) => entry.isDirectory() && PRESET_ID_RE.test(entry.name))
+    .map((entry) => entry.name);
+
   const userPresets: PresetData[] = [];
-
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !PRESET_ID_RE.test(entry.name)) continue;
-    const jsonPath = path.join(root, entry.name, "preset.json");
-    if (!existsSync(jsonPath)) continue;
-
-    try {
-      const raw = JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<PresetData>;
-      userPresets.push(normalizeLoadedPreset(raw, entry.name));
-    } catch {
-      // Skip corrupted preset folders without breaking listing
+  for (let i = 0; i < candidateNames.length; i += LIST_CONCURRENCY) {
+    const batch = candidateNames.slice(i, i + LIST_CONCURRENCY);
+    const loaded = await Promise.all(
+      batch.map(async (dirName) => {
+        const jsonPath = path.join(root, dirName, "preset.json");
+        if (!existsSync(jsonPath)) return null;
+        try {
+          const raw = JSON.parse(await readFile(jsonPath, "utf8")) as Partial<PresetData>;
+          return normalizeLoadedPreset(raw, dirName);
+        } catch {
+          // Skip corrupted preset folders without breaking listing
+          return null;
+        }
+      })
+    );
+    for (const item of loaded) {
+      if (item) userPresets.push(item);
     }
   }
 
@@ -193,13 +182,13 @@ export function updateDefaultPreset(presetId: string | null): string | null {
   const trimmed = presetId.trim();
   if (isBuiltInPresetId(trimmed)) {
     if (!getBuiltInPresetById(trimmed)) {
-      throw new Error("Built-in preset not found.");
+      throw notFound("Built-in preset not found.");
     }
     return setDefaultPresetId(trimmed);
   }
   const presetDir = getPresetDir(trimmed);
   if (!existsSync(path.join(presetDir, "preset.json"))) {
-    throw new Error("Preset not found.");
+    throw notFound("Preset not found.");
   }
   return setDefaultPresetId(trimmed);
 }
@@ -209,7 +198,7 @@ export async function loadPreset(id: string): Promise<LoadedPresetResponse> {
   if (isBuiltInPresetId(trimmed)) {
     const builtIn = getBuiltInPresetById(trimmed);
     if (!builtIn) {
-      throw new Error("Preset not found.");
+      throw notFound("Preset not found.");
     }
     return {
       preset: builtIn,
@@ -220,10 +209,10 @@ export async function loadPreset(id: string): Promise<LoadedPresetResponse> {
   const presetDir = getPresetDir(trimmed);
   const jsonPath = path.join(presetDir, "preset.json");
   if (!existsSync(jsonPath)) {
-    throw new Error("Preset not found.");
+    throw notFound("Preset not found.");
   }
 
-  const raw = JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<PresetData>;
+  const raw = JSON.parse(await readFile(jsonPath, "utf8")) as Partial<PresetData>;
   const preset = normalizeLoadedPreset(raw, trimmed);
   const viewAssets = await mountViewsMedia(path.join(presetDir, "media"), preset.views);
 
@@ -234,7 +223,7 @@ export async function savePreset(
   payload: SavePresetPayload,
   existingId?: string
 ): Promise<LoadedPresetResponse> {
-  ensurePresetsRoot();
+  await ensurePresetsRootAsync();
   const isUpdate = Boolean(existingId);
   const id = existingId ? assertValidUserPresetId(existingId) : `preset_${randomUUID().slice(0, 12)}`;
   const presetDir = getPresetDir(id);
@@ -244,51 +233,55 @@ export async function savePreset(
   let existingPreset: PresetData | undefined;
   if (isUpdate) {
     if (!existsSync(jsonPath)) {
-      throw new Error("Preset not found.");
+      throw notFound("Preset not found.");
     }
     existingPreset = normalizeLoadedPreset(
-      JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<PresetData>,
+      JSON.parse(await readFile(jsonPath, "utf8")) as Partial<PresetData>,
       id
     );
   }
 
-  mkdirSync(mediaDir, { recursive: true });
+  await mkdir(mediaDir, { recursive: true });
 
-  const resolution = normalizeResolution(payload.resolution);
-  const aspectRatio = normalizeAspectRatio(payload.aspectRatio);
+  const { resolution, aspectRatio } = normalizeExportConfig({
+    resolution: payload.resolution,
+    aspectRatio: payload.aspectRatio,
+  });
   const includeBgImage = payload.includeBackgroundImage !== false;
   const includeLogoImage = payload.includeLogoImage !== false;
 
-  const savedViews = {} as Record<AspectRatio, SavedPresetView>;
+  const partialSaved: Partial<Record<AspectRatio, SavedPresetView>> = {};
 
-  for (const ratio of ASPECT_RATIOS) {
-    const viewPayload = payload.views?.[ratio];
-    if (!viewPayload || (!viewPayload.customized && ratio !== aspectRatio)) {
-      continue;
-    }
+  await Promise.all(
+    ASPECT_RATIOS.map(async (ratio) => {
+      const viewPayload = payload.views?.[ratio];
+      if (!viewPayload || (!viewPayload.customized && ratio !== aspectRatio)) {
+        return;
+      }
 
-    const suffix = ASPECT_RATIO_FILE_SUFFIX[ratio];
-    const bgAsset = includeBgImage ? getAsset(viewPayload.background.imageAssetId) : undefined;
-    const logoAsset = includeLogoImage ? getAsset(viewPayload.logo.assetId) : undefined;
-    const prevMedia = existingPreset?.views?.[ratio]?.media;
+      const suffix = ASPECT_RATIO_FILE_SUFFIX[ratio];
+      const bgAsset = includeBgImage ? getAsset(viewPayload.background.imageAssetId) : undefined;
+      const logoAsset = includeLogoImage ? getAsset(viewPayload.logo.assetId) : undefined;
+      const prevMedia = existingPreset?.views?.[ratio]?.media;
 
-    const bgMeta = persistMediaSlot(
-      mediaDir,
-      `background_${suffix}`,
-      bgAsset,
-      prevMedia?.backgroundImage,
-      includeBgImage && Boolean(bgAsset || viewPayload.background.imageAssetId)
-    );
-    const logoMeta = persistMediaSlot(
-      mediaDir,
-      `logo_${suffix}`,
-      logoAsset,
-      prevMedia?.logoImage,
-      includeLogoImage && Boolean(logoAsset || viewPayload.logo.assetId)
-    );
+      const [bgMeta, logoMeta] = await Promise.all([
+        persistMediaSlotAsync(
+          mediaDir,
+          `background_${suffix}`,
+          bgAsset,
+          prevMedia?.backgroundImage,
+          includeBgImage && Boolean(bgAsset || viewPayload.background.imageAssetId)
+        ),
+        persistMediaSlotAsync(
+          mediaDir,
+          `logo_${suffix}`,
+          logoAsset,
+          prevMedia?.logoImage,
+          includeLogoImage && Boolean(logoAsset || viewPayload.logo.assetId)
+        ),
+      ]);
 
-    const normalizedView = normalizeSavedView(
-      {
+      partialSaved[ratio] = normalizeSavedView({
         customized: viewPayload.customized,
         background: viewPayload.background,
         logo: viewPayload.logo,
@@ -301,23 +294,15 @@ export async function savePreset(
                 ...(logoMeta ? { logoImage: logoMeta } : {}),
               }
             : undefined,
-      }
-    );
+      });
+    })
+  );
 
-    savedViews[ratio] = normalizedView;
-  }
-
-  const seedView = savedViews[aspectRatio]?.customized
-    ? savedViews[aspectRatio]
-    : (ASPECT_RATIOS.map((r) => savedViews[r]).find((v) => v?.customized) ??
-      savedViews[aspectRatio] ??
-      normalizeSavedView({ customized: false }));
-
-  for (const ratio of ASPECT_RATIOS) {
-    if (!savedViews[ratio]) {
-      savedViews[ratio] = cloneSavedView(seedView, false);
-    }
-  }
+  const savedViews = fillMissingAspectViews(
+    partialSaved,
+    aspectRatio,
+    normalizeSavedView({ customized: false })
+  );
 
   const now = new Date().toISOString();
   const presetData: PresetData = {
@@ -335,8 +320,8 @@ export async function savePreset(
     views: savedViews,
   };
 
-  writeJsonAtomic(jsonPath, presetData);
-  cleanupOrphanedMediaFiles(
+  await writeJsonAtomicAsync(jsonPath, presetData);
+  await cleanupOrphanedMediaFilesAsync(
     mediaDir,
     collectViewsMediaFiles(existingPreset?.views),
     collectViewsMediaFiles(presetData.views)
@@ -350,15 +335,15 @@ export async function renamePreset(id: string, newName: string): Promise<LoadedP
   const presetDir = getPresetDir(id);
   const jsonPath = path.join(presetDir, "preset.json");
   if (!existsSync(jsonPath)) {
-    throw new Error("Preset not found.");
+    throw notFound("Preset not found.");
   }
 
   const cleanName = String(newName || "").trim();
   if (!cleanName) {
-    throw new Error("Preset name cannot be empty.");
+    throw badRequest("Preset name cannot be empty.");
   }
 
-  const raw = JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<PresetData>;
+  const raw = JSON.parse(await readFile(jsonPath, "utf8")) as Partial<PresetData>;
   const existing = normalizeLoadedPreset(raw, id);
   const updated: PresetData = {
     ...existing,
@@ -366,7 +351,7 @@ export async function renamePreset(id: string, newName: string): Promise<LoadedP
     updatedAt: new Date().toISOString(),
   };
 
-  writeJsonAtomic(jsonPath, updated);
+  await writeJsonAtomicAsync(jsonPath, updated);
   const viewAssets = await mountViewsMedia(path.join(presetDir, "media"), updated.views);
   return { preset: updated, viewAssets };
 }
@@ -375,7 +360,7 @@ export async function duplicatePreset(
   id: string,
   newName?: string
 ): Promise<LoadedPresetResponse> {
-  ensurePresetsRoot();
+  await ensurePresetsRootAsync();
   const trimmed = String(id || "").trim();
   const now = new Date().toISOString();
   const newId = `preset_${randomUUID().slice(0, 12)}`;
@@ -384,9 +369,9 @@ export async function duplicatePreset(
   if (isBuiltInPresetId(trimmed)) {
     const builtIn = getBuiltInPresetById(trimmed);
     if (!builtIn) {
-      throw new Error("Preset not found.");
+      throw notFound("Preset not found.");
     }
-    mkdirSync(path.join(destDir, "media"), { recursive: true });
+    await mkdir(path.join(destDir, "media"), { recursive: true });
     const clonedViews = {} as Record<AspectRatio, SavedPresetView>;
     for (const ratio of ASPECT_RATIOS) {
       clonedViews[ratio] = cloneSavedView(builtIn.views[ratio], builtIn.views[ratio].customized);
@@ -400,20 +385,20 @@ export async function duplicatePreset(
       updatedAt: now,
       views: clonedViews,
     };
-    writeJsonAtomic(path.join(destDir, "preset.json"), cloned);
+    await writeJsonAtomicAsync(path.join(destDir, "preset.json"), cloned);
     return { preset: cloned, viewAssets: createEmptyViewAssets() };
   }
 
   const srcDir = getPresetDir(trimmed);
   const jsonPath = path.join(srcDir, "preset.json");
   if (!existsSync(jsonPath)) {
-    throw new Error("Preset not found.");
+    throw notFound("Preset not found.");
   }
 
-  const raw = JSON.parse(readFileSync(jsonPath, "utf8")) as Partial<PresetData>;
+  const raw = JSON.parse(await readFile(jsonPath, "utf8")) as Partial<PresetData>;
   const src = normalizeLoadedPreset(raw, trimmed);
 
-  cpSync(srcDir, destDir, { recursive: true });
+  await cp(srcDir, destDir, { recursive: true });
 
   const cloned: PresetData = {
     ...src,
@@ -423,17 +408,17 @@ export async function duplicatePreset(
     createdAt: now,
     updatedAt: now,
   };
-  writeJsonAtomic(path.join(destDir, "preset.json"), cloned);
+  await writeJsonAtomicAsync(path.join(destDir, "preset.json"), cloned);
 
   const viewAssets = await mountViewsMedia(path.join(destDir, "media"), cloned.views);
   return { preset: cloned, viewAssets };
 }
 
-export function deletePreset(id: string): boolean {
+export async function deletePreset(id: string): Promise<boolean> {
   const validId = assertValidUserPresetId(id);
   const presetDir = getPresetDir(validId);
   if (!existsSync(presetDir)) return false;
-  rmSync(presetDir, { recursive: true, force: true });
+  await removePathSafeAsync(presetDir);
   if (getDefaultPresetId() === validId) {
     setDefaultPresetId(null);
   }

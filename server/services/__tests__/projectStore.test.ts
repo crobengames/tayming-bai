@@ -97,7 +97,7 @@ describe("projectStore", () => {
     expect(saved.project.visualizer.gradientColors).toHaveLength(4);
 
     // List projects
-    const list = listProjects();
+    const list = await listProjects();
     expect(list).toHaveLength(1);
     expect(list[0].id).toBe(saved.project.id);
     expect(list[0].cueCount).toBe(1);
@@ -131,18 +131,52 @@ describe("projectStore", () => {
     const copy = await duplicateProject(saved.project.id, "Ikaw Gihapon Copy");
     expect(copy.project.id).not.toBe(saved.project.id);
     expect(copy.project.name).toBe("Ikaw Gihapon Copy");
-    expect(listProjects()).toHaveLength(2);
+    expect(await listProjects()).toHaveLength(2);
 
     // Delete both
-    expect(deleteProject(saved.project.id)).toBe(true);
-    expect(deleteProject(copy.project.id)).toBe(true);
-    expect(listProjects()).toHaveLength(0);
+    expect(await deleteProject(saved.project.id)).toBe(true);
+    expect(await deleteProject(copy.project.id)).toBe(true);
+    expect(await listProjects()).toHaveLength(0);
     expect(existsSync(path.join(TEST_ROOT, saved.project.id))).toBe(false);
   });
 
-  it("rejects invalid / path-traversal project IDs", async () => {
+  it("rejects invalid / path-traversal project IDs and crafted media filenames", async () => {
     await expect(loadProject("../secret")).rejects.toThrow("Invalid project ID.");
-    expect(() => deleteProject("bad/id")).toThrow("Invalid project ID.");
+    await expect(deleteProject("bad/id")).rejects.toThrow("Invalid project ID.");
+
+    // Crafted project.json with path-traversal media fileName must be rejected
+    const craftedId = "proj_traversal_test";
+    const craftedDir = path.join(TEST_ROOT, craftedId);
+    mkdirSync(path.join(craftedDir, "media"), { recursive: true });
+    writeFileSync(
+      path.join(craftedDir, "project.json"),
+      JSON.stringify({
+        id: craftedId,
+        name: "Crafted",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        languageCode: "ceb",
+        customLanguage: "",
+        pastedLyrics: "",
+        cues: [],
+        background: DEFAULT_BACKGROUND_CONFIG,
+        logo: DEFAULT_LOGO_CONFIG,
+        style: DEFAULT_LYRICS_STYLE,
+        visualizer: DEFAULT_VISUALIZER_CONFIG,
+        exportConfig: DEFAULT_EXPORT_CONFIG,
+        media: {
+          audio: {
+            fileName: "../../.env",
+            originalName: "secret.mp3",
+            mimeType: "audio/mpeg",
+            sizeBytes: 10,
+          },
+        },
+      }),
+      "utf8"
+    );
+    await expect(loadProject(craftedId)).rejects.toThrow(/Invalid media file name/i);
+    expect(await deleteProject(craftedId)).toBe(true);
   });
 
   it("preserves hidden background image, logo, visualizer, lyrics flags and 1:1 aspect ratio across save/load", async () => {
@@ -201,7 +235,7 @@ describe("projectStore", () => {
     expect(loaded.project.visualizer.enabled).toBe(false);
     expect(loaded.project.exportConfig.aspectRatio).toBe("1:1");
 
-    expect(deleteProject(saved.project.id)).toBe(true);
+    expect(await deleteProject(saved.project.id)).toBe(true);
   });
 
   it("persists and reloads 3 independent aspect-ratio views with isolated media and supports legacy project.json", async () => {
@@ -292,7 +326,7 @@ describe("projectStore", () => {
       },
     });
 
-    const summaries = listProjects();
+    const summaries = await listProjects();
     const summary = summaries.find((p) => p.id === saved.project.id);
     expect(summary?.customizedRatios).toEqual(["16:9", "9:16", "1:1"]);
 
@@ -394,9 +428,9 @@ describe("projectStore", () => {
     expect(legacyLoaded.viewAssets?.["16:9"].bgAsset?.originalName).toBe("legacy-bg.jpg");
     expect(legacyLoaded.project.views?.["16:9"].style.fontSizePx).toBe(58);
 
-    expect(deleteProject(saved.project.id)).toBe(true);
-    expect(deleteProject(dup.project.id)).toBe(true);
-    expect(deleteProject(legacyId)).toBe(true);
+    expect(await deleteProject(saved.project.id)).toBe(true);
+    expect(await deleteProject(dup.project.id)).toBe(true);
+    expect(await deleteProject(legacyId)).toBe(true);
   });
 
   it("remembers custom projects folder and resets cleanly to default", () => {

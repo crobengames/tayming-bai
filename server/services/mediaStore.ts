@@ -5,17 +5,18 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   statSync,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
+import { readdir, stat as statAsync, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Request, Response } from "express";
 import type { MediaAsset } from "../../src/shared/types.js";
+import { writeJsonAtomicSync } from "./fsAtomic.js";
 import { invalidateWaveformCache } from "./waveformService.js";
 
 const TMP_MEDIA_DIR = path.resolve(process.cwd(), "server", "tmp", "media");
+const DEFAULT_TEMP_MEDIA_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export interface StoredAsset extends MediaAsset {
   filePath: string;
@@ -24,7 +25,14 @@ export interface StoredAsset extends MediaAsset {
 }
 
 const assets = new Map<string, StoredAsset>();
+/** Secondary index mapping `${kind}:${resolvedPath}` -> assetId for O(1) dedup lookups. */
+const pathKindIndex = new Map<string, string>();
 let hydratedManifestPath: string | null = null;
+let manifestDirty = false;
+
+function indexKey(kind: StoredAsset["kind"], filePath: string): string {
+  return `${kind}:${path.resolve(filePath)}`;
+}
 
 function getManifestPath(): string {
   return process.env.TAYMING_MEDIA_MANIFEST_PATH
@@ -35,13 +43,33 @@ function getManifestPath(): string {
 function saveManifest(): void {
   try {
     const manifestPath = getManifestPath();
-    mkdirSync(path.dirname(manifestPath), { recursive: true });
-    const tmpPath = `${manifestPath}.tmp`;
-    const entries = [...assets.values()];
-    writeFileSync(tmpPath, JSON.stringify(entries, null, 2), "utf8");
-    renameSync(tmpPath, manifestPath);
+    writeJsonAtomicSync(manifestPath, [...assets.values()]);
+    manifestDirty = false;
   } catch {
     // Ignore transient manifest write errors
+  }
+}
+
+export function flushManifest(): void {
+  if (manifestDirty) {
+    saveManifest();
+  }
+}
+
+function setAssetInMemory(asset: StoredAsset): void {
+  const existing = assets.get(asset.id);
+  if (existing) {
+    pathKindIndex.delete(indexKey(existing.kind, existing.filePath));
+  }
+  assets.set(asset.id, asset);
+  pathKindIndex.set(indexKey(asset.kind, asset.filePath), asset.id);
+}
+
+function removeAssetFromMemory(asset: StoredAsset): void {
+  assets.delete(asset.id);
+  const key = indexKey(asset.kind, asset.filePath);
+  if (pathKindIndex.get(key) === asset.id) {
+    pathKindIndex.delete(key);
   }
 }
 
@@ -50,6 +78,8 @@ function ensureHydrated(): void {
   if (hydratedManifestPath === manifestPath) return;
   hydratedManifestPath = manifestPath;
   assets.clear();
+  pathKindIndex.clear();
+  manifestDirty = false;
   if (!existsSync(manifestPath)) return;
 
   try {
@@ -65,7 +95,7 @@ function ensureHydrated(): void {
         existsSync((item as StoredAsset).filePath)
       ) {
         const stored = item as StoredAsset;
-        assets.set(stored.id, {
+        setAssetInMemory({
           ...stored,
           url: `/api/media/${stored.id}`,
         });
@@ -82,6 +112,8 @@ function ensureHydrated(): void {
 export function resetMediaStoreCache(): void {
   hydratedManifestPath = null;
   assets.clear();
+  pathKindIndex.clear();
+  manifestDirty = false;
 }
 
 function ensureMediaDir(): void {
@@ -177,7 +209,11 @@ export function checkBinaryAvailable(bin: string): Promise<boolean> {
   });
 }
 
-function normalizeMimeType(originalName: string, providedMime: string, kind: "audio" | "image" | "logo"): string {
+function normalizeMimeType(
+  originalName: string,
+  providedMime: string,
+  kind: "audio" | "image" | "logo"
+): string {
   const ext = path.extname(originalName).toLowerCase();
   if (kind === "audio") {
     const map: Record<string, string> = {
@@ -223,7 +259,7 @@ export async function registerUploadedAsset(
     ownedByTemp: true,
     ...info,
   };
-  assets.set(id, asset);
+  setAssetInMemory(asset);
   saveManifest();
   return asset;
 }
@@ -234,10 +270,11 @@ export async function registerExistingFile(params: {
   mimeType?: string;
   kind: "audio" | "image" | "logo";
   existingInfo?: ProbeInfo;
+  deferSave?: boolean;
 }): Promise<StoredAsset> {
   ensureHydrated();
   const resolvedPath = path.resolve(params.filePath);
-  const stat = statSync(resolvedPath);
+  const stat = await statAsync(resolvedPath);
   const info =
     params.existingInfo &&
     (params.existingInfo.durationSec !== undefined || params.existingInfo.width !== undefined)
@@ -245,15 +282,9 @@ export async function registerExistingFile(params: {
       : await probeMedia(resolvedPath, params.kind);
   const mimeType = normalizeMimeType(params.originalName, params.mimeType || "", params.kind);
 
-  // Reuse existing asset ID when the same file & kind are already mounted
+  // Reuse existing asset ID in O(1) when the same file & kind are already mounted
   // so saving an active project does not force <audio src> to reload.
-  let existingId: string | undefined;
-  for (const existing of assets.values()) {
-    if (existing.kind === params.kind && path.resolve(existing.filePath) === resolvedPath) {
-      existingId = existing.id;
-      break;
-    }
-  }
+  const existingId = pathKindIndex.get(indexKey(params.kind, resolvedPath));
 
   const id = existingId || randomUUID();
   const asset: StoredAsset = {
@@ -268,8 +299,12 @@ export async function registerExistingFile(params: {
     ownedByTemp: false,
     ...info,
   };
-  assets.set(id, asset);
-  saveManifest();
+  setAssetInMemory(asset);
+  if (params.deferSave) {
+    manifestDirty = true;
+  } else {
+    saveManifest();
+  }
   return asset;
 }
 
@@ -279,7 +314,7 @@ export function getAsset(id: string | undefined): StoredAsset | undefined {
   const asset = assets.get(id);
   if (!asset) return undefined;
   if (!existsSync(asset.filePath)) {
-    assets.delete(id);
+    removeAssetFromMemory(asset);
     saveManifest();
     return undefined;
   }
@@ -290,7 +325,7 @@ export function deleteAsset(id: string): boolean {
   ensureHydrated();
   const asset = assets.get(id);
   if (!asset) return false;
-  assets.delete(id);
+  removeAssetFromMemory(asset);
   invalidateWaveformCache(id);
   if (asset.ownedByTemp) {
     try {
@@ -303,13 +338,100 @@ export function deleteAsset(id: string): boolean {
   return true;
 }
 
+/**
+ * Startup garbage collector for orphaned temporary uploads older than `maxAgeMs` (default 7 days).
+ * Preserves recent unsaved drafts and never touches project/preset-owned media files.
+ */
+export async function pruneOrphanedTempAssets(
+  maxAgeMs = DEFAULT_TEMP_MEDIA_TTL_MS
+): Promise<number> {
+  ensureHydrated();
+  const cutoff = Date.now() - maxAgeMs;
+  let removedCount = 0;
+
+  // 1. Prune expired ownedByTemp manifest entries
+  for (const asset of [...assets.values()]) {
+    if (!asset.ownedByTemp) continue;
+    if (asset.createdAt >= cutoff) continue;
+    removeAssetFromMemory(asset);
+    invalidateWaveformCache(asset.id);
+    if (existsSync(asset.filePath)) {
+      await unlink(asset.filePath).catch(() => {});
+    }
+    removedCount++;
+  }
+  if (removedCount > 0) {
+    saveManifest();
+  }
+
+  // 2. Sweep any untracked leftover files in server/tmp/media older than maxAgeMs
+  if (!existsSync(TMP_MEDIA_DIR)) return removedCount;
+  const trackedPaths = new Set<string>([...assets.values()].map((a) => path.resolve(a.filePath)));
+  const manifestResolved = path.resolve(getManifestPath());
+
+  try {
+    const entries = await readdir(TMP_MEDIA_DIR, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const fullPath = path.resolve(TMP_MEDIA_DIR, entry.name);
+      if (fullPath === manifestResolved || trackedPaths.has(fullPath)) continue;
+      if (entry.name.endsWith(".tmp")) {
+        await unlink(fullPath).catch(() => {});
+        removedCount++;
+        continue;
+      }
+      try {
+        const st = await statAsync(fullPath);
+        if (st.mtimeMs < cutoff) {
+          await unlink(fullPath).catch(() => {});
+          removedCount++;
+        }
+      } catch {
+        // Ignore stat errors on already-removed files
+      }
+    }
+  } catch {
+    // Ignore sweep errors
+  }
+
+  return removedCount;
+}
+
 export function toPublicAsset(asset: StoredAsset): MediaAsset {
   const { filePath: _filePath, createdAt: _createdAt, ownedByTemp: _ownedByTemp, ...pub } = asset;
   return pub;
 }
 
+function pipeReadStreamSafely(
+  stream: ReturnType<typeof createReadStream>,
+  res: Response
+): void {
+  const destroyStream = () => {
+    if (!stream.destroyed) {
+      stream.destroy();
+    }
+  };
+  res.once("close", destroyStream);
+  stream.once("error", () => {
+    destroyStream();
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Failed to stream media file." });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
+  stream.pipe(res);
+}
+
 export function streamAssetWithRanges(asset: StoredAsset, req: Request, res: Response): void {
-  const stat = statSync(asset.filePath);
+  let stat: ReturnType<typeof statSync>;
+  try {
+    stat = statSync(asset.filePath);
+  } catch {
+    res.status(404).json({ error: "Media file no longer exists on disk." });
+    return;
+  }
+
   const total = stat.size;
   const range = req.headers.range;
 
@@ -320,7 +442,7 @@ export function streamAssetWithRanges(asset: StoredAsset, req: Request, res: Res
   if (!range) {
     res.setHeader("Content-Length", total);
     res.status(200);
-    createReadStream(asset.filePath).pipe(res);
+    pipeReadStreamSafely(createReadStream(asset.filePath), res);
     return;
   }
 
@@ -345,5 +467,5 @@ export function streamAssetWithRanges(asset: StoredAsset, req: Request, res: Res
   res.status(206);
   res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
   res.setHeader("Content-Length", chunkSize);
-  createReadStream(asset.filePath, { start, end }).pipe(res);
+  pipeReadStreamSafely(createReadStream(asset.filePath, { start, end }), res);
 }

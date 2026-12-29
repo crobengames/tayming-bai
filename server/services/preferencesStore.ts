@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type {
   ExportLocationInfo,
   PresetsLocationInfo,
   ProjectsListResponse,
 } from "../../src/shared/types.js";
+import { writeJsonAtomicSync } from "./fsAtomic.js";
+import { badRequest } from "./httpError.js";
 
 const DEFAULT_PROJECTS_ROOT = path.resolve(process.cwd(), "projects");
 const DEFAULT_EXPORT_ROOT = path.resolve(process.cwd(), "exports");
@@ -20,6 +22,14 @@ export interface StoredPreferences {
   recentPresetDirs?: string[];
   defaultPresetId?: string;
 }
+
+interface PrefsCacheEntry {
+  filePath: string;
+  mtimeMs: number;
+  data: StoredPreferences;
+}
+
+let prefsCache: PrefsCacheEntry | null = null;
 
 function getPrefsPath(): string {
   return process.env.TAYMING_PREFS_PATH
@@ -39,9 +49,16 @@ function cleanOptionalString(input: unknown): string | undefined {
 function readPreferences(): StoredPreferences {
   try {
     const p = getPrefsPath();
-    if (!existsSync(p)) return {};
+    if (!existsSync(p)) {
+      prefsCache = null;
+      return {};
+    }
+    const stat = statSync(p);
+    if (prefsCache && prefsCache.filePath === p && prefsCache.mtimeMs === stat.mtimeMs) {
+      return prefsCache.data;
+    }
     const parsed = JSON.parse(readFileSync(p, "utf8")) as StoredPreferences;
-    return {
+    const cleaned: StoredPreferences = {
       projectsDir: cleanOptionalString(parsed.projectsDir),
       recentDirs: cleanStringList(parsed.recentDirs),
       exportDir: cleanOptionalString(parsed.exportDir),
@@ -50,6 +67,8 @@ function readPreferences(): StoredPreferences {
       recentPresetDirs: cleanStringList(parsed.recentPresetDirs),
       defaultPresetId: cleanOptionalString(parsed.defaultPresetId),
     };
+    prefsCache = { filePath: p, mtimeMs: stat.mtimeMs, data: cleaned };
+    return cleaned;
   } catch {
     return {};
   }
@@ -57,10 +76,13 @@ function readPreferences(): StoredPreferences {
 
 function writePreferences(prefs: StoredPreferences): void {
   const p = getPrefsPath();
-  mkdirSync(path.dirname(p), { recursive: true });
-  const tmp = `${p}.tmp`;
-  writeFileSync(tmp, JSON.stringify(prefs, null, 2), "utf8");
-  renameSync(tmp, p);
+  writeJsonAtomicSync(p, prefs);
+  try {
+    const stat = statSync(p);
+    prefsCache = { filePath: p, mtimeMs: stat.mtimeMs, data: prefs };
+  } catch {
+    prefsCache = null;
+  }
 }
 
 interface FolderPrefConfig {
@@ -97,7 +119,7 @@ function updateConfiguredRoot(cfg: FolderPrefConfig, dirPath: string | null): vo
   const target = !dirPath || !dirPath.trim() ? cfg.defaultRoot : path.resolve(dirPath.trim());
 
   if (existsSync(target) && !statSync(target).isDirectory()) {
-    throw new Error("Selected path is a file, not a folder.");
+    throw badRequest("Selected path is a file, not a folder.");
   }
   mkdirSync(target, { recursive: true });
 

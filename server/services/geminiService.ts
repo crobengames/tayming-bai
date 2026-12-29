@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import {
+  DEFAULT_GEMINI_MODEL,
   FALLBACK_MODEL_CHAIN,
   type AlignmentSpeed,
   type LyricCue,
@@ -8,7 +9,7 @@ import {
 import { sanitizeCues, stripSectionHeaders } from "../../src/shared/subtitles.js";
 import type { StoredAsset } from "./mediaStore.js";
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-helium";
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
 const CUES_JSON_SCHEMA = {
   type: "object",
@@ -106,7 +107,6 @@ export function resolveThinkingLevel(
   const isFlashLite = model.includes("flash-lite");
   if (speed === "accurate") return "high";
   if (speed === "balanced") return isFlashLite ? "low" : "medium";
-  // fast (default)
   return isFlashLite ? "minimal" : "low";
 }
 
@@ -114,9 +114,36 @@ export function resolveAttemptTimeoutMs(speed: AlignmentSpeed = "fast"): number 
   return speed === "accurate" ? 120_000 : 60_000;
 }
 
+const COMPLETED_CUE_RE = /"endSec"\s*:\s*-?\d/g;
+
 export function countCompletedCueObjects(partialJson: string): number {
-  const matches = partialJson.match(/"endSec"\s*:\s*-?\d/g);
+  const matches = partialJson.match(COMPLETED_CUE_RE);
   return matches ? matches.length : 0;
+}
+
+/**
+ * Incremental O(N) cue counter that scans only newly appended text (with a small overlap window
+ * so tokens split across chunk boundaries are never missed).
+ */
+function createIncrementalCueCounter() {
+  const OVERLAP = 20;
+  let scannedUpTo = 0;
+  let totalCount = 0;
+
+  return (fullText: string): number => {
+    const startIdx = Math.max(0, scannedUpTo - OVERLAP);
+    const slice = fullText.slice(startIdx);
+    COMPLETED_CUE_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = COMPLETED_CUE_RE.exec(slice)) !== null) {
+      const matchEndAbsolute = startIdx + match.index + match[0].length;
+      if (matchEndAbsolute > scannedUpTo) {
+        totalCount++;
+      }
+    }
+    scannedUpTo = fullText.length;
+    return totalCount;
+  };
 }
 
 function resolveApiKey(overrideKey?: string): string {
@@ -261,6 +288,26 @@ function groupWordsIntoCues(words: WordLike[], maxDurationSec?: number): LyricCu
   return sanitizeCues(cues, maxDurationSec);
 }
 
+interface TranscribeInteractionResponse {
+  steps?: Array<{
+    type?: string;
+    content?: Array<{ annotations?: Array<Record<string, unknown>> }>;
+  }>;
+}
+
+interface StreamDeltaEvent {
+  event_type?: string;
+  delta?: { type?: string; text?: string };
+}
+
+function extractStreamDeltaText(event: unknown): string | null {
+  const e = event as StreamDeltaEvent;
+  if (e?.event_type === "step.delta" && e.delta?.type === "text" && e.delta.text) {
+    return e.delta.text;
+  }
+  return null;
+}
+
 async function transcribeWithDedicatedModel(
   apiKey: string,
   uploadedUri: string,
@@ -284,7 +331,7 @@ async function transcribeWithDedicatedModel(
     transcriptionConfig.language_codes = [languageBcp47];
   }
 
-  const interaction = await aiBeta.interactions.create(
+  const interaction = (await aiBeta.interactions.create(
     {
       model: "gemini-transcribe-1",
       input: [
@@ -299,20 +346,10 @@ async function transcribeWithDedicatedModel(
       } as never,
     },
     { signal }
-  );
+  )) as unknown as TranscribeInteractionResponse;
 
   const words: WordLike[] = [];
-  const steps =
-    (
-      interaction as unknown as {
-        steps?: Array<{
-          type?: string;
-          content?: Array<{ annotations?: Array<Record<string, unknown>> }>;
-        }>;
-      }
-    ).steps ?? [];
-
-  for (const step of steps) {
+  for (const step of interaction.steps ?? []) {
     if (step.type !== "model_output") continue;
     for (const content of step.content ?? []) {
       for (const ann of content.annotations ?? []) {
@@ -345,57 +382,55 @@ function summarizeError(err: unknown, timedOut: boolean, timeoutMs: number): str
   return msg.length > 90 ? `${msg.slice(0, 87)}...` : msg;
 }
 
-export async function generateOrAlignLyrics(req: GeminiLyricRequest): Promise<GeminiLyricResult> {
-  const apiKey = resolveApiKey(req.apiKey);
-  const speed: AlignmentSpeed = req.speed || "fast";
-  const enableFallback = req.enableFallback !== false;
-  const isAlignMode = Boolean(req.pastedLyrics && req.pastedLyrics.trim().length > 0);
-  const durationSec = req.asset.durationSec;
-
-  const modelChain = buildModelFallbackChain(req.model, enableFallback, isAlignMode);
-  const timeoutMs = resolveAttemptTimeoutMs(speed);
-
-  let rawLineCount: number | undefined;
-  let prompt = "";
+function buildLyricPrompt(params: {
+  languageLabel: string;
+  durationSec?: number;
+  pastedLyrics?: string;
+  isAlignMode: boolean;
+}): { prompt: string; rawLineCount?: number } {
+  const { languageLabel, durationSec, pastedLyrics, isAlignMode } = params;
 
   const durationNote = durationSec
     ? `Total audio duration is EXACTLY ${durationSec.toFixed(2)} seconds (${Math.floor(durationSec / 60)}m ${(durationSec % 60).toFixed(1)}s). Every timestamp must be between 0 and ${durationSec.toFixed(2)}.`
     : "Keep all timestamps accurate relative to the start of the audio file.";
 
   const langInstruction =
-    req.languageLabel && req.languageLabel !== "Auto-detect"
-      ? `The primary language of the audio is ${req.languageLabel}.`
+    languageLabel && languageLabel !== "Auto-detect"
+      ? `The primary language of the audio is ${languageLabel}.`
       : "Detect the language(s) spoken or sung automatically.";
 
-  if (isAlignMode && req.pastedLyrics) {
-    const lines = stripSectionHeaders(req.pastedLyrics);
+  if (isAlignMode && pastedLyrics) {
+    const lines = stripSectionHeaders(pastedLyrics);
     if (lines.length === 0) {
       throw new Error(
         "No lyric lines found after stripping section headers like [Verse] and [Chorus]."
       );
     }
-    rawLineCount = lines.length;
     const numberedLines = lines.map((line, i) => `${i + 1}. ${line}`).join("\n");
+    return {
+      rawLineCount: lines.length,
+      prompt: [
+        "You are an expert audio-to-lyric forced aligner.",
+        langInstruction,
+        durationNote,
+        "",
+        "Task: Listen carefully to the entire audio track and align EVERY SINGLE lyric line below to the exact timestamp (in seconds) when the singer or speaker starts and finishes singing/speaking that line.",
+        "",
+        "Critical rules:",
+        "- Preserve the exact wording and spelling of each provided line (do NOT rewrite or translate).",
+        "- Output all lines in exact order, accounting for instrumental intros, pauses, choruses, bridges, and outros.",
+        "- Do NOT start line 1 at 0.0 unless singing/speaking genuinely starts at 0.0. Detect the true vocal entry time.",
+        "- Return decimal seconds (e.g. 14.35, 18.90), strictly monotonic with startSec < endSec.",
+        '- Return valid JSON matching the required schema: { "cues": [{ "startSec": number, "endSec": number, "text": string }] }.',
+        "",
+        `Lines to align (${lines.length} total):`,
+        numberedLines,
+      ].join("\n"),
+    };
+  }
 
-    prompt = [
-      "You are an expert audio-to-lyric forced aligner.",
-      langInstruction,
-      durationNote,
-      "",
-      "Task: Listen carefully to the entire audio track and align EVERY SINGLE lyric line below to the exact timestamp (in seconds) when the singer or speaker starts and finishes singing/speaking that line.",
-      "",
-      "Critical rules:",
-      "- Preserve the exact wording and spelling of each provided line (do NOT rewrite or translate).",
-      "- Output all lines in exact order, accounting for instrumental intros, pauses, choruses, bridges, and outros.",
-      "- Do NOT start line 1 at 0.0 unless singing/speaking genuinely starts at 0.0. Detect the true vocal entry time.",
-      "- Return decimal seconds (e.g. 14.35, 18.90), strictly monotonic with startSec < endSec.",
-      '- Return valid JSON matching the required schema: { "cues": [{ "startSec": number, "endSec": number, "text": string }] }.',
-      "",
-      `Lines to align (${lines.length} total):`,
-      numberedLines,
-    ].join("\n");
-  } else {
-    prompt = [
+  return {
+    prompt: [
       "You are an expert song lyric and subtitle transcriber.",
       langInstruction,
       durationNote,
@@ -409,8 +444,138 @@ export async function generateOrAlignLyrics(req: GeminiLyricRequest): Promise<Ge
       "- Keep each line concise (roughly 3–12 words) so it displays cleanly as a video subtitle.",
       "- Use decimal seconds (e.g. 12.40, 16.85), strictly monotonic with startSec < endSec.",
       '- Return valid JSON matching the required schema: { "cues": [{ "startSec": number, "endSec": number, "text": string }] }.',
-    ].join("\n");
+    ].join("\n"),
+  };
+}
+
+async function streamInteractionAttempt(params: {
+  ai: GoogleGenAI;
+  model: string;
+  prompt: string;
+  uploadedUri: string;
+  mimeType: string;
+  speed: AlignmentSpeed;
+  durationSec?: number;
+  rawLineCount?: number;
+  attemptIndex: number;
+  totalAttempts: number;
+  fallbackNotice?: string;
+  userSignal?: AbortSignal;
+  attemptSignal: AbortSignal;
+  onProgress?: (update: ProgressCallbackPayload) => void;
+}): Promise<LyricCue[]> {
+  const {
+    ai,
+    model,
+    prompt,
+    uploadedUri,
+    mimeType,
+    speed,
+    durationSec,
+    rawLineCount,
+    attemptIndex,
+    totalAttempts,
+    fallbackNotice,
+    userSignal,
+    attemptSignal,
+    onProgress,
+  } = params;
+
+  const thinkingLevel = resolveThinkingLevel(model, speed);
+  const stream = await ai.interactions.create(
+    {
+      model,
+      input: [
+        { type: "text", text: prompt },
+        {
+          type: "audio",
+          uri: uploadedUri,
+          mime_type: mimeType,
+        },
+      ],
+      generation_config: {
+        thinking_level: thinkingLevel,
+      },
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: CUES_JSON_SCHEMA,
+      },
+      stream: true,
+    },
+    { signal: attemptSignal }
+  );
+
+  let fullText = "";
+  let lastReportedLines = -1;
+  let sawOutput = false;
+  const countLines = createIncrementalCueCounter();
+
+  for await (const event of stream) {
+    checkCancelled(userSignal);
+    const deltaText = extractStreamDeltaText(event);
+    if (!deltaText) continue;
+
+    fullText += deltaText;
+    const linesReceived = countLines(fullText);
+
+    if (!sawOutput || linesReceived !== lastReportedLines) {
+      sawOutput = true;
+      lastReportedLines = linesReceived;
+
+      const pct =
+        rawLineCount && rawLineCount > 0
+          ? Math.min(95, 22 + Math.round((linesReceived / rawLineCount) * 73))
+          : Math.min(92, 22 + Math.round((1 - Math.exp(-linesReceived / 18)) * 70));
+
+      const statusMsg =
+        rawLineCount && rawLineCount > 0
+          ? `Syncing lines: ${Math.min(linesReceived, rawLineCount)} / ${rawLineCount}`
+          : linesReceived > 0
+            ? `Transcribing lines: ${linesReceived} synced...`
+            : `Receiving timed cues from ${model}...`;
+
+      onProgress?.({
+        stage: "streaming",
+        progress: pct,
+        message: statusMsg,
+        activeModel: model,
+        attemptIndex,
+        totalAttempts,
+        linesReceived,
+        totalLines: rawLineCount,
+        fallbackNotice,
+      });
+    }
   }
+
+  if (!fullText.trim()) {
+    throw new Error(`${model} returned an empty response.`);
+  }
+
+  const cues = parseCuesFromJsonText(fullText, durationSec);
+  if (cues.length === 0) {
+    throw new Error(`No timed lyric cues could be parsed from ${model}.`);
+  }
+
+  return cues;
+}
+
+export async function generateOrAlignLyrics(req: GeminiLyricRequest): Promise<GeminiLyricResult> {
+  const apiKey = resolveApiKey(req.apiKey);
+  const speed: AlignmentSpeed = req.speed || "fast";
+  const enableFallback = req.enableFallback !== false;
+  const isAlignMode = Boolean(req.pastedLyrics && req.pastedLyrics.trim().length > 0);
+  const durationSec = req.asset.durationSec;
+
+  const modelChain = buildModelFallbackChain(req.model, enableFallback, isAlignMode);
+  const timeoutMs = resolveAttemptTimeoutMs(speed);
+  const { prompt, rawLineCount } = buildLyricPrompt({
+    languageLabel: req.languageLabel,
+    durationSec,
+    pastedLyrics: req.pastedLyrics,
+    isAlignMode,
+  });
 
   checkCancelled(req.signal);
 
@@ -481,99 +646,33 @@ export async function generateOrAlignLyrics(req: GeminiLyricRequest): Promise<Ge
       });
 
       try {
-        if (currentModel === "gemini-transcribe-1" && !isAlignMode) {
-          const cues = await transcribeWithDedicatedModel(
-            apiKey,
-            uploaded.uri,
-            uploaded.mimeType || uploadMime,
-            req.languageBcp47,
-            durationSec,
-            attemptController.signal
-          );
-          return { cues, modelUsed: currentModel, rawLineCount };
-        }
-
-        const thinkingLevel = resolveThinkingLevel(currentModel, speed);
-        const stream = await ai.interactions.create(
-          {
-            model: currentModel,
-            input: [
-              { type: "text", text: prompt },
-              {
-                type: "audio",
-                uri: uploaded.uri,
-                mime_type: uploaded.mimeType || uploadMime,
-              },
-            ],
-            generation_config: {
-              thinking_level: thinkingLevel,
-            },
-            response_format: {
-              type: "text",
-              mime_type: "application/json",
-              schema: CUES_JSON_SCHEMA,
-            },
-            stream: true,
-          },
-          { signal: attemptController.signal }
-        );
-
-        let fullText = "";
-        let lastReportedLines = -1;
-        let sawOutput = false;
-
-        for await (const event of stream) {
-          checkCancelled(req.signal);
-
-          if (event.event_type === "step.delta") {
-            const delta = (event as unknown as { delta?: { type?: string; text?: string } }).delta;
-            if (delta?.type === "text" && delta.text) {
-              fullText += delta.text;
-              const linesReceived = countCompletedCueObjects(fullText);
-
-              if (!sawOutput || linesReceived !== lastReportedLines) {
-                sawOutput = true;
-                lastReportedLines = linesReceived;
-
-                let pct: number;
-                if (rawLineCount && rawLineCount > 0) {
-                  pct = Math.min(95, 22 + Math.round((linesReceived / rawLineCount) * 73));
-                } else {
-                  // Smooth asymptotic curve for unknown line count (auto-gen)
-                  pct = Math.min(92, 22 + Math.round((1 - Math.exp(-linesReceived / 18)) * 70));
-                }
-
-                const statusMsg =
-                  rawLineCount && rawLineCount > 0
-                    ? `Syncing lines: ${Math.min(linesReceived, rawLineCount)} / ${rawLineCount}`
-                    : linesReceived > 0
-                      ? `Transcribing lines: ${linesReceived} synced...`
-                      : `Receiving timed cues from ${currentModel}...`;
-
-                req.onProgress?.({
-                  stage: "streaming",
-                  progress: pct,
-                  message: statusMsg,
-                  activeModel: currentModel,
-                  attemptIndex,
-                  totalAttempts: modelChain.length,
-                  linesReceived,
-                  totalLines: rawLineCount,
-                  fallbackNotice: lastFallbackNotice,
-                });
-              }
-            }
-          }
-        }
-
-        if (!fullText.trim()) {
-          throw new Error(`${currentModel} returned an empty response.`);
-        }
-
-        const cues = parseCuesFromJsonText(fullText, durationSec);
-        if (cues.length === 0) {
-          throw new Error(`No timed lyric cues could be parsed from ${currentModel}.`);
-        }
+        const effectiveMime = uploaded.mimeType || uploadMime;
+        const cues =
+          currentModel === "gemini-transcribe-1" && !isAlignMode
+            ? await transcribeWithDedicatedModel(
+                apiKey,
+                uploaded.uri,
+                effectiveMime,
+                req.languageBcp47,
+                durationSec,
+                attemptController.signal
+              )
+            : await streamInteractionAttempt({
+                ai,
+                model: currentModel,
+                prompt,
+                uploadedUri: uploaded.uri,
+                mimeType: effectiveMime,
+                speed,
+                durationSec,
+                rawLineCount,
+                attemptIndex,
+                totalAttempts: modelChain.length,
+                fallbackNotice: lastFallbackNotice,
+                userSignal: req.signal,
+                attemptSignal: attemptController.signal,
+                onProgress: req.onProgress,
+              });
 
         return { cues, modelUsed: currentModel, rawLineCount };
       } catch (err) {
