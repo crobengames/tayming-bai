@@ -23,6 +23,7 @@ import {
   buildAspectRatioOutputName,
   copyAspectView,
   createInitialAspectViewsSnapshot,
+  getDefaultMultiExportRatios,
   orderAspectRatios,
   resetAspectViewToDefaults,
   stripAspectRatioSuffix,
@@ -883,8 +884,8 @@ export default function App() {
   const handleToggleMultiExport = (enabled: boolean) => {
     setPendingOverwrite(null);
     setMultiExportEnabled(enabled);
-    if (enabled && multiExportRatios.length === 0) {
-      setMultiExportRatios([...ASPECT_RATIOS]);
+    if (enabled) {
+      setMultiExportRatios(getDefaultMultiExportRatios(views, exportConfig.aspectRatio));
     }
   };
 
@@ -1226,6 +1227,8 @@ export default function App() {
     pendingPlaybackRestoreRef.current = null;
     setActiveProjectId(project.id);
     setActiveProjectName(project.name);
+    setMultiExportEnabled(false);
+    setPendingOverwrite(null);
 
     const nextViews = buildViewsFromLoadedProject(loaded);
     resetEditorHistory({
@@ -1387,6 +1390,8 @@ export default function App() {
     setActiveProjectId(null);
     setActiveProjectName(null);
     setLastSavedFingerprint(null);
+    setMultiExportEnabled(false);
+    setPendingOverwrite(null);
     resetEditorHistory({
       audioAsset: null,
       cues: [],

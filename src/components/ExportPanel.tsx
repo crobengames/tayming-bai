@@ -259,25 +259,39 @@ export function ExportPanel({
                 {ASPECT_RATIOS.map((ratio) => {
                   const checked = selectedRatios.includes(ratio);
                   const isOnlySelected = checked && selectedRatios.length === 1;
+                  const isCustomized = customizedByRatio[ratio];
                   const dims = getOutputDimensions(exportConfig.resolution, ratio);
                   return (
                     <label
                       key={ratio}
+                      title={
+                        isCustomized
+                          ? `${ratio} — Edited independent view`
+                          : `${ratio} — Unedited (inherits layout if included)`
+                      }
                       className={`flex cursor-pointer flex-col gap-0.5 rounded border px-2 py-1.5 transition select-none ${
                         checked
                           ? "border-[#3771C8]/70 bg-[#3771C8]/15 text-white"
                           : "border-[#383838] bg-[#161616] text-neutral-400 hover:border-[#555]"
                       } ${isRunning ? "pointer-events-none opacity-60" : ""}`}
                     >
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          disabled={isRunning || isOnlySelected}
-                          checked={checked}
-                          onChange={() => onToggleMultiExportRatio(ratio)}
-                          className="h-3 w-3 rounded accent-[#00AA00]"
-                        />
-                        <span className="font-mono text-[11px] font-semibold">{ratio}</span>
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            disabled={isRunning || isOnlySelected}
+                            checked={checked}
+                            onChange={() => onToggleMultiExportRatio(ratio)}
+                            className="h-3 w-3 rounded accent-[#00AA00]"
+                          />
+                          <span className="font-mono text-[11px] font-semibold">{ratio}</span>
+                        </div>
+                        {isCustomized && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00AA00]"
+                            title="Edited view"
+                          />
+                        )}
                       </div>
                       <span className="pl-4.5 font-mono text-[9px] text-neutral-400">
                         {dims.width}×{dims.height}
@@ -287,7 +301,7 @@ export function ExportPanel({
                 })}
               </div>
               <p className="text-[10px] text-neutral-400">
-                Renders 1 MP4 per selected ratio using each ratio&apos;s own saved view.
+                Edited views are checked by default. Check unedited ratios to include them too.
               </p>
             </div>
           )}

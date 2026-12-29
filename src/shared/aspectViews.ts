@@ -202,6 +202,14 @@ export function getCustomizedRatios<T extends AspectViewBase>(
   return ASPECT_RATIOS.filter((ratio) => views[ratio].customized);
 }
 
+export function getDefaultMultiExportRatios<T extends AspectViewBase>(
+  views: AspectViewsMap<T>,
+  activeRatio: AspectRatio
+): AspectRatio[] {
+  const customized = getCustomizedRatios(views);
+  return customized.length > 0 ? customized : [activeRatio];
+}
+
 export function orderAspectRatios(ratios: Iterable<AspectRatio>): AspectRatio[] {
   const set = new Set<AspectRatio>(ratios);
   return ASPECT_RATIOS.filter((ratio) => set.has(ratio));

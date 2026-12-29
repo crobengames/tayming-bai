@@ -4,6 +4,7 @@ import {
   copyAspectView,
   createInitialAspectViewsSnapshot,
   getCustomizedRatios,
+  getDefaultMultiExportRatios,
   orderAspectRatios,
   resetAspectViewToDefaults,
   stripAspectRatioSuffix,
@@ -157,5 +158,23 @@ describe("aspectViews state helpers", () => {
     expect(stripAspectRatioSuffix("My Song")).toBe("My Song");
 
     expect(orderAspectRatios(["1:1", "16:9", "9:16", "16:9"])).toEqual(["16:9", "9:16", "1:1"]);
+  });
+
+  it("defaults multi-export selection to edited ratios only, falling back to active ratio when none edited", () => {
+    let views = createInitialAspectViewsSnapshot();
+    expect(getDefaultMultiExportRatios(views, "16:9")).toEqual(["16:9"]);
+    expect(getDefaultMultiExportRatios(views, "9:16")).toEqual(["9:16"]);
+
+    views = updateActiveAspectView(views, "16:9", (v) => ({
+      ...v,
+      style: { ...v.style, fontSizePx: 60 },
+    }));
+    expect(getDefaultMultiExportRatios(views, "9:16")).toEqual(["16:9"]);
+
+    views = updateActiveAspectView(views, "9:16", (v) => ({
+      ...v,
+      style: { ...v.style, fontSizePx: 44 },
+    }));
+    expect(getDefaultMultiExportRatios(views, "1:1")).toEqual(["16:9", "9:16"]);
   });
 });
