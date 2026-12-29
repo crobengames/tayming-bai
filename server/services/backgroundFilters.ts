@@ -1,12 +1,11 @@
+import type { BackgroundConfig } from "../../src/shared/types.js";
 import {
   computeBackgroundImageRect,
   computeRotatedBackdropSize,
   computeVignetteAlpha,
   normalizeBackgroundConfig,
-  parseHexRgb,
-  toFfmpegHexColor,
-  type BackgroundConfig,
-} from "../../src/shared/types.js";
+} from "../../src/shared/backgroundConfig.js";
+import { parseHexRgb, toFfmpegHexColor } from "../../src/shared/colorUtils.js";
 
 /**
  * Generates a binary P5 grayscale PGM radial vignette alpha mask (1 byte/pixel)

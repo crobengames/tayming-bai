@@ -4,7 +4,9 @@ import {
   WAVEFORM_MIN_ZOOM,
   clampViewport,
   computeAutoFollowViewStart,
+  computeSnappedFadeDrag,
   computeWaveformPeaksFromPcm,
+  normalizeTrimRangePatch,
   resamplePeaksForViewport,
   snapTimeToTarget,
   snapWindowToTarget,
@@ -154,5 +156,50 @@ describe("export trim playhead snapping", () => {
       thresholdSec: 1.0,
     });
     expect(res).toEqual({ startSec: 0, snappedEdge: null });
+  });
+});
+
+describe("shared trim and fade drag helpers", () => {
+  it("normalizes trim boundaries and clears flush edges back to undefined", () => {
+    expect(normalizeTrimRangePatch(0.005, 119.995, 120)).toEqual({
+      trimStartSec: undefined,
+      trimEndSec: undefined,
+    });
+    expect(normalizeTrimRangePatch(12.345, 50.678, 120)).toEqual({
+      trimStartSec: 12.35,
+      trimEndSec: 50.68,
+    });
+  });
+
+  it("computes snapped fade-in/out drags and disables below threshold", () => {
+    const disabled = computeSnappedFadeDrag({
+      side: "in",
+      rawTimeSec: 10.02,
+      trimStartSec: 10,
+      trimEndSec: 40,
+      clipDurationSec: 30,
+      playheadSec: 20,
+      snapThresholdSec: 0.5,
+      otherFadeSec: 2,
+    });
+    expect(disabled.patch).toEqual({ fadeInEnabled: false, trimFadeEdges: false });
+
+    const snapped = computeSnappedFadeDrag({
+      side: "in",
+      rawTimeSec: 13.2,
+      trimStartSec: 10,
+      trimEndSec: 40,
+      clipDurationSec: 30,
+      playheadSec: 13.5,
+      snapThresholdSec: 0.5,
+      otherFadeSec: 2,
+    });
+    expect(snapped.snapped).toBe(true);
+    expect(snapped.effectiveSec).toBe(3.5);
+    expect(snapped.patch).toEqual({
+      fadeInEnabled: true,
+      fadeInSec: 3.5,
+      trimFadeEdges: false,
+    });
   });
 });

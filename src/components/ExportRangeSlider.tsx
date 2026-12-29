@@ -4,15 +4,14 @@ import {
   DEFAULT_FADE_DURATION_SEC,
   type ExportFadeMode,
 } from "../shared/types";
+import { formatTimestamp, parseTimestamp } from "../shared/subtitles";
 import {
   DEFAULT_CUSTOM_EXPORT_LENGTH_SEC,
   MIN_EXPORT_CLIP_SEC,
   computeWindowRangeFromStart,
-  formatTimestamp,
-  parseTimestamp,
   resolveExportFadeConfig,
   resolveExportTrimRange,
-} from "../shared/subtitles";
+} from "../shared/exportTiming";
 import { snapTimeToTarget, snapWindowToTarget } from "../shared/waveform";
 import { WaveformCanvas } from "./WaveformCanvas";
 import { WaveformFadeOverlay } from "./WaveformFadeOverlay";

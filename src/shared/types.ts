@@ -1,57 +1,26 @@
-import {
-  DEFAULT_BACKGROUND_EXTRAS,
-  type BackgroundEffect,
-  type BackgroundMirrorMode,
-  type BackgroundOverlayMode,
-} from "./backgroundConfig.js";
-
-export type {
-  AspectRatioMetrics,
-  BackgroundEffect,
-  BackgroundMirrorMode,
-  BackgroundOverlayMode,
-  LogoCornerPreset,
-  PositionPreset,
-} from "./backgroundConfig.js";
-export {
-  BACKGROUND_EFFECT_OPTIONS,
-  BACKGROUND_MIRROR_OPTIONS,
-  BG_MOSAIC_MAX,
-  BG_MOSAIC_MIN,
-  BG_OFFSET_MAX,
-  BG_OFFSET_MIN,
-  BG_POSTERIZE_MAX,
-  BG_POSTERIZE_MIN,
-  BG_ROTATION_MAX,
-  BG_ROTATION_MIN,
-  BG_SCALE_MAX,
-  BG_SCALE_MIN,
-  BG_TILE_MAX,
-  BG_TILE_MIN,
-  LOGO_POS_MAX,
-  LOGO_POS_MIN,
-  VERTICAL_SAFE_BOTTOM,
-  VERTICAL_SAFE_TOP,
-  computeBackgroundImageRect,
-  computeLogoCornerPresets,
-  computeLyricsPositionPresets,
-  computeRotatedBackdropSize,
-  computeVignetteAlpha,
-  computeVisualizerPositionPresets,
-  getAspectRatioMetrics,
-  normalizeBackgroundConfig,
-  normalizeHexColor,
-  normalizeLogoConfig,
-  parseHexRgb,
-  stepBackgroundRotation,
-  toFfmpegHexColor,
-} from "./backgroundConfig.js";
+import { clampNumber, normalizeHexColor } from "./colorUtils.js";
 
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
 export type DisplayMode = "single" | "current-next" | "three-line";
 export type TransitionEffect = "fade" | "scroll" | "none";
 export type BackgroundFit = "cover" | "contain" | "blur-fill";
+export type BackgroundOverlayMode = "none" | "dim" | "vignette";
+export type BackgroundEffect =
+  | "original"
+  | "desaturate"
+  | "color-tint"
+  | "hue-shift"
+  | "duotone"
+  | "sepia"
+  | "blur"
+  | "mosaic"
+  | "mirror"
+  | "tile"
+  | "invert"
+  | "high-contrast"
+  | "posterize";
+export type BackgroundMirrorMode = "flip-h" | "flip-v" | "split-lr" | "quad";
 export type TextAlign = "left" | "center" | "right";
 export type AlignmentSpeed = "fast" | "balanced" | "accurate";
 export type VisualizerStyle = "bars" | "wave" | "line";
@@ -69,6 +38,19 @@ export const FALLBACK_MODEL_CHAIN = [
   "gemini-4-hydrogen",
   "gemini-3.5-flash-lite",
 ] as const;
+
+export const DEFAULT_GEMINI_MODEL = FALLBACK_MODEL_CHAIN[0];
+
+export const GEMINI_MODEL_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "gemini-helium", label: "gemini-helium (Default — fast & accurate)" },
+  { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen (Fast general multimodal)" },
+  { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fastest / lowest cost)" },
+  { id: "gemini-4-neon", label: "gemini-4-neon (Higher accuracy for tricky songs)" },
+  {
+    id: "gemini-transcribe-1",
+    label: "gemini-transcribe-1 (Dedicated speech-to-text, auto-gen only)",
+  },
+];
 
 export type LyricJobStage =
   | "uploading"
@@ -94,6 +76,15 @@ export interface LyricJobProgress {
   cues?: LyricCue[];
   modelUsed?: string;
   error?: string;
+}
+
+export interface ExportJobProgress {
+  status: "running" | "done" | "error" | "cancelled";
+  progress: number; // 0..100
+  message?: string;
+  error?: string;
+  downloadName?: string;
+  savedPath?: string;
 }
 
 export interface LyricCue {
@@ -439,10 +430,27 @@ export const FONT_OPTIONS: string[] = [
 
 export const DEFAULT_BACKGROUND_CONFIG: BackgroundConfig = {
   mode: "color",
+  imageVisible: true,
   color: "#000000",
   fit: "cover",
   dimOpacity: 0,
-  ...DEFAULT_BACKGROUND_EXTRAS,
+  overlayMode: "none",
+  overlayColor: "#000000",
+  overlayOpacity: 0.4,
+  vignetteSoftness: 0.55,
+  effect: "original",
+  effectIntensity: 1,
+  effectColor: "#3771c8",
+  effectSecondaryColor: "#ff6600",
+  hueDegrees: 180,
+  mosaicSize: 16,
+  mirrorMode: "flip-h",
+  tileCount: 3,
+  posterizeLevels: 5,
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+  rotation: 0,
 };
 
 export const DEFAULT_LOGO_CONFIG: LogoConfig = {
@@ -510,40 +518,115 @@ export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
   fadeMode: "audio",
 };
 
+function cloneGradientColors(
+  raw: unknown,
+  fallback: readonly string[]
+): string[] {
+  if (Array.isArray(raw) && raw.length >= 2) {
+    return raw
+      .slice(0, MAX_GRADIENT_COLORS)
+      .map((c, idx) =>
+        normalizeHexColor(typeof c === "string" ? c : undefined, fallback[idx % fallback.length])
+      );
+  }
+  return [...fallback];
+}
+
 export function normalizeLyricsStyleConfig(
   raw?: Partial<LyricsStyleConfig> | null
 ): LyricsStyleConfig {
   const src = raw ?? {};
-  const transitionMs =
+  const rawTransitionMs =
     typeof src.transitionMs === "number"
       ? src.transitionMs
       : typeof src.fadeMs === "number"
         ? src.fadeMs
         : DEFAULT_LYRICS_STYLE.transitionMs;
+  const transitionMs = Math.round(
+    clampNumber(rawTransitionMs, 0, 1500, DEFAULT_LYRICS_STYLE.transitionMs)
+  );
+  const displayMode: DisplayMode =
+    src.displayMode === "single" ||
+    src.displayMode === "current-next" ||
+    src.displayMode === "three-line"
+      ? src.displayMode
+      : DEFAULT_LYRICS_STYLE.displayMode;
+  const transitionEffect: TransitionEffect =
+    src.transitionEffect === "fade" ||
+    src.transitionEffect === "scroll" ||
+    src.transitionEffect === "none"
+      ? src.transitionEffect
+      : DEFAULT_LYRICS_STYLE.transitionEffect;
+  const align: TextAlign =
+    src.align === "left" || src.align === "right" || src.align === "center"
+      ? src.align
+      : DEFAULT_LYRICS_STYLE.align;
 
   return {
     ...DEFAULT_LYRICS_STYLE,
     ...src,
     enabled: src.enabled !== false,
-    textColorMode: src.textColorMode === "gradient" ? "gradient" : "solid",
-    textGradientColors:
-      Array.isArray(src.textGradientColors) && src.textGradientColors.length >= 2
-        ? src.textGradientColors
-        : DEFAULT_LYRICS_STYLE.textGradientColors,
-    textGradientDirection: src.textGradientDirection === "vertical" ? "vertical" : "horizontal",
-    shadowColor:
-      typeof src.shadowColor === "string" && src.shadowColor.trim()
-        ? src.shadowColor
-        : DEFAULT_LYRICS_STYLE.shadowColor,
-    shadowDepth:
-      typeof src.shadowDepth === "number" ? src.shadowDepth : DEFAULT_LYRICS_STYLE.shadowDepth,
-    transitionEffect: src.transitionEffect || DEFAULT_LYRICS_STYLE.transitionEffect,
+    displayMode,
+    transitionEffect,
     transitionMs,
     fadeMs: transitionMs,
-    inactiveOpacity:
-      typeof src.inactiveOpacity === "number"
-        ? src.inactiveOpacity
-        : DEFAULT_LYRICS_STYLE.inactiveOpacity,
+    inactiveOpacity: clampNumber(
+      src.inactiveOpacity ?? DEFAULT_LYRICS_STYLE.inactiveOpacity,
+      0.1,
+      1,
+      DEFAULT_LYRICS_STYLE.inactiveOpacity
+    ),
+    x: clampNumber(src.x ?? DEFAULT_LYRICS_STYLE.x, 0, 1, DEFAULT_LYRICS_STYLE.x),
+    y: clampNumber(src.y ?? DEFAULT_LYRICS_STYLE.y, 0, 1, DEFAULT_LYRICS_STYLE.y),
+    maxWidthPct: clampNumber(
+      src.maxWidthPct ?? DEFAULT_LYRICS_STYLE.maxWidthPct,
+      0.2,
+      1,
+      DEFAULT_LYRICS_STYLE.maxWidthPct
+    ),
+    fontFamily:
+      typeof src.fontFamily === "string" && src.fontFamily.trim()
+        ? src.fontFamily.trim()
+        : DEFAULT_LYRICS_STYLE.fontFamily,
+    fontSizePx: Math.round(
+      clampNumber(
+        src.fontSizePx ?? DEFAULT_LYRICS_STYLE.fontSizePx,
+        12,
+        200,
+        DEFAULT_LYRICS_STYLE.fontSizePx
+      )
+    ),
+    bold: src.bold !== false,
+    textColor: normalizeHexColor(src.textColor, DEFAULT_LYRICS_STYLE.textColor),
+    textColorMode: src.textColorMode === "gradient" ? "gradient" : "solid",
+    textGradientColors: cloneGradientColors(
+      src.textGradientColors,
+      DEFAULT_LYRICS_STYLE.textGradientColors
+    ),
+    textGradientDirection: src.textGradientDirection === "vertical" ? "vertical" : "horizontal",
+    align,
+    outlineColor: normalizeHexColor(src.outlineColor, DEFAULT_LYRICS_STYLE.outlineColor),
+    outlineWidth: clampNumber(
+      src.outlineWidth ?? DEFAULT_LYRICS_STYLE.outlineWidth,
+      0,
+      12,
+      DEFAULT_LYRICS_STYLE.outlineWidth
+    ),
+    shadowColor: normalizeHexColor(src.shadowColor, DEFAULT_LYRICS_STYLE.shadowColor),
+    shadowDepth: clampNumber(
+      src.shadowDepth ?? DEFAULT_LYRICS_STYLE.shadowDepth,
+      0,
+      12,
+      DEFAULT_LYRICS_STYLE.shadowDepth
+    ),
+    boxEnabled: Boolean(src.boxEnabled),
+    boxColor: normalizeHexColor(src.boxColor, DEFAULT_LYRICS_STYLE.boxColor),
+    boxOpacity: clampNumber(
+      src.boxOpacity ?? DEFAULT_LYRICS_STYLE.boxOpacity,
+      0,
+      1,
+      DEFAULT_LYRICS_STYLE.boxOpacity
+    ),
   };
 }
 
@@ -551,15 +634,42 @@ export function normalizeVisualizerConfig(
   raw?: Partial<VisualizerConfig> | null
 ): VisualizerConfig {
   const src = raw ?? {};
+  const style: VisualizerStyle =
+    src.style === "wave" || src.style === "line" || src.style === "bars"
+      ? src.style
+      : DEFAULT_VISUALIZER_CONFIG.style;
   return {
     ...DEFAULT_VISUALIZER_CONFIG,
     ...src,
+    enabled: Boolean(src.enabled ?? DEFAULT_VISUALIZER_CONFIG.enabled),
+    style,
+    x: clampNumber(src.x ?? DEFAULT_VISUALIZER_CONFIG.x, 0, 1, DEFAULT_VISUALIZER_CONFIG.x),
+    y: clampNumber(src.y ?? DEFAULT_VISUALIZER_CONFIG.y, 0, 1, DEFAULT_VISUALIZER_CONFIG.y),
+    widthPct: clampNumber(
+      src.widthPct ?? DEFAULT_VISUALIZER_CONFIG.widthPct,
+      0.1,
+      1,
+      DEFAULT_VISUALIZER_CONFIG.widthPct
+    ),
+    heightPct: clampNumber(
+      src.heightPct ?? DEFAULT_VISUALIZER_CONFIG.heightPct,
+      0.04,
+      0.5,
+      DEFAULT_VISUALIZER_CONFIG.heightPct
+    ),
+    color: normalizeHexColor(src.color, DEFAULT_VISUALIZER_CONFIG.color),
     colorMode: src.colorMode === "solid" ? "solid" : "gradient",
-    gradientColors:
-      Array.isArray(src.gradientColors) && src.gradientColors.length >= 2
-        ? src.gradientColors
-        : DEFAULT_VISUALIZER_CONFIG.gradientColors,
+    gradientColors: cloneGradientColors(
+      src.gradientColors,
+      DEFAULT_VISUALIZER_CONFIG.gradientColors
+    ),
     gradientDirection: src.gradientDirection === "vertical" ? "vertical" : "horizontal",
+    opacity: clampNumber(
+      src.opacity ?? DEFAULT_VISUALIZER_CONFIG.opacity,
+      0.05,
+      1,
+      DEFAULT_VISUALIZER_CONFIG.opacity
+    ),
   };
 }
 
@@ -595,14 +705,12 @@ export function normalizeExportConfig(raw?: Partial<ExportConfig> | null): Expor
         ? Math.max(0, src.trimEndSec)
         : undefined,
     trimFadeEdges: Boolean(src.trimFadeEdges),
-    fadeInEnabled:
-      typeof src.fadeInEnabled === "boolean" ? src.fadeInEnabled : false,
+    fadeInEnabled: typeof src.fadeInEnabled === "boolean" ? src.fadeInEnabled : false,
     fadeInSec:
       typeof src.fadeInSec === "number" && Number.isFinite(src.fadeInSec)
         ? Math.max(MIN_FADE_DURATION_SEC, Math.min(MAX_FADE_DURATION_SEC, src.fadeInSec))
         : DEFAULT_FADE_DURATION_SEC,
-    fadeOutEnabled:
-      typeof src.fadeOutEnabled === "boolean" ? src.fadeOutEnabled : false,
+    fadeOutEnabled: typeof src.fadeOutEnabled === "boolean" ? src.fadeOutEnabled : false,
     fadeOutSec:
       typeof src.fadeOutSec === "number" && Number.isFinite(src.fadeOutSec)
         ? Math.max(MIN_FADE_DURATION_SEC, Math.min(MAX_FADE_DURATION_SEC, src.fadeOutSec))

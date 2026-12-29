@@ -8,13 +8,12 @@ import {
   type LyricCue,
   type MediaAsset,
 } from "../shared/types";
+import { findActiveCueIndex, formatTimestamp } from "../shared/subtitles";
 import {
   MIN_EXPORT_CLIP_SEC,
-  findActiveCueIndex,
-  formatTimestamp,
   resolveExportFadeConfig,
   resolveExportTrimRange,
-} from "../shared/subtitles";
+} from "../shared/exportTiming";
 import {
   WAVEFORM_MAX_ZOOM,
   WAVEFORM_MIN_ZOOM,

@@ -1,5 +1,6 @@
 import type { LyricCue, LyricsStyleConfig, TextAlign } from "../../src/shared/types.js";
-import { applyOffset, clipCuesToRange, sanitizeCues } from "../../src/shared/subtitles.js";
+import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
+import { clipCuesToRange } from "../../src/shared/exportTiming.js";
 import {
   computeMaxCharsPerLine,
   computeNextCenterOffsetUnits,

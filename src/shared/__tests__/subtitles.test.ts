@@ -1,23 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_CUSTOM_EXPORT_LENGTH_SEC,
-  MIN_EXPORT_CLIP_SEC,
   applyOffset,
-  clipCuesToRange,
-  computeFadeGainAtTime,
-  computeWindowRangeFromStart,
   findActiveCueIndex,
   formatLrc,
   formatSrt,
-  getOutputDimensions,
   parseLrc,
   parseSrt,
   parseTimestamp,
-  resolveExportFadeConfig,
-  resolveExportTrimRange,
   sanitizeCues,
   stripSectionHeaders,
 } from "../subtitles";
+import {
+  DEFAULT_CUSTOM_EXPORT_LENGTH_SEC,
+  MIN_EXPORT_CLIP_SEC,
+  clipCuesToRange,
+  computeFadeGainAtTime,
+  computeWindowRangeFromStart,
+  getOutputDimensions,
+  resolveExportFadeConfig,
+  resolveExportTrimRange,
+} from "../exportTiming";
 
 describe("stripSectionHeaders", () => {
   it("strips [Verse], [Pre-Chorus], [Chorus], [Bridge] tags while keeping Cebuano lyrics verbatim", () => {
@@ -114,7 +116,7 @@ describe("SRT & LRC round trips", () => {
     expect(lrc.trim().split("\n")).toHaveLength(1);
   });
 
-  it("formats and parses LRC timestamps accurately", () => {
+  it("formats and parses LRC timestamps accurately including colon centiseconds [mm:ss:xx]", () => {
     const cues = [
       { id: "a", startSec: 10.2, endSec: 13.0, text: "Line one" },
       { id: "b", startSec: 14.5, endSec: 18.0, text: "Line two" },
@@ -125,6 +127,13 @@ describe("SRT & LRC round trips", () => {
     expect(parsed).toHaveLength(2);
     expect(parsed[0].startSec).toBeCloseTo(10.2, 2);
     expect(parsed[1].text).toBe("Line two");
+
+    // Legacy LRC colon centisecond syntax [01:23:45] must parse as 83.45s, not 1h 23m 45s
+    const colonLrc = "[01:23:45]Bisaya line\n[01:27:10]Next line\n";
+    const parsedColon = parseLrc(colonLrc);
+    expect(parsedColon).toHaveLength(2);
+    expect(parsedColon[0].startSec).toBeCloseTo(83.45, 2);
+    expect(parsedColon[1].startSec).toBeCloseTo(87.1, 2);
   });
 
   it("parses flexible timestamp inputs", () => {

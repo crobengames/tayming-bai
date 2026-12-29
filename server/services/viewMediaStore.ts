@@ -8,11 +8,13 @@ import type {
   SavedProjectView,
 } from "../../src/shared/types.js";
 import {
-  normalizeBackgroundConfig,
-  normalizeLogoConfig,
   normalizeLyricsStyleConfig,
   normalizeVisualizerConfig,
 } from "../../src/shared/types.js";
+import {
+  normalizeBackgroundConfig,
+  normalizeLogoConfig,
+} from "../../src/shared/backgroundConfig.js";
 import { ASPECT_RATIOS } from "../../src/shared/aspectViews.js";
 import { registerExistingFile, toPublicAsset, type StoredAsset } from "./mediaStore.js";
 

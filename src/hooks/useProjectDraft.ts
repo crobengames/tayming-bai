@@ -6,9 +6,7 @@ import {
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
-  normalizeBackgroundConfig,
   normalizeExportConfig,
-  normalizeLogoConfig,
   normalizeLyricsStyleConfig,
   normalizeVisualizerConfig,
   type AlignmentSpeed,
@@ -20,6 +18,10 @@ import {
   type LyricsStyleConfig,
   type VisualizerConfig,
 } from "../shared/types";
+import {
+  normalizeBackgroundConfig,
+  normalizeLogoConfig,
+} from "../shared/backgroundConfig";
 import {
   ASPECT_RATIOS,
   cloneVisualFields,

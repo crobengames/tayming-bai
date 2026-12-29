@@ -19,19 +19,21 @@ import {
   DEFAULT_VISUALIZER_CONFIG,
   FONT_OPTIONS,
   MAX_GRADIENT_COLORS,
-  computeLyricsPositionPresets,
-  computeVisualizerPositionPresets,
   type AspectRatio,
   type DisplayMode,
   type GradientDirection,
   type LyricsStyleConfig,
-  type PositionPreset,
   type PresetSummary,
   type TextAlign,
   type TransitionEffect,
   type VisualizerConfig,
   type VisualizerStyle,
 } from "../shared/types";
+import {
+  computeLyricsPositionPresets,
+  computeVisualizerPositionPresets,
+  type PositionPreset,
+} from "../shared/positionPresets";
 import { SliderInput } from "./SliderInput";
 
 interface StylePanelProps {

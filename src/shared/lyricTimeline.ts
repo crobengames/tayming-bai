@@ -1,4 +1,5 @@
 import type { DisplayMode, LyricCue } from "./types.js";
+import { round3 } from "./colorUtils.js";
 import {
   computeNextCenterOffsetUnits,
   computePrevCenterOffsetUnits,
@@ -283,8 +284,4 @@ export function evaluateScrollTracksAtTime(
   }
 
   return active;
-}
-
-function round3(val: number): number {
-  return Math.round(val * 1000) / 1000;
 }

@@ -1,29 +1,36 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_LYRICS_STYLE,
+  DEFAULT_VISUALIZER_CONFIG,
+  normalizeExportConfig,
+  normalizeLyricsStyleConfig,
+  normalizeVisualizerConfig,
+} from "../types.js";
+import {
   BG_OFFSET_MAX,
   BG_OFFSET_MIN,
   BG_ROTATION_MAX,
   BG_ROTATION_MIN,
   BG_SCALE_MAX,
   BG_SCALE_MIN,
-  DEFAULT_BACKGROUND_CONFIG,
   LOGO_POS_MAX,
   LOGO_POS_MIN,
-  VERTICAL_SAFE_BOTTOM,
-  VERTICAL_SAFE_TOP,
   computeBackgroundImageRect,
-  computeLogoCornerPresets,
-  computeLyricsPositionPresets,
   computeRotatedBackdropSize,
   computeVignetteAlpha,
+  normalizeBackgroundConfig,
+  normalizeLogoConfig,
+  stepBackgroundRotation,
+} from "../backgroundConfig.js";
+import {
+  VERTICAL_SAFE_BOTTOM,
+  VERTICAL_SAFE_TOP,
+  computeLogoCornerPresets,
+  computeLyricsPositionPresets,
   computeVisualizerPositionPresets,
   getAspectRatioMetrics,
-  normalizeBackgroundConfig,
-  normalizeExportConfig,
-  normalizeLogoConfig,
-  normalizeLyricsStyleConfig,
-  stepBackgroundRotation,
-} from "../types.js";
+} from "../positionPresets.js";
 
 describe("normalizeBackgroundConfig", () => {
   it("migrates legacy dimOpacity > 0 to overlayMode='dim' with #000000 default color", () => {
@@ -48,6 +55,17 @@ describe("normalizeBackgroundConfig", () => {
     );
     expect(normalizeLyricsStyleConfig().enabled).toBe(true);
     expect(normalizeLyricsStyleConfig({ enabled: false }).enabled).toBe(false);
+
+    // Clones default gradient arrays (no shared mutation) and clamps numeric bounds
+    const normStyle = normalizeLyricsStyleConfig({ fontSizePx: 999, outlineWidth: -5 });
+    expect(normStyle.fontSizePx).toBe(200);
+    expect(normStyle.outlineWidth).toBe(0);
+    expect(normStyle.textGradientColors).not.toBe(DEFAULT_LYRICS_STYLE.textGradientColors);
+
+    const normViz = normalizeVisualizerConfig({ opacity: 5, heightPct: 0.001 });
+    expect(normViz.opacity).toBe(1);
+    expect(normViz.heightPct).toBe(0.04);
+    expect(normViz.gradientColors).not.toBe(DEFAULT_VISUALIZER_CONFIG.gradientColors);
   });
 
   it("clamps scale, offsets, mosaic, tile, posterize, and normalizes hex colors", () => {

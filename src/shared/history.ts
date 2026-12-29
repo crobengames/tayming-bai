@@ -7,6 +7,8 @@ export interface HistoryState<T> {
   future: T[];
   lastCoalesceKey: string | null;
   lastCommitAt: number;
+  /** Snapshot captured at beginHistoryTransaction; kept in pure state for React StrictMode safety. */
+  transactionStart: T | null;
 }
 
 export interface PushHistoryOptions<T> {
@@ -17,6 +19,18 @@ export interface PushHistoryOptions<T> {
   isEqual?: (a: T, b: T) => boolean;
 }
 
+export interface EndTransactionOptions<T> {
+  maxDepth?: number;
+  isEqual?: (a: T, b: T) => boolean;
+}
+
+function appendToPast<T>(past: T[], item: T, maxDepth: number): T[] {
+  const safeMax = Math.max(1, maxDepth);
+  return past.length >= safeMax
+    ? [...past.slice(past.length - safeMax + 1), item]
+    : [...past, item];
+}
+
 export function createHistoryState<T>(initial: T): HistoryState<T> {
   return {
     past: [],
@@ -24,6 +38,7 @@ export function createHistoryState<T>(initial: T): HistoryState<T> {
     future: [],
     lastCoalesceKey: null,
     lastCommitAt: 0,
+    transactionStart: null,
   };
 }
 
@@ -35,11 +50,51 @@ export function canRedo<T>(state: HistoryState<T>): boolean {
   return state.future.length > 0;
 }
 
+export function beginHistoryTransaction<T>(state: HistoryState<T>): HistoryState<T> {
+  if (state.transactionStart !== null) {
+    return state;
+  }
+  return {
+    ...state,
+    transactionStart: state.present,
+  };
+}
+
+export function endHistoryTransaction<T>(
+  state: HistoryState<T>,
+  options: EndTransactionOptions<T> = {}
+): HistoryState<T> {
+  const startSnap = state.transactionStart;
+  if (startSnap === null) {
+    return state;
+  }
+  const isEqual = options.isEqual ?? Object.is;
+  if (isEqual(startSnap, state.present)) {
+    return {
+      ...state,
+      transactionStart: null,
+    };
+  }
+  const maxDepth = Math.max(1, options.maxDepth ?? DEFAULT_HISTORY_MAX_DEPTH);
+  return {
+    past: appendToPast(state.past, startSnap, maxDepth),
+    present: state.present,
+    future: [],
+    lastCoalesceKey: null,
+    lastCommitAt: 0,
+    transactionStart: null,
+  };
+}
+
 export function pushHistory<T>(
   state: HistoryState<T>,
   next: T,
   options: PushHistoryOptions<T> = {}
 ): HistoryState<T> {
+  if (state.transactionStart !== null) {
+    return replacePresentHistory(state, next);
+  }
+
   const isEqual = options.isEqual ?? Object.is;
   if (isEqual(state.present, next)) {
     return state;
@@ -64,6 +119,7 @@ export function pushHistory<T>(
         future: [],
         lastCoalesceKey: null,
         lastCommitAt: 0,
+        transactionStart: null,
       };
     }
     return {
@@ -72,25 +128,24 @@ export function pushHistory<T>(
       future: [],
       lastCoalesceKey: coalesceKey,
       lastCommitAt: now,
+      transactionStart: null,
     };
   }
 
-  const nextPast =
-    state.past.length >= maxDepth
-      ? [...state.past.slice(state.past.length - maxDepth + 1), state.present]
-      : [...state.past, state.present];
-
   return {
-    past: nextPast,
+    past: appendToPast(state.past, state.present, maxDepth),
     present: next,
     future: [],
     lastCoalesceKey: coalesceKey,
     lastCommitAt: coalesceKey !== null ? now : 0,
+    transactionStart: null,
   };
 }
 
 export function undoHistory<T>(state: HistoryState<T>): HistoryState<T> {
-  if (state.past.length === 0) return state;
+  if (state.past.length === 0) {
+    return state.transactionStart !== null ? { ...state, transactionStart: null } : state;
+  }
   const previous = state.past[state.past.length - 1];
   return {
     past: state.past.slice(0, -1),
@@ -98,11 +153,14 @@ export function undoHistory<T>(state: HistoryState<T>): HistoryState<T> {
     future: [state.present, ...state.future],
     lastCoalesceKey: null,
     lastCommitAt: 0,
+    transactionStart: null,
   };
 }
 
 export function redoHistory<T>(state: HistoryState<T>): HistoryState<T> {
-  if (state.future.length === 0) return state;
+  if (state.future.length === 0) {
+    return state.transactionStart !== null ? { ...state, transactionStart: null } : state;
+  }
   const [next, ...restFuture] = state.future;
   return {
     past: [...state.past, state.present],
@@ -110,6 +168,7 @@ export function redoHistory<T>(state: HistoryState<T>): HistoryState<T> {
     future: restFuture,
     lastCoalesceKey: null,
     lastCommitAt: 0,
+    transactionStart: null,
   };
 }
 

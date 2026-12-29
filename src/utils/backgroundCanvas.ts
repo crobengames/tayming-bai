@@ -1,11 +1,11 @@
+import type { BackgroundConfig } from "../shared/types";
 import {
   computeBackgroundImageRect,
   computeRotatedBackdropSize,
   computeVignetteAlpha,
   normalizeBackgroundConfig,
-  parseHexRgb,
-  type BackgroundConfig,
-} from "../shared/types";
+} from "../shared/backgroundConfig";
+import { parseHexRgb } from "../shared/colorUtils";
 
 function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);

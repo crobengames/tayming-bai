@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  beginHistoryTransaction,
   canRedo,
   canUndo,
   createHistoryState,
+  endHistoryTransaction,
   pushHistory,
   redoHistory,
   replacePresentHistory,
@@ -102,5 +104,39 @@ describe("history state manager", () => {
     expect(reset.present).toEqual({ label: "fresh" });
     expect(canUndo(reset)).toBe(false);
     expect(canRedo(reset)).toBe(false);
+  });
+
+  it("groups drag transactions cleanly and stays pure under React StrictMode double-invocation", () => {
+    const isEqual = (a: { x: number }, b: { x: number }) => a.x === b.x;
+    let state = createHistoryState({ x: 10 });
+
+    const begun1 = beginHistoryTransaction(state);
+    const begun2 = beginHistoryTransaction(state);
+    expect(begun1).toEqual(begun2);
+    state = begun2;
+
+    state = pushHistory(state, { x: 25 }, { isEqual });
+    state = pushHistory(state, { x: 50 }, { isEqual });
+    expect(state.present).toEqual({ x: 50 });
+    expect(state.past).toEqual([]);
+
+    const ended1 = endHistoryTransaction(state, { isEqual });
+    const ended2 = endHistoryTransaction(state, { isEqual });
+    expect(ended1).toEqual(ended2);
+    state = ended2;
+
+    expect(state.transactionStart).toBeNull();
+    expect(state.present).toEqual({ x: 50 });
+    expect(state.past).toEqual([{ x: 10 }]);
+
+    state = undoHistory(state);
+    expect(state.present).toEqual({ x: 10 });
+
+    state = beginHistoryTransaction(state);
+    state = pushHistory(state, { x: 40 }, { isEqual });
+    state = pushHistory(state, { x: 10 }, { isEqual });
+    state = endHistoryTransaction(state, { isEqual });
+    expect(state.past).toEqual([]);
+    expect(state.transactionStart).toBeNull();
   });
 });

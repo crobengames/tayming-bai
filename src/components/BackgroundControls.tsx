@@ -1,5 +1,12 @@
 import { useRef } from "react";
 import { Eye, EyeOff, Image as ImageIcon, Loader2, RotateCcw, RotateCw, Trash2, Upload } from "lucide-react";
+import type {
+  BackgroundConfig,
+  BackgroundEffect,
+  BackgroundFit,
+  BackgroundOverlayMode,
+  MediaAsset,
+} from "../shared/types";
 import {
   BACKGROUND_EFFECT_OPTIONS,
   BACKGROUND_MIRROR_OPTIONS,
@@ -16,12 +23,7 @@ import {
   BG_TILE_MAX,
   BG_TILE_MIN,
   stepBackgroundRotation,
-  type BackgroundConfig,
-  type BackgroundEffect,
-  type BackgroundFit,
-  type BackgroundOverlayMode,
-  type MediaAsset,
-} from "../shared/types";
+} from "../shared/backgroundConfig";
 import { SliderInput } from "./SliderInput";
 
 interface BackgroundControlsProps {

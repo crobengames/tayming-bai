@@ -1,33 +1,36 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Eye, EyeOff, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import type {
+  AspectRatio,
+  BackgroundConfig,
+  ExportFadeMode,
+  LogoConfig,
+  LyricCue,
+  LyricsStyleConfig,
+  MediaAsset,
+  VisualizerConfig,
+} from "../shared/types";
+import { LOGO_POS_MAX, LOGO_POS_MIN } from "../shared/backgroundConfig";
+import { parseHexRgb } from "../shared/colorUtils";
 import {
-  LOGO_POS_MAX,
-  LOGO_POS_MIN,
   VERTICAL_SAFE_BOTTOM,
   VERTICAL_SAFE_TOP,
   computeLogoCornerPresets,
   computeLyricsPositionPresets,
   computeVisualizerPositionPresets,
   getAspectRatioMetrics,
-  parseHexRgb,
-  type AspectRatio,
-  type BackgroundConfig,
-  type ExportFadeMode,
-  type LogoConfig,
-  type LyricCue,
-  type LyricsStyleConfig,
-  type MediaAsset,
-  type VisualizerConfig,
-} from "../shared/types";
+} from "../shared/positionPresets";
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
 import {
   applyOffset,
-  computeFadeGainAtTime,
   findActiveCueIndex,
   findDisplayContextIndex,
+} from "../shared/subtitles";
+import {
+  computeFadeGainAtTime,
   resolveExportFadeConfig,
   resolveExportTrimRange,
-} from "../shared/subtitles";
+} from "../shared/exportTiming";
 import { WaveformSeekBar } from "./WaveformSeekBar";
 import type { FadeConfigPatch } from "./FadeControls";
 import {

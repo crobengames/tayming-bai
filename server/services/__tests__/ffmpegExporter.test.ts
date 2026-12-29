@@ -2,8 +2,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  BACKGROUND_EFFECT_OPTIONS,
-  BACKGROUND_MIRROR_OPTIONS,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
@@ -11,6 +9,10 @@ import {
   DEFAULT_VISUALIZER_CONFIG,
   getCurrentYearString,
 } from "../../../src/shared/types.js";
+import {
+  BACKGROUND_EFFECT_OPTIONS,
+  BACKGROUND_MIRROR_OPTIONS,
+} from "../../../src/shared/backgroundConfig.js";
 import { generateVignettePgmBuffer } from "../backgroundFilters.js";
 import {
   buildFfmpegArgs,

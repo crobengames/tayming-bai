@@ -1,13 +1,8 @@
 import { useMemo, useRef } from "react";
 import { Eye, EyeOff, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
-import {
-  LOGO_POS_MAX,
-  LOGO_POS_MIN,
-  computeLogoCornerPresets,
-  type AspectRatio,
-  type LogoConfig,
-  type MediaAsset,
-} from "../shared/types";
+import type { AspectRatio, LogoConfig, MediaAsset } from "../shared/types";
+import { LOGO_POS_MAX, LOGO_POS_MIN } from "../shared/backgroundConfig";
+import { computeLogoCornerPresets } from "../shared/positionPresets";
 import { SliderInput } from "./SliderInput";
 
 interface LogoControlsProps {

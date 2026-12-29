@@ -1,3 +1,13 @@
+import {
+  DEFAULT_FADE_DURATION_SEC,
+  MAX_FADE_DURATION_SEC,
+  MIN_FADE_DURATION_SEC,
+  type ExportConfig,
+  type ExportFadeMode,
+} from "./types.js";
+import { round1, round2, round3 } from "./colorUtils.js";
+import { MIN_EXPORT_CLIP_SEC, type ResolvedExportFadeConfig } from "./exportTiming.js";
+
 export const WAVEFORM_BUCKET_COUNT = 2400;
 export const WAVEFORM_MIN_BUCKETS = 64;
 export const WAVEFORM_MAX_BUCKETS = 4096;
@@ -5,6 +15,9 @@ export const WAVEFORM_MAX_BUCKETS = 4096;
 export const WAVEFORM_MIN_ZOOM = 1;
 export const WAVEFORM_MAX_ZOOM = 16;
 export const WAVEFORM_ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16] as const;
+
+/** Shared pointer snap threshold (CSS px) for playhead magnetic snapping across timeline controls. */
+export const HANDLE_SNAP_PX = 8;
 
 export interface WaveformViewport {
   zoom: number;
@@ -24,12 +37,147 @@ export interface WindowSnapResult {
   snappedEdge: "start" | "end" | null;
 }
 
+export type FadeConfigPatch = Partial<
+  Pick<
+    ExportConfig,
+    "fadeInEnabled" | "fadeInSec" | "fadeOutEnabled" | "fadeOutSec" | "fadeMode" | "trimFadeEdges"
+  >
+>;
+
+export interface TrimRangePatch {
+  trimStartSec?: number;
+  trimEndSec?: number;
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-function round3(val: number): number {
-  return Math.round(val * 1000) / 1000;
+/**
+ * Normalizes a desired [startSec, endSec] trim interval into an ExportConfig patch,
+ * clearing trimStartSec / trimEndSec back to undefined when flush with full track boundaries.
+ */
+export function normalizeTrimRangePatch(
+  nextStart: number,
+  nextEnd: number,
+  totalDurationSec: number
+): TrimRangePatch {
+  if (!Number.isFinite(totalDurationSec) || totalDurationSec <= 0) {
+    return { trimStartSec: undefined, trimEndSec: undefined };
+  }
+  const minClip = Math.min(MIN_EXPORT_CLIP_SEC, totalDurationSec);
+  const clampedStart = Math.max(0, Math.min(totalDurationSec - minClip, nextStart));
+  const clampedEnd = Math.max(clampedStart + minClip, Math.min(totalDurationSec, nextEnd));
+  return {
+    trimStartSec: clampedStart <= 0.01 ? undefined : round2(clampedStart),
+    trimEndSec: clampedEnd >= totalDurationSec - 0.01 ? undefined : round2(clampedEnd),
+  };
+}
+
+/**
+ * Resolves consistent FadeControls props from ExportConfig + ResolvedExportFadeConfig.
+ */
+export function resolveFadeControlProps(params: {
+  fadeInEnabled?: boolean;
+  fadeInSec?: number;
+  fadeOutEnabled?: boolean;
+  fadeOutSec?: number;
+  fadeMode?: ExportFadeMode;
+  resolvedFade: ResolvedExportFadeConfig;
+}): {
+  fadeInEnabled: boolean;
+  fadeInSec: number;
+  fadeOutEnabled: boolean;
+  fadeOutSec: number;
+  fadeMode: ExportFadeMode;
+} {
+  return {
+    fadeInEnabled: Boolean(params.fadeInEnabled) || params.resolvedFade.fadeInSec > 0,
+    fadeInSec:
+      params.fadeInSec ??
+      (params.resolvedFade.fadeInSec > 0 ? params.resolvedFade.fadeInSec : DEFAULT_FADE_DURATION_SEC),
+    fadeOutEnabled: Boolean(params.fadeOutEnabled) || params.resolvedFade.fadeOutSec > 0,
+    fadeOutSec:
+      params.fadeOutSec ??
+      (params.resolvedFade.fadeOutSec > 0 ? params.resolvedFade.fadeOutSec : DEFAULT_FADE_DURATION_SEC),
+    fadeMode: params.fadeMode ?? "audio",
+  };
+}
+
+/**
+ * Shared drag calculation for fade-in and fade-out handles on the waveform timeline.
+ * Supports magnetic playhead snapping, clean disable-at-zero threshold, and smooth 0.1s/0.5s increments.
+ */
+export function computeSnappedFadeDrag(params: {
+  side: "in" | "out";
+  rawTimeSec: number;
+  trimStartSec: number;
+  trimEndSec: number;
+  clipDurationSec: number;
+  playheadSec: number;
+  snapThresholdSec: number;
+  otherFadeSec: number;
+  disableThresholdSec?: number;
+}): {
+  patch: FadeConfigPatch;
+  snapped: boolean;
+  effectiveSec: number;
+} {
+  const {
+    side,
+    rawTimeSec,
+    trimStartSec,
+    trimEndSec,
+    clipDurationSec,
+    playheadSec,
+    snapThresholdSec,
+    otherFadeSec,
+  } = params;
+  const disableThreshold = params.disableThresholdSec ?? 0.08;
+
+  const maxAllowed = Math.max(
+    0,
+    Math.min(MAX_FADE_DURATION_SEC, Math.max(0, clipDurationSec - otherFadeSec))
+  );
+  const rawDur = side === "in" ? rawTimeSec - trimStartSec : trimEndSec - rawTimeSec;
+
+  if (rawDur < disableThreshold) {
+    return {
+      patch:
+        side === "in"
+          ? { fadeInEnabled: false, trimFadeEdges: false }
+          : { fadeOutEnabled: false, trimFadeEdges: false },
+      snapped: false,
+      effectiveSec: 0,
+    };
+  }
+
+  let candidate = clamp(rawDur, MIN_FADE_DURATION_SEC, Math.max(MIN_FADE_DURATION_SEC, maxAllowed));
+  let snapped = false;
+
+  const targetTime = side === "in" ? trimStartSec + candidate : trimEndSec - candidate;
+  const snapRes = snapTimeToTarget(targetTime, playheadSec, snapThresholdSec);
+  if (snapRes.snapped) {
+    const snappedDur = side === "in" ? snapRes.value - trimStartSec : trimEndSec - snapRes.value;
+    if (snappedDur >= MIN_FADE_DURATION_SEC && snappedDur <= maxAllowed) {
+      candidate = snappedDur;
+      snapped = true;
+    }
+  }
+
+  const rounded = Math.max(
+    MIN_FADE_DURATION_SEC,
+    Math.min(maxAllowed, round1(candidate))
+  );
+
+  return {
+    patch:
+      side === "in"
+        ? { fadeInEnabled: true, fadeInSec: rounded, trimFadeEdges: false }
+        : { fadeOutEnabled: true, fadeOutSec: rounded, trimFadeEdges: false },
+    snapped,
+    effectiveSec: rounded,
+  };
 }
 
 /**
@@ -127,7 +275,11 @@ export function resamplePeaksForViewport(
 }
 
 export function clampViewport(zoom: number, viewStart: number): WaveformViewport {
-  const safeZoom = clamp(Number.isFinite(zoom) ? zoom : WAVEFORM_MIN_ZOOM, WAVEFORM_MIN_ZOOM, WAVEFORM_MAX_ZOOM);
+  const safeZoom = clamp(
+    Number.isFinite(zoom) ? zoom : WAVEFORM_MIN_ZOOM,
+    WAVEFORM_MIN_ZOOM,
+    WAVEFORM_MAX_ZOOM
+  );
   const span = 1 / safeZoom;
   const maxStart = Math.max(0, 1 - span);
   const safeStart = clamp(Number.isFinite(viewStart) ? viewStart : 0, 0, maxStart);
@@ -184,7 +336,6 @@ export function computeAutoFollowViewStart(
   const clampedPlayhead = clamp(playheadRatio, 0, 1);
   const span = viewport.viewEnd - viewport.viewStart;
 
-  // Already comfortably inside the visible viewport
   if (
     clampedPlayhead >= viewport.viewStart + span * 0.02 &&
     clampedPlayhead <= viewport.viewStart + span * 0.92
@@ -192,7 +343,6 @@ export function computeAutoFollowViewStart(
     return viewport.viewStart;
   }
 
-  // Page so playhead sits ~12% from the left edge
   const desiredStart = clampedPlayhead - span * 0.12;
   return clampViewport(viewport.zoom, desiredStart).viewStart;
 }

@@ -1,19 +1,17 @@
-import { useCallback, useRef, useState } from "react";
-import type {
-  ExportConfig,
-  LyricCue,
-  MediaAsset,
-} from "../shared/types";
+import { useCallback, useState } from "react";
+import type { ExportConfig, LyricCue, MediaAsset } from "../shared/types";
 import {
   ASPECT_RATIOS,
   type AspectViewSnapshot,
   type AspectViewsSnapshotMap,
 } from "../shared/aspectViews";
 import {
+  beginHistoryTransaction,
   canRedo,
   canUndo,
   createHistoryState,
   DEFAULT_HISTORY_MAX_DEPTH,
+  endHistoryTransaction,
   pushHistory,
   redoHistory,
   replacePresentHistory,
@@ -22,7 +20,7 @@ import {
   type HistoryState,
 } from "../shared/history";
 
-interface EditorSnapshot {
+export interface EditorSnapshot {
   audioAsset: MediaAsset | null;
   cues: LyricCue[];
   pastedLyrics: string;
@@ -32,7 +30,7 @@ interface EditorSnapshot {
   views: AspectViewsSnapshotMap;
 }
 
-interface CommitOptions {
+export interface CommitOptions {
   coalesceKey?: string;
   coalesceWindowMs?: number;
 }
@@ -77,7 +75,6 @@ export function useEditorHistory(initialSnapshot: EditorSnapshot) {
   const [history, setHistory] = useState<HistoryState<EditorSnapshot>>(() =>
     createHistoryState(initialSnapshot)
   );
-  const txStartRef = useRef<EditorSnapshot | null>(null);
 
   const commit = useCallback(
     (
@@ -86,9 +83,6 @@ export function useEditorHistory(initialSnapshot: EditorSnapshot) {
     ) => {
       setHistory((prev) => {
         const next = typeof updater === "function" ? updater(prev.present) : updater;
-        if (txStartRef.current !== null) {
-          return replacePresentHistory(prev, next);
-        }
         return pushHistory(prev, next, {
           coalesceKey: options?.coalesceKey,
           coalesceWindowMs: options?.coalesceWindowMs,
@@ -101,48 +95,28 @@ export function useEditorHistory(initialSnapshot: EditorSnapshot) {
   );
 
   const beginTransaction = useCallback(() => {
-    setHistory((prev) => {
-      if (txStartRef.current === null) {
-        txStartRef.current = prev.present;
-      }
-      return prev;
-    });
+    setHistory((prev) => beginHistoryTransaction(prev));
   }, []);
 
   const endTransaction = useCallback(() => {
-    setHistory((prev) => {
-      const startSnap = txStartRef.current;
-      txStartRef.current = null;
-      if (!startSnap || areEditorSnapshotsEqual(startSnap, prev.present)) {
-        return prev;
-      }
-      const nextPast =
-        prev.past.length >= DEFAULT_HISTORY_MAX_DEPTH
-          ? [...prev.past.slice(prev.past.length - DEFAULT_HISTORY_MAX_DEPTH + 1), startSnap]
-          : [...prev.past, startSnap];
-      return {
-        past: nextPast,
-        present: prev.present,
-        future: [],
-        lastCoalesceKey: null,
-        lastCommitAt: 0,
-      };
-    });
+    setHistory((prev) =>
+      endHistoryTransaction(prev, {
+        maxDepth: DEFAULT_HISTORY_MAX_DEPTH,
+        isEqual: areEditorSnapshotsEqual,
+      })
+    );
   }, []);
 
   const undo = useCallback(() => {
-    txStartRef.current = null;
     setHistory((prev) => undoHistory(prev));
   }, []);
 
   const redo = useCallback(() => {
-    txStartRef.current = null;
     setHistory((prev) => redoHistory(prev));
   }, []);
 
   const reset = useCallback(
     (updater: EditorSnapshot | ((prev: EditorSnapshot) => EditorSnapshot)) => {
-      txStartRef.current = null;
       setHistory((prev) => {
         const next = typeof updater === "function" ? updater(prev.present) : updater;
         return resetHistory(next);

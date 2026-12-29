@@ -40,13 +40,12 @@ import {
   type AspectViewsSnapshotMap,
 } from "./shared/aspectViews";
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "./shared/presets";
+import { parseLrc, parseSrt } from "./shared/subtitles";
 import {
   computeFadeGainAtTime,
-  parseLrc,
-  parseSrt,
   resolveExportFadeConfig,
   resolveExportTrimRange,
-} from "./shared/subtitles";
+} from "./shared/exportTiming";
 import {
   DEFAULT_DRAFT,
   hasSavedDraft,

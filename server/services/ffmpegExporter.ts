@@ -6,13 +6,8 @@ import { copyFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   getCurrentYearString,
-  LOGO_POS_MAX,
-  LOGO_POS_MIN,
   MAX_GRADIENT_COLORS,
-  normalizeBackgroundConfig,
-  parseHexRgb,
   stripMp4Extension,
-  toFfmpegHexColor,
   type BackgroundConfig,
   type ExportConfig,
   type GradientDirection,
@@ -22,10 +17,16 @@ import {
   type VisualizerConfig,
 } from "../../src/shared/types.js";
 import {
+  LOGO_POS_MAX,
+  LOGO_POS_MIN,
+  normalizeBackgroundConfig,
+} from "../../src/shared/backgroundConfig.js";
+import { parseHexRgb, toFfmpegHexColor } from "../../src/shared/colorUtils.js";
+import {
   getOutputDimensions,
   resolveExportFadeConfig,
   resolveExportTrimRange,
-} from "../../src/shared/subtitles.js";
+} from "../../src/shared/exportTiming.js";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,

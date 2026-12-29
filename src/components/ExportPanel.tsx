@@ -25,11 +25,8 @@ import {
   buildAspectRatioOutputName,
   orderAspectRatios,
 } from "../shared/aspectViews";
-import {
-  formatTimestamp,
-  getOutputDimensions,
-  resolveExportTrimRange,
-} from "../shared/subtitles";
+import { formatTimestamp } from "../shared/subtitles";
+import { getOutputDimensions, resolveExportTrimRange } from "../shared/exportTiming";
 import { ExportRangeSlider } from "./ExportRangeSlider";
 
 export interface ExportBatchItemState {
