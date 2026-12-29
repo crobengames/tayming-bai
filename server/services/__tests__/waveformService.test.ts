@@ -1,10 +1,12 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { computeWaveformPeaksFromPcm } from "../../../src/shared/waveform.js";
 import { checkBinaryAvailable } from "../mediaStore.js";
 import {
   clampWaveformBucketCount,
   clearWaveformCache,
+  computePeaksFromPcmChunks,
   getOrExtractWaveformPeaks,
   invalidateWaveformCache,
 } from "../waveformService.js";
@@ -85,5 +87,52 @@ describe("waveformService", () => {
     const refreshed = await getOrExtractWaveformPeaks("test-asset-1", wavPath, 64);
     expect(refreshed).not.toBe(peaks);
     expect(refreshed).toEqual(peaks);
+
+    // Mid-flight invalidation prevents an in-flight extraction from repopulating the cache
+    invalidateWaveformCache("test-asset-race");
+    const inflightPromise = getOrExtractWaveformPeaks("test-asset-race", wavPath, 64);
+    invalidateWaveformCache("test-asset-race");
+    const firstResult = await inflightPromise;
+    const afterInvalidation = await getOrExtractWaveformPeaks("test-asset-race", wavPath, 64);
+    expect(afterInvalidation).not.toBe(firstResult);
+    expect(afterInvalidation).toEqual(firstResult);
+  });
+
+  it("computes bit-identical peaks across arbitrarily split PCM chunks without Buffer.concat", () => {
+    const sampleCount = 1357;
+    const pcm = new Int16Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
+      pcm[i] = Math.round(Math.sin(i * 0.17) * Math.cos(i * 0.03) * 30000);
+    }
+
+    const fullBuf = Buffer.alloc(sampleCount * 2);
+    for (let i = 0; i < sampleCount; i++) {
+      fullBuf.writeInt16LE(pcm[i], i * 2);
+    }
+
+    // Split into uneven even-byte chunks
+    const chunks: Buffer[] = [];
+    const sizes = [14, 102, 6, 512, 200, 38, 1024];
+    let offset = 0;
+    let sIdx = 0;
+    while (offset < fullBuf.length) {
+      const len = Math.min(fullBuf.length - offset, sizes[sIdx % sizes.length]);
+      chunks.push(fullBuf.subarray(offset, offset + len));
+      offset += len;
+      sIdx++;
+    }
+
+    // Normal case: totalSamples >= bucketCount
+    expect(computePeaksFromPcmChunks(chunks, sampleCount, 128)).toEqual(
+      computeWaveformPeaksFromPcm(pcm, 128, 1 / 32768)
+    );
+
+    // Short clip case: totalSamples < bucketCount
+    const tinyCount = 24;
+    const tinyPcm = pcm.subarray(0, tinyCount);
+    const tinyBuf = fullBuf.subarray(0, tinyCount * 2);
+    expect(
+      computePeaksFromPcmChunks([tinyBuf.subarray(0, 12), tinyBuf.subarray(12)], tinyCount, 64)
+    ).toEqual(computeWaveformPeaksFromPcm(tinyPcm, 64, 1 / 32768));
   });
 });

@@ -12,7 +12,9 @@ import {
 import {
   BACKGROUND_EFFECT_OPTIONS,
   BACKGROUND_MIRROR_OPTIONS,
+  computeVignetteAlpha,
 } from "../../../src/shared/backgroundConfig.js";
+import { parseHexRgb } from "../../../src/shared/colorUtils.js";
 import { generateVignettePgmBuffer } from "../backgroundFilters.js";
 import {
   buildFfmpegArgs,
@@ -680,5 +682,91 @@ describe("generateGradientPpmBuffer", () => {
       2
     );
     expect(vert2.end - vert2.start).toBeGreaterThan((vert1.end - vert1.start) * 1.8);
+  });
+
+  it("matches naive pixel-by-pixel reference bit-for-bit for horizontal and vertical gradients", () => {
+    const naiveGradient = (
+      width: number,
+      height: number,
+      colors: string[],
+      direction: "horizontal" | "vertical",
+      span?: { start: number; end: number }
+    ): Buffer => {
+      const stops = colors.map((c) => parseHexRgb(c, "#ffffff"));
+      const header = Buffer.from(`P6\n${width} ${height}\n255\n`, "ascii");
+      const pixels = Buffer.alloc(width * height * 3);
+      const axisSize = direction === "vertical" ? height : width;
+      const start = span ? Math.max(0, Math.min(axisSize - 1, span.start)) : 0;
+      const end = span ? Math.max(start + 1, Math.min(axisSize - 1, span.end)) : Math.max(1, axisSize - 1);
+      const spanLen = Math.max(1, end - start);
+
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const coord = direction === "vertical" ? y : x;
+          const t = Math.max(0, Math.min(1, (coord - start) / spanLen));
+          const scaled = t * (stops.length - 1);
+          const idx = Math.min(stops.length - 2, Math.floor(scaled));
+          const frac = scaled - idx;
+          const a = stops[idx];
+          const b = stops[idx + 1];
+          const off = (y * width + x) * 3;
+          pixels[off] = Math.round(a[0] + (b[0] - a[0]) * frac);
+          pixels[off + 1] = Math.round(a[1] + (b[1] - a[1]) * frac);
+          pixels[off + 2] = Math.round(a[2] + (b[2] - a[2]) * frac);
+        }
+      }
+      return Buffer.concat([header, pixels]);
+    };
+
+    const palette = ["#3771c8", "#00aa00", "#ff6600"];
+    const cases: Array<[number, number, "horizontal" | "vertical", { start: number; end: number }?]> = [
+      [32, 18, "horizontal"],
+      [31, 17, "horizontal", { start: 5, end: 24 }],
+      [32, 18, "vertical"],
+      [25, 29, "vertical", { start: 3, end: 21 }],
+    ];
+
+    for (const [w, h, dir, span] of cases) {
+      const optimized = generateGradientPpmBuffer(w, h, palette, dir, span);
+      const reference = naiveGradient(w, h, palette, dir, span);
+      expect(Buffer.compare(optimized, reference)).toBe(0);
+    }
+  });
+
+  it("matches naive pixel-by-pixel reference bit-for-bit for 4-way symmetric vignette masks (even and odd dimensions)", () => {
+    const naiveVignette = (
+      width: number,
+      height: number,
+      strength: number,
+      softness: number
+    ): Buffer => {
+      const header = Buffer.from(`P5\n${width} ${height}\n255\n`, "ascii");
+      const pixels = Buffer.alloc(width * height);
+      const halfW = width / 2;
+      const halfH = height / 2;
+      for (let y = 0; y < height; y++) {
+        const dy = (y + 0.5 - halfH) / halfH;
+        for (let x = 0; x < width; x++) {
+          const dx = (x + 0.5 - halfW) / halfW;
+          const normDist = Math.sqrt(dx * dx + dy * dy) / Math.SQRT2;
+          const alpha = computeVignetteAlpha(normDist, softness, strength);
+          pixels[y * width + x] = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+        }
+      }
+      return Buffer.concat([header, pixels]);
+    };
+
+    const cases: Array<[number, number, number, number]> = [
+      [64, 36, 0.72, 0.55],
+      [63, 47, 0.85, 0.35],
+      [120, 120, 0.5, 0.8],
+      [3, 5, 1.0, 0.2],
+    ];
+
+    for (const [w, h, strength, softness] of cases) {
+      const optimized = generateVignettePgmBuffer(w, h, strength, softness);
+      const reference = naiveVignette(w, h, strength, softness);
+      expect(Buffer.compare(optimized, reference)).toBe(0);
+    }
   });
 });

@@ -10,6 +10,8 @@ import { parseHexRgb, toFfmpegHexColor } from "../../src/shared/colorUtils.js";
 /**
  * Generates a binary P5 grayscale PGM radial vignette alpha mask (1 byte/pixel)
  * using the exact same smoothstep falloff curve as Canvas2D preview.
+ * Exploits exact 4-way quadrant symmetry (4x fewer sqrt/falloff evaluations)
+ * and writes into a single contiguous buffer with zero concat copies.
  */
 export function generateVignettePgmBuffer(
   width: number,
@@ -20,24 +22,36 @@ export function generateVignettePgmBuffer(
   const safeW = Math.max(2, Math.round(width));
   const safeH = Math.max(2, Math.round(height));
   const header = Buffer.from(`P5\n${safeW} ${safeH}\n255\n`, "ascii");
-  const pixels = Buffer.allocUnsafe(safeW * safeH);
+  const headerLen = header.length;
+  const out = Buffer.allocUnsafe(headerLen + safeW * safeH);
+  header.copy(out, 0);
 
   const halfW = safeW / 2;
   const halfH = safeH / 2;
+  const topRows = Math.ceil(safeH / 2);
+  const leftCols = Math.ceil(safeW / 2);
 
-  for (let y = 0; y < safeH; y++) {
+  for (let y = 0; y < topRows; y++) {
     const dy = (y + 0.5 - halfH) / halfH;
     const dySq = dy * dy;
-    const rowOffset = y * safeW;
-    for (let x = 0; x < safeW; x++) {
+    const topRowStart = headerLen + y * safeW;
+    for (let x = 0; x < leftCols; x++) {
       const dx = (x + 0.5 - halfW) / halfW;
       const normDist = Math.sqrt(dx * dx + dySq) / Math.SQRT2;
       const alpha = computeVignetteAlpha(normDist, softness, strength);
-      pixels[rowOffset + x] = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+      const byteVal = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+      out[topRowStart + x] = byteVal;
+      out[topRowStart + (safeW - 1 - x)] = byteVal;
+    }
+
+    const mirrorY = safeH - 1 - y;
+    if (mirrorY !== y) {
+      const bottomRowStart = headerLen + mirrorY * safeW;
+      out.copy(out, bottomRowStart, topRowStart, topRowStart + safeW);
     }
   }
 
-  return Buffer.concat([header, pixels]);
+  return out;
 }
 
 function buildEffectFilters(

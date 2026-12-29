@@ -7,24 +7,63 @@ import {
 } from "../shared/backgroundConfig";
 import { parseHexRgb } from "../shared/colorUtils";
 
-function clampByte(v: number): number {
-  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+interface TargetCanvasCache {
+  baseCanvas: HTMLCanvasElement;
+  effectCanvas: HTMLCanvasElement;
+  pixelCanvas: HTMLCanvasElement;
+  mosaicCanvas: HTMLCanvasElement;
+  quadScratchCanvas: HTMLCanvasElement;
+  lastImg: HTMLImageElement | null;
+  baseKey: string;
+  effectKey: string;
+  effectResultIsBase: boolean;
 }
 
-function createOffscreenCanvas(width: number, height: number): HTMLCanvasElement {
-  const c = document.createElement("canvas");
-  c.width = Math.max(1, Math.round(width));
-  c.height = Math.max(1, Math.round(height));
-  return c;
-}
+const canvasCacheMap = new WeakMap<HTMLCanvasElement, TargetCanvasCache>();
 
-function snapshotCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
-  const copy = createOffscreenCanvas(source.width, source.height);
-  const copyCtx = copy.getContext("2d");
-  if (copyCtx) {
-    copyCtx.drawImage(source, 0, 0);
+function ensureSizedCanvas(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
+  if (canvas.width !== safeW || canvas.height !== safeH) {
+    canvas.width = safeW;
+    canvas.height = safeH;
   }
-  return copy;
+  return canvas;
+}
+
+function getOrCreateCache(target: HTMLCanvasElement): TargetCanvasCache {
+  let entry = canvasCacheMap.get(target);
+  if (!entry) {
+    entry = {
+      baseCanvas: document.createElement("canvas"),
+      effectCanvas: document.createElement("canvas"),
+      pixelCanvas: document.createElement("canvas"),
+      mosaicCanvas: document.createElement("canvas"),
+      quadScratchCanvas: document.createElement("canvas"),
+      lastImg: null,
+      baseKey: "",
+      effectKey: "",
+      effectResultIsBase: true,
+    };
+    canvasCacheMap.set(target, entry);
+  }
+  return entry;
+}
+
+function isPixelLoopEffect(effect: BackgroundConfig["effect"]): boolean {
+  return (
+    effect === "desaturate" ||
+    effect === "color-tint" ||
+    effect === "duotone" ||
+    effect === "sepia" ||
+    effect === "invert" ||
+    effect === "high-contrast" ||
+    effect === "posterize"
+  );
 }
 
 function applyPixelEffect(
@@ -39,31 +78,32 @@ function applyPixelEffect(
   const imgData = ctx.getImageData(0, 0, width, height);
   const data = imgData.data;
 
+  // Uint8ClampedArray clamps [0, 255] and rounds natively on assignment
   if (bg.effect === "desaturate") {
     const inv = 1 - s;
     for (let i = 0; i < data.length; i += 4) {
       const r = data[i];
       const g = data[i + 1];
       const b = data[i + 2];
-      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      data[i] = clampByte(r * inv + luma * s);
-      data[i + 1] = clampByte(g * inv + luma * s);
-      data[i + 2] = clampByte(b * inv + luma * s);
+      const luma = (0.299 * r + 0.587 * g + 0.114 * b) * s;
+      data[i] = r * inv + luma;
+      data[i + 1] = g * inv + luma;
+      data[i + 2] = b * inv + luma;
     }
   } else if (bg.effect === "color-tint") {
     const [tr, tg, tb] = parseHexRgb(bg.effectColor, "#3771c8");
-    const nr = tr / 255;
-    const ng = tg / 255;
-    const nb = tb / 255;
+    const nr = (tr / 255) * s;
+    const ng = (tg / 255) * s;
+    const nb = (tb / 255) * s;
     const inv = 1 - s;
     for (let i = 0; i < data.length; i += 4) {
       const r = data[i];
       const g = data[i + 1];
       const b = data[i + 2];
       const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      data[i] = clampByte(r * inv + luma * nr * s);
-      data[i + 1] = clampByte(g * inv + luma * ng * s);
-      data[i + 2] = clampByte(b * inv + luma * nb * s);
+      data[i] = r * inv + luma * nr;
+      data[i + 1] = g * inv + luma * ng;
+      data[i + 2] = b * inv + luma * nb;
     }
   } else if (bg.effect === "duotone") {
     const [r1, g1, b1] = parseHexRgb(bg.effectColor, "#3771c8");
@@ -77,12 +117,9 @@ function applyPixelEffect(
       const g = data[i + 1];
       const b = data[i + 2];
       const t = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      const duoR = r1 + dr * t;
-      const duoG = g1 + dg * t;
-      const duoB = b1 + db * t;
-      data[i] = clampByte(r * inv + duoR * s);
-      data[i + 1] = clampByte(g * inv + duoG * s);
-      data[i + 2] = clampByte(b * inv + duoB * s);
+      data[i] = r * inv + (r1 + dr * t) * s;
+      data[i + 1] = g * inv + (g1 + dg * t) * s;
+      data[i + 2] = b * inv + (b1 + db * t) * s;
     }
   } else if (bg.effect === "sepia") {
     const inv = 1 - s;
@@ -93,177 +130,266 @@ function applyPixelEffect(
       const sr = 0.393 * r + 0.769 * g + 0.189 * b;
       const sg = 0.349 * r + 0.686 * g + 0.168 * b;
       const sb = 0.272 * r + 0.534 * g + 0.131 * b;
-      data[i] = clampByte(r * inv + sr * s);
-      data[i + 1] = clampByte(g * inv + sg * s);
-      data[i + 2] = clampByte(b * inv + sb * s);
+      data[i] = r * inv + sr * s;
+      data[i + 1] = g * inv + sg * s;
+      data[i + 2] = b * inv + sb * s;
     }
   } else if (bg.effect === "invert") {
     const inv = 1 - s;
     for (let i = 0; i < data.length; i += 4) {
-      data[i] = clampByte(data[i] * inv + (255 - data[i]) * s);
-      data[i + 1] = clampByte(data[i + 1] * inv + (255 - data[i + 1]) * s);
-      data[i + 2] = clampByte(data[i + 2] * inv + (255 - data[i + 2]) * s);
+      data[i] = data[i] * inv + (255 - data[i]) * s;
+      data[i + 1] = data[i + 1] * inv + (255 - data[i + 1]) * s;
+      data[i + 2] = data[i + 2] * inv + (255 - data[i + 2]) * s;
     }
   } else if (bg.effect === "high-contrast") {
     const contrast = 1 + 0.85 * s;
     const brightOffset = -0.06 * s * 255;
     const sat = 1 + 0.25 * s;
     for (let i = 0; i < data.length; i += 4) {
-      let r = (data[i] - 128) * contrast + 128 + brightOffset;
-      let g = (data[i + 1] - 128) * contrast + 128 + brightOffset;
-      let b = (data[i + 2] - 128) * contrast + 128 + brightOffset;
+      const r = (data[i] - 128) * contrast + 128 + brightOffset;
+      const g = (data[i + 1] - 128) * contrast + 128 + brightOffset;
+      const b = (data[i + 2] - 128) * contrast + 128 + brightOffset;
       const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      r = luma + (r - luma) * sat;
-      g = luma + (g - luma) * sat;
-      b = luma + (b - luma) * sat;
-      data[i] = clampByte(r);
-      data[i + 1] = clampByte(g);
-      data[i + 2] = clampByte(b);
+      data[i] = luma + (r - luma) * sat;
+      data[i + 1] = luma + (g - luma) * sat;
+      data[i + 2] = luma + (b - luma) * sat;
     }
   } else if (bg.effect === "posterize") {
     const levels = Math.max(2, Math.min(12, Math.round(bg.posterizeLevels)));
     const maxStep = levels - 1;
     const stepSize = 255 / maxStep;
+    const inv255 = maxStep / 255;
     for (let i = 0; i < data.length; i += 4) {
-      data[i] = clampByte(Math.round((data[i] * maxStep) / 255) * stepSize);
-      data[i + 1] = clampByte(Math.round((data[i + 1] * maxStep) / 255) * stepSize);
-      data[i + 2] = clampByte(Math.round((data[i + 2] * maxStep) / 255) * stepSize);
+      data[i] = Math.round(data[i] * inv255) * stepSize;
+      data[i + 1] = Math.round(data[i + 1] * inv255) * stepSize;
+      data[i + 2] = Math.round(data[i + 2] * inv255) * stepSize;
     }
   }
 
   ctx.putImageData(imgData, 0, 0);
 }
 
-function applyBackgroundEffect(
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
+function renderBaseLayer(
+  baseCanvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  img: HTMLImageElement,
   bg: BackgroundConfig
 ): void {
-  const { width, height } = canvas;
+  ensureSizedCanvas(baseCanvas, width, height);
+  const ctx = baseCanvas.getContext("2d");
+  if (!ctx) return;
+
+  // 1. Solid fallback background color
+  ctx.fillStyle = bg.color;
+  ctx.fillRect(0, 0, width, height);
+
+  const shortEdgeScale = Math.min(width, height) / 1080;
+  const rotationRad = (bg.rotation * Math.PI) / 180;
+  const hasRotation = Math.abs(bg.rotation) > 0.001;
+
+  // 2. Blur-fill backdrop (rotates to match foreground and scales to stay full-bleed across all corners)
+  if (bg.fit === "blur-fill") {
+    const backdrop = computeRotatedBackdropSize({
+      canvasW: width,
+      canvasH: height,
+      imageW: img.naturalWidth,
+      imageH: img.naturalHeight,
+      rotationDeg: bg.rotation,
+      overscan: 1.08,
+    });
+    const blurPx = Math.max(4, 28 * shortEdgeScale);
+    ctx.save();
+    ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
+    ctx.translate(width / 2, height / 2);
+    if (hasRotation) {
+      ctx.rotate(rotationRad);
+    }
+    ctx.drawImage(img, -backdrop.drawW / 2, -backdrop.drawH / 2, backdrop.drawW, backdrop.drawH);
+    ctx.restore();
+  }
+
+  // 3. Foreground image with Fit + Scale + Position X/Y + Rotation
+  const rect = computeBackgroundImageRect({
+    canvasW: width,
+    canvasH: height,
+    imageW: img.naturalWidth,
+    imageH: img.naturalHeight,
+    fit: bg.fit,
+    scale: bg.scale,
+    offsetX: bg.offsetX,
+    offsetY: bg.offsetY,
+  });
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  if (hasRotation) {
+    const cx = rect.drawX + rect.drawW / 2;
+    const cy = rect.drawY + rect.drawH / 2;
+    ctx.translate(cx, cy);
+    ctx.rotate(rotationRad);
+    ctx.drawImage(img, -rect.drawW / 2, -rect.drawH / 2, rect.drawW, rect.drawH);
+  } else {
+    ctx.drawImage(img, rect.drawX, rect.drawY, rect.drawW, rect.drawH);
+  }
+  ctx.restore();
+}
+
+/**
+ * Renders the selected effect from cache.baseCanvas into either cache.pixelCanvas or cache.effectCanvas
+ * without allocating fresh offscreen canvases on every slider tick.
+ * Returns true if the output is identical to baseCanvas (zero extra copy needed).
+ */
+function renderEffectLayer(
+  cache: TargetCanvasCache,
+  width: number,
+  height: number,
+  bg: BackgroundConfig
+): boolean {
   const shortEdgeScale = Math.min(width, height) / 1080;
 
+  if (bg.effect === "original") return true;
+
+  if (isPixelLoopEffect(bg.effect)) {
+    const s = Math.max(0, Math.min(1, bg.effectIntensity));
+    if (bg.effect !== "posterize" && s <= 0) return true;
+
+    // Only the dedicated pixel-effect scratch canvas opts into willReadFrequently
+    ensureSizedCanvas(cache.pixelCanvas, width, height);
+    const pCtx = cache.pixelCanvas.getContext("2d", { willReadFrequently: true });
+    if (!pCtx) return true;
+    pCtx.clearRect(0, 0, width, height);
+    pCtx.drawImage(cache.baseCanvas, 0, 0);
+    applyPixelEffect(pCtx, width, height, bg);
+
+    ensureSizedCanvas(cache.effectCanvas, width, height);
+    const eCtx = cache.effectCanvas.getContext("2d");
+    if (eCtx) {
+      eCtx.clearRect(0, 0, width, height);
+      eCtx.drawImage(cache.pixelCanvas, 0, 0);
+    }
+    return false;
+  }
+
+  ensureSizedCanvas(cache.effectCanvas, width, height);
+  const ctx = cache.effectCanvas.getContext("2d");
+  if (!ctx) return true;
+
   switch (bg.effect) {
-    case "original":
-      return;
-
-    case "desaturate":
-    case "color-tint":
-    case "duotone":
-    case "sepia":
-    case "invert":
-    case "high-contrast":
-    case "posterize":
-      applyPixelEffect(ctx, width, height, bg);
-      return;
-
     case "hue-shift": {
       const deg = Math.round(bg.hueDegrees % 360);
-      if (deg === 0) return;
-      const snap = snapshotCanvas(canvas);
+      if (deg === 0) return true;
       ctx.save();
       ctx.clearRect(0, 0, width, height);
       ctx.filter = `hue-rotate(${deg}deg)`;
-      ctx.drawImage(snap, 0, 0);
+      ctx.drawImage(cache.baseCanvas, 0, 0);
       ctx.restore();
-      return;
+      return false;
     }
 
     case "blur": {
       const s = Math.max(0, Math.min(1, bg.effectIntensity));
-      if (s <= 0) return;
+      if (s <= 0) return true;
       const sigma = Math.max(0.5, s * shortEdgeScale * 32);
-      const snap = snapshotCanvas(canvas);
       const pad = Math.ceil(sigma * 2.5);
       ctx.save();
+      ctx.clearRect(0, 0, width, height);
       ctx.filter = `blur(${sigma.toFixed(2)}px)`;
       // Draw slightly oversized from edges to prevent transparent border halo
-      ctx.drawImage(snap, -pad, -pad, width + pad * 2, height + pad * 2);
+      ctx.drawImage(cache.baseCanvas, -pad, -pad, width + pad * 2, height + pad * 2);
       ctx.restore();
-      return;
+      return false;
     }
 
     case "mosaic": {
       const blockPx = Math.max(2, Math.round(bg.mosaicSize * shortEdgeScale));
       const smallW = Math.max(2, Math.round(width / blockPx));
       const smallH = Math.max(2, Math.round(height / blockPx));
-      const tiny = createOffscreenCanvas(smallW, smallH);
-      const tinyCtx = tiny.getContext("2d");
-      if (!tinyCtx) return;
+      ensureSizedCanvas(cache.mosaicCanvas, smallW, smallH);
+      const tinyCtx = cache.mosaicCanvas.getContext("2d");
+      if (!tinyCtx) return true;
       tinyCtx.imageSmoothingEnabled = true;
-      tinyCtx.drawImage(canvas, 0, 0, smallW, smallH);
+      tinyCtx.clearRect(0, 0, smallW, smallH);
+      tinyCtx.drawImage(cache.baseCanvas, 0, 0, smallW, smallH);
 
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, width, height);
-      ctx.drawImage(tiny, 0, 0, width, height);
+      ctx.drawImage(cache.mosaicCanvas, 0, 0, width, height);
       ctx.restore();
-      return;
+      return false;
     }
 
     case "mirror": {
-      const snap = snapshotCanvas(canvas);
       ctx.save();
       ctx.clearRect(0, 0, width, height);
 
       if (bg.mirrorMode === "flip-v") {
         ctx.translate(0, height);
         ctx.scale(1, -1);
-        ctx.drawImage(snap, 0, 0);
+        ctx.drawImage(cache.baseCanvas, 0, 0);
       } else if (bg.mirrorMode === "split-lr") {
         const halfW = Math.max(1, Math.floor(width / 2));
         const rightW = width - halfW;
-        ctx.drawImage(snap, 0, 0, halfW, height, 0, 0, halfW, height);
+        ctx.drawImage(cache.baseCanvas, 0, 0, halfW, height, 0, 0, halfW, height);
         ctx.save();
         ctx.translate(width, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(snap, 0, 0, halfW, height, 0, 0, rightW, height);
+        ctx.drawImage(cache.baseCanvas, 0, 0, halfW, height, 0, 0, rightW, height);
         ctx.restore();
       } else if (bg.mirrorMode === "quad") {
         const halfW = Math.max(1, Math.floor(width / 2));
         const halfH = Math.max(1, Math.floor(height / 2));
         const rightW = width - halfW;
         const bottomH = height - halfH;
-        // Top-left
-        ctx.drawImage(snap, 0, 0, halfW, halfH, 0, 0, halfW, halfH);
-        // Top-right (horizontal flip)
-        ctx.save();
-        ctx.translate(width, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(snap, 0, 0, halfW, halfH, 0, 0, rightW, halfH);
-        ctx.restore();
-        // Bottom half (vertical flip of top half)
-        const topStrip = snapshotCanvas(canvas);
-        ctx.save();
-        ctx.translate(0, height);
-        ctx.scale(1, -1);
-        ctx.drawImage(topStrip, 0, 0, width, halfH, 0, 0, width, bottomH);
-        ctx.restore();
+
+        ensureSizedCanvas(cache.quadScratchCanvas, width, halfH);
+        const topCtx = cache.quadScratchCanvas.getContext("2d");
+        if (topCtx) {
+          topCtx.clearRect(0, 0, width, halfH);
+          topCtx.drawImage(cache.baseCanvas, 0, 0, halfW, halfH, 0, 0, halfW, halfH);
+          topCtx.save();
+          topCtx.translate(width, 0);
+          topCtx.scale(-1, 1);
+          topCtx.drawImage(cache.baseCanvas, 0, 0, halfW, halfH, 0, 0, rightW, halfH);
+          topCtx.restore();
+
+          ctx.drawImage(cache.quadScratchCanvas, 0, 0);
+          ctx.save();
+          ctx.translate(0, height);
+          ctx.scale(1, -1);
+          ctx.drawImage(cache.quadScratchCanvas, 0, 0, width, halfH, 0, 0, width, bottomH);
+          ctx.restore();
+        }
       } else {
         // flip-h
         ctx.translate(width, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(snap, 0, 0);
+        ctx.drawImage(cache.baseCanvas, 0, 0);
       }
 
       ctx.restore();
-      return;
+      return false;
     }
 
     case "tile": {
       const n = Math.max(2, Math.min(6, Math.round(bg.tileCount)));
       const tileW = Math.ceil(width / n);
       const tileH = Math.ceil(height / n);
-      const snap = snapshotCanvas(canvas);
       ctx.save();
       ctx.clearRect(0, 0, width, height);
       for (let row = 0; row < n; row++) {
         for (let col = 0; col < n; col++) {
-          ctx.drawImage(snap, col * tileW, row * tileH, tileW, tileH);
+          ctx.drawImage(cache.baseCanvas, col * tileW, row * tileH, tileW, tileH);
         }
       }
       ctx.restore();
-      return;
+      return false;
     }
+
+    default:
+      return true;
   }
 }
 
@@ -308,26 +434,21 @@ function drawOverlay(
 
 /**
  * Renders the full background layer (fallback color, image fit/transform,
- * selected effect, and dim/vignette overlay) onto a Canvas2D context.
+ * selected effect, and dim/vignette overlay) onto a GPU-accelerated Canvas2D context
+ * using pooled scratch canvases and 3-stage intermediate caching.
  */
 export function renderBackgroundToCanvas(
   canvas: HTMLCanvasElement,
   img: HTMLImageElement | null,
   rawConfig: BackgroundConfig
 ): void {
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
   const { width, height } = canvas;
   if (width <= 0 || height <= 0) return;
 
   const bg = normalizeBackgroundConfig(rawConfig);
-
-  // 1. Solid fallback background color
-  ctx.save();
-  ctx.fillStyle = bg.color;
-  ctx.fillRect(0, 0, width, height);
-  ctx.restore();
 
   if (
     bg.mode !== "image" ||
@@ -336,63 +457,29 @@ export function renderBackgroundToCanvas(
     img.naturalWidth <= 0 ||
     img.naturalHeight <= 0
   ) {
+    ctx.fillStyle = bg.color;
+    ctx.fillRect(0, 0, width, height);
     return;
   }
 
-  const shortEdgeScale = Math.min(width, height) / 1080;
-  const rotationRad = (bg.rotation * Math.PI) / 180;
-  const hasRotation = Math.abs(bg.rotation) > 0.001;
+  const cache = getOrCreateCache(canvas);
 
-  // 2. Blur-fill backdrop (rotates to match foreground and scales to stay full-bleed across all corners)
-  if (bg.fit === "blur-fill") {
-    const backdrop = computeRotatedBackdropSize({
-      canvasW: width,
-      canvasH: height,
-      imageW: img.naturalWidth,
-      imageH: img.naturalHeight,
-      rotationDeg: bg.rotation,
-      overscan: 1.08,
-    });
-    const blurPx = Math.max(4, 28 * shortEdgeScale);
-    ctx.save();
-    ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
-    ctx.translate(width / 2, height / 2);
-    if (hasRotation) {
-      ctx.rotate(rotationRad);
-    }
-    ctx.drawImage(img, -backdrop.drawW / 2, -backdrop.drawH / 2, backdrop.drawW, backdrop.drawH);
-    ctx.restore();
+  const baseKey = `${width}x${height}|${img.naturalWidth}x${img.naturalHeight}|${bg.color}|${bg.fit}|${bg.scale}|${bg.offsetX}|${bg.offsetY}|${bg.rotation}`;
+  const baseDirty = cache.lastImg !== img || cache.baseKey !== baseKey;
+  if (baseDirty) {
+    renderBaseLayer(cache.baseCanvas, width, height, img, bg);
+    cache.lastImg = img;
+    cache.baseKey = baseKey;
+    cache.effectKey = "";
   }
 
-  // 3. Foreground image with Fit + Scale (25%-500%) + Position X/Y (-100%..+100%) + Rotation (-180..+180 deg)
-  const rect = computeBackgroundImageRect({
-    canvasW: width,
-    canvasH: height,
-    imageW: img.naturalWidth,
-    imageH: img.naturalHeight,
-    fit: bg.fit,
-    scale: bg.scale,
-    offsetX: bg.offsetX,
-    offsetY: bg.offsetY,
-  });
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  if (hasRotation) {
-    const cx = rect.drawX + rect.drawW / 2;
-    const cy = rect.drawY + rect.drawH / 2;
-    ctx.translate(cx, cy);
-    ctx.rotate(rotationRad);
-    ctx.drawImage(img, -rect.drawW / 2, -rect.drawH / 2, rect.drawW, rect.drawH);
-  } else {
-    ctx.drawImage(img, rect.drawX, rect.drawY, rect.drawW, rect.drawH);
+  const effectKey = `${baseKey}|${bg.effect}|${bg.effectIntensity}|${bg.effectColor}|${bg.effectSecondaryColor}|${bg.hueDegrees}|${bg.mosaicSize}|${bg.mirrorMode}|${bg.tileCount}|${bg.posterizeLevels}`;
+  if (cache.effectKey !== effectKey) {
+    cache.effectResultIsBase = renderEffectLayer(cache, width, height, bg);
+    cache.effectKey = effectKey;
   }
-  ctx.restore();
 
-  // 4. Image effect
-  applyBackgroundEffect(canvas, ctx, bg);
-
-  // 5. Dim / Vignette overlay
+  // Stage 3: Composite cached effect layer onto GPU display canvas + dim/vignette overlay
+  ctx.drawImage(cache.effectResultIsBase ? cache.baseCanvas : cache.effectCanvas, 0, 0);
   drawOverlay(ctx, width, height, bg);
 }

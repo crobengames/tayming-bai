@@ -181,6 +181,31 @@ export function computeSnappedFadeDrag(params: {
 }
 
 /**
+ * Normalizes raw peak-weighted RMS bucket values into perceptual [0, 1] amplitudes.
+ * Shared between client PCM decoding and server streaming waveform extraction.
+ */
+export function normalizeWaveformBuckets(
+  raw: ArrayLike<number>,
+  globalMax: number
+): number[] {
+  const bucketCount = raw.length;
+  if (bucketCount === 0) return [];
+  if (globalMax <= 1e-9) {
+    return new Array<number>(bucketCount).fill(0);
+  }
+
+  const invMax = 1 / globalMax;
+  const out = new Array<number>(bucketCount);
+  for (let b = 0; b < bucketCount; b++) {
+    const normalized = clamp(raw[b] * invMax, 0, 1);
+    // Gentle perceptual lift so quieter lyrics remain readable alongside loud peaks
+    const lifted = normalized > 0 ? Math.pow(normalized, 0.85) : 0;
+    out[b] = round3(clamp(lifted, 0, 1));
+  }
+  return out;
+}
+
+/**
  * Downsamples mono PCM samples into normalized [0, 1] amplitude buckets.
  * Uses a peak-weighted RMS blend and perceptual power curve so both quiet
  * vocal passages and strong rhythmic transients stay clearly visible.
@@ -221,19 +246,7 @@ export function computeWaveformPeaksFromPcm(
     if (blended > globalMax) globalMax = blended;
   }
 
-  if (globalMax <= 1e-9) {
-    return new Array<number>(safeBuckets).fill(0);
-  }
-
-  const invMax = 1 / globalMax;
-  const out = new Array<number>(safeBuckets);
-  for (let b = 0; b < safeBuckets; b++) {
-    const normalized = clamp(raw[b] * invMax, 0, 1);
-    // Gentle perceptual lift so quieter lyrics remain readable alongside loud peaks
-    const lifted = normalized > 0 ? Math.pow(normalized, 0.85) : 0;
-    out[b] = round3(clamp(lifted, 0, 1));
-  }
-  return out;
+  return normalizeWaveformBuckets(raw, globalMax);
 }
 
 /**

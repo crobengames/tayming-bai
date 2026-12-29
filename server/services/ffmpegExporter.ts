@@ -152,7 +152,10 @@ export function generateGradientPpmBuffer(
   const stops = capped.map((col) => parseHexRgb(col, "#ffffff"));
 
   const header = Buffer.from(`P6\n${safeW} ${safeH}\n255\n`, "ascii");
-  const pixels = Buffer.allocUnsafe(safeW * safeH * 3);
+  const headerLen = header.length;
+  const rowBytes = safeW * 3;
+  const out = Buffer.allocUnsafe(headerLen + rowBytes * safeH);
+  header.copy(out, 0);
 
   const axisSize = direction === "vertical" ? safeH : safeW;
   const spanStart = span ? Math.max(0, Math.min(axisSize - 1, span.start)) : 0;
@@ -162,8 +165,6 @@ export function generateGradientPpmBuffer(
   const spanLen = Math.max(1, spanEnd - spanStart);
 
   if (direction === "vertical") {
-    const rowBytes = safeW * 3;
-    const rowBuf = Buffer.allocUnsafe(rowBytes);
     const triplet = Buffer.allocUnsafe(3);
     for (let y = 0; y < safeH; y++) {
       const t = (y - spanStart) / spanLen;
@@ -171,26 +172,25 @@ export function generateGradientPpmBuffer(
       triplet[0] = r;
       triplet[1] = g;
       triplet[2] = b;
-      rowBuf.fill(triplet);
-      rowBuf.copy(pixels, y * rowBytes);
+      const rowStart = headerLen + y * rowBytes;
+      out.fill(triplet, rowStart, rowStart + rowBytes);
     }
   } else {
-    const rowBytes = safeW * 3;
-    const firstRow = Buffer.allocUnsafe(rowBytes);
     for (let x = 0; x < safeW; x++) {
       const t = (x - spanStart) / spanLen;
       const [r, g, b] = interpolateStops(stops, t);
-      const p = x * 3;
-      firstRow[p] = r;
-      firstRow[p + 1] = g;
-      firstRow[p + 2] = b;
+      const p = headerLen + x * 3;
+      out[p] = r;
+      out[p + 1] = g;
+      out[p + 2] = b;
     }
-    for (let y = 0; y < safeH; y++) {
-      firstRow.copy(pixels, y * rowBytes);
+    const firstRowEnd = headerLen + rowBytes;
+    for (let y = 1; y < safeH; y++) {
+      out.copy(out, headerLen + y * rowBytes, headerLen, firstRowEnd);
     }
   }
 
-  return Buffer.concat([header, pixels]);
+  return out;
 }
 
 export function getLyricsGradientSpan(
