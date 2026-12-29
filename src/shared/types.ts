@@ -323,6 +323,76 @@ export interface ProjectsListResponse {
   recentDirs: string[];
 }
 
+export type SavedPresetView = SavedProjectView;
+export type SavePresetViewPayload = SaveProjectViewPayload;
+export type LoadedPresetViewAssets = LoadedProjectViewAssets;
+
+export interface PresetData {
+  id: string;
+  name: string;
+  description?: string;
+  builtIn?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  resolution: VideoResolution;
+  aspectRatio: AspectRatio;
+  views: Record<AspectRatio, SavedPresetView>;
+}
+
+export interface PresetSummary {
+  id: string;
+  name: string;
+  description?: string;
+  builtIn: boolean;
+  isDefault: boolean;
+  updatedAt: string;
+  resolution: VideoResolution;
+  aspectRatio: AspectRatio;
+  customizedRatios: AspectRatio[];
+  hasBackgroundImage: boolean;
+  hasLogoImage: boolean;
+  lyricsEnabled: boolean;
+  visualizerEnabled: boolean;
+}
+
+export interface SavePresetPayload {
+  name: string;
+  description?: string;
+  resolution: VideoResolution;
+  aspectRatio: AspectRatio;
+  views: Record<AspectRatio, SavePresetViewPayload>;
+  includeBackgroundImage?: boolean;
+  includeLogoImage?: boolean;
+}
+
+export interface LoadedPresetResponse {
+  preset: PresetData;
+  viewAssets: Record<AspectRatio, LoadedPresetViewAssets>;
+}
+
+export interface PresetsLocationInfo {
+  presetsDir: string;
+  defaultPresetsDir: string;
+  recentDirs: string[];
+}
+
+export interface PresetsListResponse extends PresetsLocationInfo {
+  presets: PresetSummary[];
+  defaultPresetId: string | null;
+}
+
+export type PresetApplyScope = "all" | "current";
+
+export interface PresetApplyOptions {
+  scope: PresetApplyScope;
+  applyResolution: boolean;
+  applyLyrics: boolean;
+  applyVisualizer: boolean;
+  applyLogo: boolean;
+  applyBackground: boolean;
+  applyBundledImages: boolean;
+}
+
 export interface LanguageOption {
   code: string;
   label: string;

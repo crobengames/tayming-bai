@@ -15,6 +15,7 @@ import type {
   LyricCue,
   LyricJobProgress,
   LyricsStyleConfig,
+  SavePresetPayload,
   SaveProjectPayload,
   VisualizerConfig,
 } from "../src/shared/types.js";
@@ -57,6 +58,19 @@ import {
   saveProject,
   setProjectsRoot,
 } from "./services/projectStore.js";
+import {
+  deletePreset,
+  duplicatePreset,
+  getPresetsLocationInfo,
+  getPresetsRoot,
+  listPresets,
+  loadPreset,
+  pickPresetsFolderNative,
+  renamePreset,
+  savePreset,
+  setPresetsRoot,
+  updateDefaultPreset,
+} from "./services/presetStore.js";
 
 const app = express();
 const PORT = Number.parseInt(process.env.PORT || "3001", 10);
@@ -427,6 +441,131 @@ app.delete("/api/projects/:id", (req, res) => {
     res.json({ deleted });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message || "Failed to delete project." });
+  }
+});
+
+// ── Presets API ──────────────────────────────────────────────────────────────
+
+app.get("/api/presets", (_req, res) => {
+  try {
+    res.json({
+      ...listPresets(),
+      ...getPresetsLocationInfo(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to list presets." });
+  }
+});
+
+app.post("/api/presets/location", (req, res) => {
+  try {
+    const { presetsDir, reset } = (req.body ?? {}) as { presetsDir?: string; reset?: boolean };
+    const info = setPresetsRoot(reset ? null : (presetsDir ?? null));
+    res.json({
+      ...listPresets(),
+      ...info,
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Invalid presets folder." });
+  }
+});
+
+app.post("/api/presets/browse-folder", async (_req, res) => {
+  try {
+    const picked = await pickPresetsFolderNative(getPresetsRoot());
+    if (!picked.cancelled && picked.path) {
+      const info = setPresetsRoot(picked.path);
+      res.json({
+        cancelled: false,
+        supported: picked.supported,
+        ...listPresets(),
+        ...info,
+      });
+      return;
+    }
+    res.json({
+      cancelled: true,
+      supported: picked.supported,
+      error: picked.error,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || "Failed to open folder picker." });
+  }
+});
+
+app.post("/api/presets/default", (req, res) => {
+  try {
+    const { presetId } = (req.body ?? {}) as { presetId?: string | null };
+    updateDefaultPreset(presetId ?? null);
+    res.json({
+      ...listPresets(),
+      ...getPresetsLocationInfo(),
+    });
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to update default preset.";
+    res.status(msg.includes("not found") ? 404 : 400).json({ error: msg });
+  }
+});
+
+app.get("/api/presets/:id", async (req, res) => {
+  try {
+    const loaded = await loadPreset(req.params.id);
+    res.json(loaded);
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to load preset.";
+    res.status(msg.includes("Invalid") ? 400 : 404).json({ error: msg });
+  }
+});
+
+app.post("/api/presets", async (req, res) => {
+  try {
+    const payload = req.body as SavePresetPayload;
+    const loaded = await savePreset(payload);
+    res.json(loaded);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Failed to save preset." });
+  }
+});
+
+app.put("/api/presets/:id", async (req, res) => {
+  try {
+    const payload = req.body as SavePresetPayload;
+    const loaded = await savePreset(payload, req.params.id);
+    res.json(loaded);
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to update preset.";
+    res.status(msg.includes("not found") ? 404 : 400).json({ error: msg });
+  }
+});
+
+app.patch("/api/presets/:id", async (req, res) => {
+  try {
+    const { name } = (req.body ?? {}) as { name?: string };
+    const loaded = await renamePreset(req.params.id, name ?? "");
+    res.json(loaded);
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to rename preset.";
+    res.status(msg.includes("not found") ? 404 : 400).json({ error: msg });
+  }
+});
+
+app.post("/api/presets/:id/duplicate", async (req, res) => {
+  try {
+    const newName = typeof req.body?.name === "string" ? req.body.name : undefined;
+    const loaded = await duplicatePreset(req.params.id, newName);
+    res.json(loaded);
+  } catch (err) {
+    const msg = (err as Error).message || "Failed to duplicate preset.";
+    res.status(msg.includes("Invalid") ? 400 : 404).json({ error: msg });
+  }
+});
+
+app.delete("/api/presets/:id", (req, res) => {
+  try {
+    const deleted = deletePreset(req.params.id);
+    res.json({ deleted });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || "Failed to delete preset." });
   }
 });
 

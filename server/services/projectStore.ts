@@ -1,36 +1,26 @@
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
-  unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import type {
   AspectRatio,
   LoadedProjectResponse,
-  LoadedProjectViewAssets,
   MediaAsset,
   ProjectData,
   ProjectSummary,
-  SavedMediaMeta,
   SavedProjectView,
   SaveProjectPayload,
   SaveProjectViewPayload,
 } from "../../src/shared/types.js";
 import {
   DEFAULT_LANGUAGE_CODE,
-  normalizeBackgroundConfig,
   normalizeExportConfig,
-  normalizeLogoConfig,
-  normalizeLyricsStyleConfig,
-  normalizeVisualizerConfig,
 } from "../../src/shared/types.js";
 import {
   ASPECT_RATIO_FILE_SUFFIX,
@@ -40,7 +30,6 @@ import {
   getAsset,
   registerExistingFile,
   toPublicAsset,
-  type StoredAsset,
 } from "./mediaStore.js";
 import {
   getDefaultProjectsRoot,
@@ -49,6 +38,15 @@ import {
   setProjectsRoot,
 } from "./preferencesStore.js";
 import { pickFolderNative as pickFolderDialog } from "./nativeDialogs.js";
+import {
+  cleanupOrphanedMediaFiles,
+  cloneSavedView,
+  collectViewsMediaFiles,
+  mountViewsMedia,
+  normalizeSavedView,
+  persistMediaSlot,
+  writeJsonAtomic,
+} from "./viewMediaStore.js";
 
 const PROJECT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -85,128 +83,32 @@ function ensureProjectsRoot(): string {
 }
 
 function writeProjectJsonAtomic(projectDir: string, data: ProjectData): void {
-  const target = path.join(projectDir, "project.json");
-  const tmp = path.join(projectDir, "project.json.tmp");
-  writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-  renameSync(tmp, target);
-}
-
-function persistMediaSlot(
-  mediaDir: string,
-  slotPrefix: string,
-  asset: StoredAsset | undefined,
-  previousMeta: SavedMediaMeta | undefined,
-  shouldKeep: boolean
-): SavedMediaMeta | undefined {
-  if (!shouldKeep) {
-    return undefined;
-  }
-
-  if (!asset) {
-    return previousMeta;
-  }
-
-  const ext = path.extname(asset.originalName).replace(/[^a-zA-Z0-9.]/g, "") || ".bin";
-  const destFileName = `${slotPrefix}${ext}`;
-  const destPath = path.join(mediaDir, destFileName);
-
-  // If asset already points to this exact file on disk, reuse in place
-  if (path.resolve(asset.filePath) !== path.resolve(destPath)) {
-    copyFileSync(asset.filePath, destPath);
-  }
-
-  return {
-    fileName: destFileName,
-    originalName: asset.originalName,
-    mimeType: asset.mimeType,
-    sizeBytes: asset.sizeBytes,
-    durationSec: asset.durationSec,
-    sampleRate: asset.sampleRate,
-    channels: asset.channels,
-    width: asset.width,
-    height: asset.height,
-  };
+  writeJsonAtomic(path.join(projectDir, "project.json"), data);
 }
 
 function collectProjectMediaFiles(project?: ProjectData): Set<string> {
-  const files = new Set<string>();
+  const files = collectViewsMediaFiles(project?.views);
   if (!project) return files;
   if (project.media?.audio?.fileName) files.add(project.media.audio.fileName);
   if (project.media?.backgroundImage?.fileName) files.add(project.media.backgroundImage.fileName);
   if (project.media?.logoImage?.fileName) files.add(project.media.logoImage.fileName);
-  if (project.views) {
-    for (const ratio of ASPECT_RATIOS) {
-      const v = project.views[ratio];
-      if (v?.media?.backgroundImage?.fileName) files.add(v.media.backgroundImage.fileName);
-      if (v?.media?.logoImage?.fileName) files.add(v.media.logoImage.fileName);
-    }
-  }
   return files;
-}
-
-function cloneSavedView(view: SavedProjectView, customized: boolean): SavedProjectView {
-  return {
-    customized,
-    background: { ...view.background },
-    logo: { ...view.logo },
-    style: {
-      ...view.style,
-      textGradientColors: [...view.style.textGradientColors],
-    },
-    visualizer: {
-      ...view.visualizer,
-      gradientColors: [...view.visualizer.gradientColors],
-    },
-    media: view.media
-      ? {
-          ...(view.media.backgroundImage ? { backgroundImage: { ...view.media.backgroundImage } } : {}),
-          ...(view.media.logoImage ? { logoImage: { ...view.media.logoImage } } : {}),
-        }
-      : undefined,
-  };
-}
-
-function normalizeSavedView(
-  rawView: Partial<SavedProjectView> | undefined,
-  fallbackMedia?: { backgroundImage?: SavedMediaMeta; logoImage?: SavedMediaMeta }
-): SavedProjectView {
-  const { imageAssetId: _bgId, ...normalizedBg } = normalizeBackgroundConfig(rawView?.background);
-  const { assetId: _logoId, ...normalizedLogo } = normalizeLogoConfig(rawView?.logo);
-  const bgMeta = rawView?.media?.backgroundImage ?? fallbackMedia?.backgroundImage;
-  const logoMeta = rawView?.media?.logoImage ?? fallbackMedia?.logoImage;
-
-  return {
-    customized: Boolean(rawView?.customized),
-    background: normalizedBg,
-    logo: normalizedLogo,
-    style: normalizeLyricsStyleConfig(rawView?.style),
-    visualizer: normalizeVisualizerConfig(rawView?.visualizer),
-    media:
-      bgMeta || logoMeta
-        ? {
-            ...(bgMeta ? { backgroundImage: bgMeta } : {}),
-            ...(logoMeta ? { logoImage: logoMeta } : {}),
-          }
-        : undefined,
-  };
 }
 
 function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): ProjectData {
   const exportConfig = normalizeExportConfig(raw.exportConfig);
   const activeRatio = exportConfig.aspectRatio;
-  const topLevelView = normalizeSavedView(
-    {
-      customized: true,
-      background: raw.background,
-      logo: raw.logo,
-      style: raw.style,
-      visualizer: raw.visualizer,
-      media: {
-        backgroundImage: raw.media?.backgroundImage,
-        logoImage: raw.media?.logoImage,
-      },
-    }
-  );
+  const topLevelView = normalizeSavedView({
+    customized: true,
+    background: raw.background,
+    logo: raw.logo,
+    style: raw.style,
+    visualizer: raw.visualizer,
+    media: {
+      backgroundImage: raw.media?.backgroundImage,
+      logoImage: raw.media?.logoImage,
+    },
+  });
 
   let views: Record<AspectRatio, SavedProjectView>;
   if (raw.views && typeof raw.views === "object") {
@@ -456,22 +358,11 @@ export async function saveProject(
   };
 
   writeProjectJsonAtomic(projectDir, projectData);
-
-  // Clean up any previously saved media files that are no longer referenced by any view
-  const prevFiles = collectProjectMediaFiles(existingProject);
-  const nextFiles = collectProjectMediaFiles(projectData);
-  for (const oldFile of prevFiles) {
-    if (!nextFiles.has(oldFile)) {
-      const oldPath = path.join(mediaDir, oldFile);
-      if (existsSync(oldPath)) {
-        try {
-          unlinkSync(oldPath);
-        } catch {
-          // Ignore cleanup errors
-        }
-      }
-    }
-  }
+  cleanupOrphanedMediaFiles(
+    mediaDir,
+    collectProjectMediaFiles(existingProject),
+    collectProjectMediaFiles(projectData)
+  );
 
   return mountProjectMedia(projectDir, projectData);
 }
@@ -497,48 +388,11 @@ async function mountProjectMedia(
     }
   }
 
-  const mountedCache = new Map<string, MediaAsset>();
-  const mountMeta = async (
-    meta: SavedMediaMeta | undefined,
-    kind: "image" | "logo"
-  ): Promise<MediaAsset | null> => {
-    if (!meta) return null;
-    const cacheKey = `${kind}:${meta.fileName}`;
-    const cached = mountedCache.get(cacheKey);
-    if (cached) return cached;
-
-    const p = path.join(mediaDir, meta.fileName);
-    if (!existsSync(p)) return null;
-
-    const stored = await registerExistingFile({
-      filePath: p,
-      originalName: meta.originalName,
-      mimeType: meta.mimeType,
-      kind,
-      existingInfo: meta,
-    });
-    const pub = toPublicAsset(stored);
-    mountedCache.set(cacheKey, pub);
-    return pub;
-  };
-
-  const viewAssets = {} as Record<AspectRatio, LoadedProjectViewAssets>;
-  for (const ratio of ASPECT_RATIOS) {
-    const v = projectData.views?.[ratio];
-    const bgMeta =
-      v?.media?.backgroundImage ??
-      (ratio === projectData.exportConfig.aspectRatio
-        ? projectData.media.backgroundImage
-        : undefined);
-    const logoMeta =
-      v?.media?.logoImage ??
-      (ratio === projectData.exportConfig.aspectRatio ? projectData.media.logoImage : undefined);
-
-    viewAssets[ratio] = {
-      bgAsset: await mountMeta(bgMeta, "image"),
-      logoAsset: await mountMeta(logoMeta, "logo"),
-    };
-  }
+  const viewAssets = await mountViewsMedia(mediaDir, projectData.views!, {
+    activeRatio: projectData.exportConfig.aspectRatio,
+    backgroundImage: projectData.media.backgroundImage,
+    logoImage: projectData.media.logoImage,
+  });
 
   const activeAssets = viewAssets[projectData.exportConfig.aspectRatio];
 

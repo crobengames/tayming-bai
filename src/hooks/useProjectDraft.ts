@@ -105,6 +105,14 @@ function isViewDifferentFromDefault(view: AspectViewBase): boolean {
   );
 }
 
+export function hasSavedDraft(): boolean {
+  try {
+    return Boolean(localStorage.getItem(DRAFT_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function loadInitialDraft(): ProjectDraft {
   try {
     const raw = localStorage.getItem(DRAFT_KEY);

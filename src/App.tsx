@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Film, FolderOpen, ListMusic, Loader2, Palette, Redo2, Save, Settings, Undo2 } from "lucide-react";
+import { Bookmark, Film, FolderOpen, ListMusic, Loader2, Palette, Redo2, Save, Settings, Undo2 } from "lucide-react";
 import {
   getCurrentYearString,
   stripMp4Extension,
@@ -9,13 +9,18 @@ import {
   type ExportCheckResponse,
   type ExportConfig,
   type ExportLocationInfo,
+  type LoadedPresetResponse,
   type LoadedProjectResponse,
   type LogoConfig,
   type LyricCue,
   type LyricJobProgress,
   type MediaAsset,
+  type PresetApplyOptions,
+  type PresetsListResponse,
+  type PresetSummary,
   type ProjectsListResponse,
   type ProjectSummary,
+  type SavePresetPayload,
   type SaveProjectViewPayload,
 } from "./shared/types";
 import {
@@ -34,9 +39,11 @@ import {
   type AspectViewsMap,
   type AspectViewsSnapshotMap,
 } from "./shared/aspectViews";
+import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "./shared/presets";
 import { parseLrc, parseSrt, resolveExportTrimRange } from "./shared/subtitles";
 import {
   DEFAULT_DRAFT,
+  hasSavedDraft,
   loadInitialDraft,
   useClientSettings,
   useDebouncedDraftSave,
@@ -56,6 +63,7 @@ import {
 } from "./components/ExportPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ProjectsModal } from "./components/ProjectsModal";
+import { PresetsModal } from "./components/PresetsModal";
 
 type RightTab = "lyrics" | "style" | "export";
 
@@ -317,6 +325,7 @@ function getCuesCoalesceKey(prevCues: LyricCue[], nextCues: LyricCue[]): string 
 }
 
 export default function App() {
+  const hadInitialDraft = useMemo(() => hasSavedDraft(), []);
   const initialDraft = useMemo(() => loadInitialDraft(), []);
 
   const [serverConfig, setServerConfig] = useState<AppServerConfig>({
@@ -398,6 +407,19 @@ export default function App() {
   const [isBrowsingDir, setIsBrowsingDir] = useState(false);
   const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
+
+  // Presets tracking
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [presetsFocusSave, setPresetsFocusSave] = useState(false);
+  const [savedPresets, setSavedPresets] = useState<PresetSummary[]>([]);
+  const [defaultPresetId, setDefaultPresetId] = useState<string | null>(null);
+  const [presetsDir, setPresetsDir] = useState("");
+  const [defaultPresetsDir, setDefaultPresetsDir] = useState("");
+  const [recentPresetDirs, setRecentPresetDirs] = useState<string[]>([]);
+  const [isLoadingPresets, setIsLoadingPresets] = useState(false);
+  const [isSavingPreset, setIsSavingPreset] = useState(false);
+  const [isApplyingPresetId, setIsApplyingPresetId] = useState<string | null>(null);
+  const [isBrowsingPresetsDir, setIsBrowsingPresetsDir] = useState(false);
 
   const [rightTab, setRightTab] = useState<RightTab>("lyrics");
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
@@ -569,8 +591,40 @@ export default function App() {
       })
       .catch(() => {});
 
+    fetch("/api/presets")
+      .then((res) => res.json())
+      .then(async (data: PresetsListResponse) => {
+        if (cancelled) return;
+        if (Array.isArray(data.presets)) setSavedPresets(data.presets);
+        setDefaultPresetId(data.defaultPresetId ?? null);
+        if (data.presetsDir) setPresetsDir(data.presetsDir);
+        if (data.defaultPresetsDir) setDefaultPresetsDir(data.defaultPresetsDir);
+        if (Array.isArray(data.recentDirs)) setRecentPresetDirs(data.recentDirs);
+
+        if (!hadInitialDraft && data.defaultPresetId) {
+          try {
+            const presetRes = await fetch(
+              `/api/presets/${encodeURIComponent(data.defaultPresetId)}`
+            );
+            if (!presetRes.ok || cancelled) return;
+            const loaded = (await presetRes.json()) as LoadedPresetResponse;
+            if (cancelled) return;
+            resetEditorHistory((prev) => ({
+              ...prev,
+              ...applyPresetToState(prev, loaded, DEFAULT_PRESET_APPLY_OPTIONS),
+            }));
+          } catch {
+            // Fall back silently to factory defaults if default preset fails to load
+          }
+        }
+      })
+      .catch(() => {});
+
     const restoreMediaAndProject = async () => {
       try {
+        if (!hadInitialDraft) {
+          return;
+        }
         const uniqueMediaIds = new Set<string>();
         for (const ratio of ASPECT_RATIOS) {
           const v = initialDraft.views[ratio];
@@ -674,7 +728,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [initialDraft, resetEditorHistory]);
+  }, [hadInitialDraft, initialDraft, resetEditorHistory]);
 
   // Keep playback duration synced when audioAsset changes (including via undo/redo)
   useEffect(() => {
@@ -717,7 +771,7 @@ export default function App() {
         return;
       }
 
-      if (settingsOpen || projectsOpen) return;
+      if (settingsOpen || projectsOpen || presetsOpen) return;
 
       // Alt+1 / Alt+2 / Alt+3: switch aspect-ratio view (16:9 / 9:16 / 1:1)
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -1386,25 +1440,254 @@ export default function App() {
     }
   };
 
-  const handleNewBlankProject = () => {
+  const handleNewBlankProject = async () => {
     setActiveProjectId(null);
     setActiveProjectName(null);
     setLastSavedFingerprint(null);
     setMultiExportEnabled(false);
     setPendingOverwrite(null);
-    resetEditorHistory({
+
+    const blankBase = {
       audioAsset: null,
-      cues: [],
+      cues: [] as LyricCue[],
       pastedLyrics: "",
       languageCode: DEFAULT_DRAFT.languageCode,
       customLanguage: "",
-      exportConfig: DEFAULT_DRAFT.exportConfig,
+      exportConfig: { ...DEFAULT_DRAFT.exportConfig },
       views: createInitialAspectViewsSnapshot(),
-    });
+    };
+
+    resetEditorHistory(blankBase);
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
     setLyricsStatusMessage("");
+
+    if (defaultPresetId) {
+      try {
+        const res = await fetch(`/api/presets/${encodeURIComponent(defaultPresetId)}`);
+        if (!res.ok) return;
+        const loaded = (await res.json()) as LoadedPresetResponse;
+        resetEditorHistory({
+          ...blankBase,
+          ...applyPresetToState(blankBase, loaded, DEFAULT_PRESET_APPLY_OPTIONS),
+        });
+        setSaveSuccessNotice(`New project using "${loaded.preset.name}"`);
+      } catch {
+        // Keep factory defaults if default preset cannot be loaded
+      }
+    }
+  };
+
+  // ── Presets Management ─────────────────────────────────────────────────────
+
+  const applyPresetsListResponse = (data: PresetsListResponse) => {
+    if (Array.isArray(data.presets)) setSavedPresets(data.presets);
+    setDefaultPresetId(data.defaultPresetId ?? null);
+    if (data.presetsDir) setPresetsDir(data.presetsDir);
+    if (data.defaultPresetsDir) setDefaultPresetsDir(data.defaultPresetsDir);
+    if (Array.isArray(data.recentDirs)) setRecentPresetDirs(data.recentDirs);
+  };
+
+  const refreshPresetsList = async () => {
+    setIsLoadingPresets(true);
+    try {
+      const res = await fetch("/api/presets");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load presets.");
+      applyPresetsListResponse(data as PresetsListResponse);
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsLoadingPresets(false);
+    }
+  };
+
+  const handleOpenPresetsModal = (focusSave = false) => {
+    setPresetsFocusSave(focusSave);
+    void refreshPresetsList();
+    setPresetsOpen(true);
+  };
+
+  const handleChangePresetsDir = async (dir: string | null) => {
+    setIsLoadingPresets(true);
+    setToastError("");
+    try {
+      const res = await fetch("/api/presets/location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dir === null ? { reset: true } : { presetsDir: dir }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update presets folder.");
+      applyPresetsListResponse(data as PresetsListResponse);
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsLoadingPresets(false);
+    }
+  };
+
+  const handleBrowsePresetsDir = async () => {
+    setIsBrowsingPresetsDir(true);
+    setToastError("");
+    try {
+      const res = await fetch("/api/presets/browse-folder", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to open folder picker.");
+      if (data.error) {
+        setToastError(data.error);
+      } else if (!data.cancelled) {
+        applyPresetsListResponse(data as PresetsListResponse);
+      }
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsBrowsingPresetsDir(false);
+    }
+  };
+
+  const persistPresetToServer = async (params: {
+    id?: string;
+    name: string;
+    includeBackgroundImage: boolean;
+    includeLogoImage: boolean;
+  }) => {
+    setIsSavingPreset(true);
+    setToastError("");
+    try {
+      const payload: SavePresetPayload = {
+        name: params.name,
+        resolution: exportConfig.resolution,
+        aspectRatio: exportConfig.aspectRatio,
+        views: serializeViewsForSave(views),
+        includeBackgroundImage: params.includeBackgroundImage,
+        includeLogoImage: params.includeLogoImage,
+      };
+      const url = params.id ? `/api/presets/${encodeURIComponent(params.id)}` : "/api/presets";
+      const method = params.id ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save preset.");
+      const loaded = data as LoadedPresetResponse;
+      setSaveSuccessNotice(
+        params.id
+          ? `Updated preset "${loaded.preset.name}"`
+          : `Saved preset "${loaded.preset.name}"`
+      );
+      void refreshPresetsList();
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsSavingPreset(false);
+    }
+  };
+
+  const handleApplyPreset = async (
+    id: string,
+    options: PresetApplyOptions = DEFAULT_PRESET_APPLY_OPTIONS
+  ) => {
+    setIsApplyingPresetId(id);
+    setToastError("");
+    try {
+      const res = await fetch(`/api/presets/${encodeURIComponent(id)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load preset.");
+      const loaded = data as LoadedPresetResponse;
+      commitEditor((prev) => ({
+        ...prev,
+        ...applyPresetToState(prev, loaded, options),
+      }));
+      setSaveSuccessNotice(`Applied "${loaded.preset.name}"`);
+    } catch (err) {
+      setToastError((err as Error).message);
+    } finally {
+      setIsApplyingPresetId(null);
+    }
+  };
+
+  const handleRenamePreset = async (id: string, name: string) => {
+    setToastError("");
+    try {
+      const res = await fetch(`/api/presets/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to rename preset.");
+      setSaveSuccessNotice(`Renamed preset to "${(data as LoadedPresetResponse).preset.name}"`);
+      void refreshPresetsList();
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleDuplicatePreset = async (id: string) => {
+    setToastError("");
+    try {
+      const res = await fetch(`/api/presets/${encodeURIComponent(id)}/duplicate`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to duplicate preset.");
+      setSaveSuccessNotice(`Saved copy "${(data as LoadedPresetResponse).preset.name}"`);
+      void refreshPresetsList();
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleDeletePreset = async (id: string) => {
+    setToastError("");
+    try {
+      const res = await fetch(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to delete preset.");
+      }
+      void refreshPresetsList();
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleSetDefaultPreset = async (presetId: string | null) => {
+    setToastError("");
+    try {
+      const res = await fetch("/api/presets/default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ presetId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update default preset.");
+      const list = data as PresetsListResponse;
+      applyPresetsListResponse(list);
+      const chosen = list.presets.find((p) => p.id === list.defaultPresetId);
+      setSaveSuccessNotice(
+        chosen ? `Default preset: "${chosen.name}"` : "Cleared default preset"
+      );
+    } catch (err) {
+      setToastError((err as Error).message);
+    }
+  };
+
+  const handleResetToFactoryDefaults = () => {
+    commitEditor((prev) => ({
+      ...prev,
+      exportConfig: {
+        ...prev.exportConfig,
+        resolution: DEFAULT_DRAFT.exportConfig.resolution,
+        aspectRatio: DEFAULT_DRAFT.exportConfig.aspectRatio,
+      },
+      views: createInitialAspectViewsSnapshot(),
+    }));
+    setSaveSuccessNotice("Reset to factory defaults");
   };
 
   const handleSeek = (sec: number) => {
@@ -2161,6 +2444,16 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => handleOpenPresetsModal(false)}
+            className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2.5 py-1.5 text-xs text-neutral-200 hover:border-[#FF6600] hover:text-white"
+            title="Manage & apply studio presets"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-[#FF6600]" />
+            <span>Presets</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               void refreshProjectsList();
               setProjectsOpen(true);
@@ -2437,6 +2730,11 @@ export default function App() {
                 style={style}
                 visualizer={visualizer}
                 aspectRatio={exportConfig.aspectRatio}
+                presets={savedPresets}
+                defaultPresetId={defaultPresetId}
+                isApplyingPreset={isApplyingPresetId !== null}
+                onQuickApplyPreset={(id) => void handleApplyPreset(id)}
+                onOpenPresetsModal={handleOpenPresetsModal}
                 onChangeStyle={(patch) =>
                   commitActiveView(
                     (prevView) => ({ ...prevView, style: { ...prevView.style, ...patch } }),
@@ -2569,8 +2867,37 @@ export default function App() {
         onOpenProject={(id) => void handleOpenProject(id)}
         onDuplicateProject={(id) => void handleDuplicateProject(id)}
         onDeleteProject={(id) => void handleDeleteProject(id)}
-        onNewProject={handleNewBlankProject}
+        onNewProject={() => void handleNewBlankProject()}
         onClose={() => setProjectsOpen(false)}
+      />
+
+      {/* Studio Presets Modal */}
+      <PresetsModal
+        open={presetsOpen}
+        focusSaveOnOpen={presetsFocusSave}
+        presets={savedPresets}
+        presetsDir={presetsDir}
+        defaultPresetsDir={defaultPresetsDir}
+        recentDirs={recentPresetDirs}
+        activeRatio={exportConfig.aspectRatio}
+        hasAnyBgImage={ASPECT_RATIOS.some((r) => Boolean(views[r].bgAsset))}
+        hasAnyLogoImage={ASPECT_RATIOS.some((r) => Boolean(views[r].logoAsset))}
+        isLoading={isLoadingPresets}
+        isSaving={isSavingPreset}
+        isApplyingId={isApplyingPresetId}
+        isBrowsingDir={isBrowsingPresetsDir}
+        onChangePresetsDir={(dir) => void handleChangePresetsDir(dir)}
+        onBrowsePresetsDir={() => void handleBrowsePresetsDir()}
+        onResetPresetsDir={() => void handleChangePresetsDir(null)}
+        onSavePreset={(params) => void persistPresetToServer(params)}
+        onOverwritePreset={(params) => void persistPresetToServer(params)}
+        onApplyPreset={(id, options) => void handleApplyPreset(id, options)}
+        onRenamePreset={(id, name) => void handleRenamePreset(id, name)}
+        onDuplicatePreset={(id) => void handleDuplicatePreset(id)}
+        onDeletePreset={(id) => void handleDeletePreset(id)}
+        onSetDefaultPreset={(id) => void handleSetDefaultPreset(id)}
+        onResetToFactoryDefaults={handleResetToFactoryDefaults}
+        onClose={() => setPresetsOpen(false)}
       />
     </div>
   );

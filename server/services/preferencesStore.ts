@@ -1,9 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { ExportLocationInfo, ProjectsListResponse } from "../../src/shared/types.js";
+import type {
+  ExportLocationInfo,
+  PresetsLocationInfo,
+  ProjectsListResponse,
+} from "../../src/shared/types.js";
 
 const DEFAULT_PROJECTS_ROOT = path.resolve(process.cwd(), "projects");
 const DEFAULT_EXPORT_ROOT = path.resolve(process.cwd(), "exports");
+const DEFAULT_PRESETS_ROOT = path.resolve(process.cwd(), "presets");
 const DEFAULT_PREFS_PATH = path.resolve(process.cwd(), "server", "tmp", "preferences.json");
 
 export interface StoredPreferences {
@@ -11,6 +16,9 @@ export interface StoredPreferences {
   recentDirs?: string[];
   exportDir?: string;
   recentExportDirs?: string[];
+  presetsDir?: string;
+  recentPresetDirs?: string[];
+  defaultPresetId?: string;
 }
 
 function getPrefsPath(): string {
@@ -24,16 +32,23 @@ function cleanStringList(input: unknown): string[] {
   return input.filter((d): d is string => typeof d === "string" && d.trim().length > 0);
 }
 
+function cleanOptionalString(input: unknown): string | undefined {
+  return typeof input === "string" && input.trim().length > 0 ? input.trim() : undefined;
+}
+
 export function readPreferences(): StoredPreferences {
   try {
     const p = getPrefsPath();
     if (!existsSync(p)) return {};
     const parsed = JSON.parse(readFileSync(p, "utf8")) as StoredPreferences;
     return {
-      projectsDir: typeof parsed.projectsDir === "string" ? parsed.projectsDir : undefined,
+      projectsDir: cleanOptionalString(parsed.projectsDir),
       recentDirs: cleanStringList(parsed.recentDirs),
-      exportDir: typeof parsed.exportDir === "string" ? parsed.exportDir : undefined,
+      exportDir: cleanOptionalString(parsed.exportDir),
       recentExportDirs: cleanStringList(parsed.recentExportDirs),
+      presetsDir: cleanOptionalString(parsed.presetsDir),
+      recentPresetDirs: cleanStringList(parsed.recentPresetDirs),
+      defaultPresetId: cleanOptionalString(parsed.defaultPresetId),
     };
   } catch {
     return {};
@@ -48,112 +63,158 @@ export function writePreferences(prefs: StoredPreferences): void {
   renameSync(tmp, p);
 }
 
+interface FolderPrefConfig {
+  defaultRoot: string;
+  envVar: string;
+  dirKey: "projectsDir" | "exportDir" | "presetsDir";
+  recentKey: "recentDirs" | "recentExportDirs" | "recentPresetDirs";
+}
+
+function resolveConfiguredRoot(cfg: FolderPrefConfig): string {
+  const envValue = process.env[cfg.envVar];
+  if (envValue && envValue.trim()) {
+    return path.resolve(envValue.trim());
+  }
+  const prefs = readPreferences();
+  const configured = prefs[cfg.dirKey];
+  if (configured && configured.trim()) {
+    return path.resolve(configured);
+  }
+  return cfg.defaultRoot;
+}
+
+function buildRecentFolders(cfg: FolderPrefConfig, current: string): string[] {
+  const prefs = readPreferences();
+  const recentSet = new Set<string>([
+    current,
+    cfg.defaultRoot,
+    ...(prefs[cfg.recentKey] ?? []).map((d) => path.resolve(d)),
+  ]);
+  return [...recentSet].slice(0, 6);
+}
+
+function updateConfiguredRoot(cfg: FolderPrefConfig, dirPath: string | null): void {
+  const target = !dirPath || !dirPath.trim() ? cfg.defaultRoot : path.resolve(dirPath.trim());
+
+  if (existsSync(target) && !statSync(target).isDirectory()) {
+    throw new Error("Selected path is a file, not a folder.");
+  }
+  mkdirSync(target, { recursive: true });
+
+  const prefs = readPreferences();
+  const isDefault = path.resolve(target) === path.resolve(cfg.defaultRoot);
+  const recent = [
+    target,
+    ...(prefs[cfg.recentKey] ?? []).map((d) => path.resolve(d)).filter((d) => d !== target),
+  ].slice(0, 6);
+
+  writePreferences({
+    ...prefs,
+    [cfg.dirKey]: isDefault ? undefined : target,
+    [cfg.recentKey]: recent,
+  });
+}
+
+const PROJECTS_FOLDER_CFG: FolderPrefConfig = {
+  defaultRoot: DEFAULT_PROJECTS_ROOT,
+  envVar: "TAYMING_PROJECTS_DIR",
+  dirKey: "projectsDir",
+  recentKey: "recentDirs",
+};
+
+const EXPORT_FOLDER_CFG: FolderPrefConfig = {
+  defaultRoot: DEFAULT_EXPORT_ROOT,
+  envVar: "TAYMING_EXPORT_DIR",
+  dirKey: "exportDir",
+  recentKey: "recentExportDirs",
+};
+
+const PRESETS_FOLDER_CFG: FolderPrefConfig = {
+  defaultRoot: DEFAULT_PRESETS_ROOT,
+  envVar: "TAYMING_PRESETS_DIR",
+  dirKey: "presetsDir",
+  recentKey: "recentPresetDirs",
+};
+
+// Projects folder preferences
 export function getDefaultProjectsRoot(): string {
   return DEFAULT_PROJECTS_ROOT;
 }
 
 export function getProjectsRoot(): string {
-  if (process.env.TAYMING_PROJECTS_DIR) {
-    return path.resolve(process.env.TAYMING_PROJECTS_DIR);
-  }
-  const prefs = readPreferences();
-  if (prefs.projectsDir && prefs.projectsDir.trim()) {
-    return path.resolve(prefs.projectsDir);
-  }
-  return DEFAULT_PROJECTS_ROOT;
+  return resolveConfiguredRoot(PROJECTS_FOLDER_CFG);
 }
 
 export function getProjectsLocationInfo(): Omit<ProjectsListResponse, "projects"> {
   const current = getProjectsRoot();
-  const prefs = readPreferences();
-  const recentSet = new Set<string>([
-    current,
-    DEFAULT_PROJECTS_ROOT,
-    ...(prefs.recentDirs ?? []).map((d) => path.resolve(d)),
-  ]);
   return {
     projectsDir: current,
     defaultProjectsDir: DEFAULT_PROJECTS_ROOT,
-    recentDirs: [...recentSet].slice(0, 6),
+    recentDirs: buildRecentFolders(PROJECTS_FOLDER_CFG, current),
   };
 }
 
 export function setProjectsRoot(dirPath: string | null): Omit<ProjectsListResponse, "projects"> {
-  const target =
-    !dirPath || !dirPath.trim() ? DEFAULT_PROJECTS_ROOT : path.resolve(dirPath.trim());
-
-  if (existsSync(target) && !statSync(target).isDirectory()) {
-    throw new Error("Selected path is a file, not a folder.");
-  }
-  mkdirSync(target, { recursive: true });
-
-  const prefs = readPreferences();
-  const isDefault = path.resolve(target) === path.resolve(DEFAULT_PROJECTS_ROOT);
-  const recent = [
-    target,
-    ...(prefs.recentDirs ?? []).map((d) => path.resolve(d)).filter((d) => d !== target),
-  ].slice(0, 6);
-
-  writePreferences({
-    ...prefs,
-    projectsDir: isDefault ? undefined : target,
-    recentDirs: recent,
-  });
-
+  updateConfiguredRoot(PROJECTS_FOLDER_CFG, dirPath);
   return getProjectsLocationInfo();
 }
 
+// Export folder preferences
 export function getDefaultExportRoot(): string {
   return DEFAULT_EXPORT_ROOT;
 }
 
 export function getExportRoot(): string {
-  if (process.env.TAYMING_EXPORT_DIR) {
-    return path.resolve(process.env.TAYMING_EXPORT_DIR);
-  }
-  const prefs = readPreferences();
-  if (prefs.exportDir && prefs.exportDir.trim()) {
-    return path.resolve(prefs.exportDir);
-  }
-  return DEFAULT_EXPORT_ROOT;
+  return resolveConfiguredRoot(EXPORT_FOLDER_CFG);
 }
 
 export function getExportLocationInfo(): ExportLocationInfo {
   const current = getExportRoot();
-  const prefs = readPreferences();
-  const recentSet = new Set<string>([
-    current,
-    DEFAULT_EXPORT_ROOT,
-    ...(prefs.recentExportDirs ?? []).map((d) => path.resolve(d)),
-  ]);
   return {
     exportDir: current,
     defaultExportDir: DEFAULT_EXPORT_ROOT,
-    recentExportDirs: [...recentSet].slice(0, 6),
+    recentExportDirs: buildRecentFolders(EXPORT_FOLDER_CFG, current),
   };
 }
 
 export function setExportRoot(dirPath: string | null): ExportLocationInfo {
-  const target =
-    !dirPath || !dirPath.trim() ? DEFAULT_EXPORT_ROOT : path.resolve(dirPath.trim());
+  updateConfiguredRoot(EXPORT_FOLDER_CFG, dirPath);
+  return getExportLocationInfo();
+}
 
-  if (existsSync(target) && !statSync(target).isDirectory()) {
-    throw new Error("Selected path is a file, not a folder.");
-  }
-  mkdirSync(target, { recursive: true });
+// Presets folder & default preset preferences
+export function getDefaultPresetsRoot(): string {
+  return DEFAULT_PRESETS_ROOT;
+}
 
+export function getPresetsRoot(): string {
+  return resolveConfiguredRoot(PRESETS_FOLDER_CFG);
+}
+
+export function getPresetsLocationInfo(): PresetsLocationInfo {
+  const current = getPresetsRoot();
+  return {
+    presetsDir: current,
+    defaultPresetsDir: DEFAULT_PRESETS_ROOT,
+    recentDirs: buildRecentFolders(PRESETS_FOLDER_CFG, current),
+  };
+}
+
+export function setPresetsRoot(dirPath: string | null): PresetsLocationInfo {
+  updateConfiguredRoot(PRESETS_FOLDER_CFG, dirPath);
+  return getPresetsLocationInfo();
+}
+
+export function getDefaultPresetId(): string | null {
+  return readPreferences().defaultPresetId ?? null;
+}
+
+export function setDefaultPresetId(presetId: string | null): string | null {
   const prefs = readPreferences();
-  const isDefault = path.resolve(target) === path.resolve(DEFAULT_EXPORT_ROOT);
-  const recent = [
-    target,
-    ...(prefs.recentExportDirs ?? []).map((d) => path.resolve(d)).filter((d) => d !== target),
-  ].slice(0, 6);
-
+  const clean = cleanOptionalString(presetId);
   writePreferences({
     ...prefs,
-    exportDir: isDefault ? undefined : target,
-    recentExportDirs: recent,
+    defaultPresetId: clean,
   });
-
-  return getExportLocationInfo();
+  return clean ?? null;
 }

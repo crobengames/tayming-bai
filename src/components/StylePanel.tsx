@@ -1,14 +1,17 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlignCenter,
   AlignLeft,
   AlignRight,
   Bold,
+  Bookmark,
   Eye,
   EyeOff,
+  Loader2,
   Plus,
   RotateCcw,
+  Save,
   Trash2,
 } from "lucide-react";
 import {
@@ -23,6 +26,7 @@ import {
   type GradientDirection,
   type LyricsStyleConfig,
   type PositionPreset,
+  type PresetSummary,
   type TextAlign,
   type TransitionEffect,
   type VisualizerConfig,
@@ -34,6 +38,11 @@ interface StylePanelProps {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   aspectRatio: AspectRatio;
+  presets: PresetSummary[];
+  defaultPresetId: string | null;
+  isApplyingPreset: boolean;
+  onQuickApplyPreset: (presetId: string) => void;
+  onOpenPresetsModal: (focusSave?: boolean) => void;
   onChangeStyle: (patch: Partial<LyricsStyleConfig>) => void;
   onChangeVisualizer: (patch: Partial<VisualizerConfig>) => void;
   onResetStyleAndVisualizer: () => void;
@@ -304,12 +313,30 @@ export function StylePanel({
   style,
   visualizer,
   aspectRatio,
+  presets,
+  defaultPresetId,
+  isApplyingPreset,
+  onQuickApplyPreset,
+  onOpenPresetsModal,
   onChangeStyle,
   onChangeVisualizer,
   onResetStyleAndVisualizer,
 }: StylePanelProps) {
   const showInactiveControls = style.displayMode !== "single";
   const lyricsVisible = style.enabled !== false;
+
+  const userPresets = useMemo(() => presets.filter((p) => !p.builtIn), [presets]);
+  const builtInPresets = useMemo(() => presets.filter((p) => p.builtIn), [presets]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(
+    () => defaultPresetId || presets[0]?.id || ""
+  );
+
+  useEffect(() => {
+    if (!presets.length) return;
+    if (!selectedPresetId || !presets.some((p) => p.id === selectedPresetId)) {
+      setSelectedPresetId(defaultPresetId || presets[0].id);
+    }
+  }, [presets, defaultPresetId, selectedPresetId]);
 
   const lyricsPresets = useMemo(
     () =>
@@ -332,6 +359,77 @@ export function StylePanel({
 
   return (
     <div className="h-full min-h-0 space-y-4 overflow-y-auto pr-1 text-xs">
+      {/* 0. Quick Preset Bar */}
+      <section className="space-y-2 rounded-lg border border-[#434343] bg-[#262626] p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-300">
+            <Bookmark className="h-3.5 w-3.5 text-[#FF6600]" />
+            <span>Preset</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onOpenPresetsModal(true)}
+              className="flex items-center gap-1 rounded border border-[#434343] bg-[#1c1c1c] px-2 py-0.5 text-[10px] font-medium text-neutral-200 hover:border-[#00AA00] hover:text-white"
+              title="Save current resolution, styles, visualizer, logo & background as a preset"
+            >
+              <Save className="h-3 w-3 text-[#00AA00]" />
+              <span>Save</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPresetsModal(false)}
+              className="rounded border border-[#434343] bg-[#1c1c1c] px-2 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-[#3771C8] hover:text-white"
+              title="Manage presets & selective apply options"
+            >
+              Manage
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <select
+            value={selectedPresetId}
+            onChange={(e) => setSelectedPresetId(e.target.value)}
+            disabled={presets.length === 0 || isApplyingPreset}
+            className="min-w-0 flex-1 rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1.5 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none disabled:opacity-50"
+            aria-label="Select preset"
+          >
+            {userPresets.length > 0 && (
+              <optgroup label="My Presets">
+                {userPresets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.isDefault ? `★ ${p.name}` : p.name} ({p.resolution} {p.aspectRatio})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {builtInPresets.length > 0 && (
+              <optgroup label="Built-in Starters">
+                {builtInPresets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.isDefault ? `★ ${p.name}` : p.name} ({p.resolution} {p.aspectRatio})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+
+          <button
+            type="button"
+            disabled={!selectedPresetId || isApplyingPreset}
+            onClick={() => {
+              if (selectedPresetId) onQuickApplyPreset(selectedPresetId);
+            }}
+            className="flex shrink-0 items-center gap-1 rounded bg-[#3771C8] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#2f62b0] disabled:opacity-45"
+            title="Apply selected preset (undoable with Ctrl+Z)"
+          >
+            {isApplyingPreset && <Loader2 className="h-3 w-3 animate-spin" />}
+            <span>Apply</span>
+          </button>
+        </div>
+      </section>
+
       {/* 1. Lyrics Visibility Mode */}
       <section className="space-y-1.5">
         <div className="flex items-center justify-between">
