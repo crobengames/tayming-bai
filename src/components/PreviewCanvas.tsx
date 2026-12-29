@@ -297,10 +297,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
 
   const layerZIndex = useMemo(() => {
     const map: Record<OverlayLayerId, number> = {
-      logo: 2,
-      visualizer: 3,
-      lyrics: 4,
-      titleCard: 5,
+      visualizer: 2,
+      lyrics: 3,
+      titleCard: 4,
+      logo: 5,
     };
     layerOrder.forEach((id, idx) => {
       map[id] = 2 + idx;

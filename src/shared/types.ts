@@ -31,10 +31,10 @@ export type TitleCardBehavior = "auto" | "manual" | "always";
 export type TitleCardTransition = "fade" | "slide-up" | "slide-down" | "zoom" | "none";
 
 export const DEFAULT_LAYER_ORDER: readonly OverlayLayerId[] = [
-  "logo",
   "visualizer",
   "lyrics",
   "titleCard",
+  "logo",
 ] as const;
 
 export const OVERLAY_LAYER_META: Record<

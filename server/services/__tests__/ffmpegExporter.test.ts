@@ -188,8 +188,9 @@ describe("buildFfmpegArgs", () => {
     expect(res.filterComplex).not.toContain("drawbox");
     expect(res.filterComplex).toContain("color=c=0x000000:s=720x1280:r=1:d=1,format=rgba,colorchannelmixer=aa=0.400[dimfill]");
     expect(res.filterComplex).toContain("[dimbase][dimfill]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]");
-    expect(res.filterComplex).toContain("[logo]overlay=x=W*(0.8500)-w/2:y=H*(0.1500)-h/2");
-    expect(res.filterComplex).toContain("[withlogo]ass=subtitles.ass[vout]");
+    expect(res.filterComplex).toContain("[bgloop]ass=subtitles.ass[withlyrics]");
+    expect(res.filterComplex).toContain("[withlyrics][logo]overlay=x=W*(0.8500)-w/2:y=H*(0.1500)-h/2");
+    expect(res.outputLabel).toBe("[withlogo]");
   });
 
   it("supports image contain mode with fallback pad color", () => {
@@ -772,7 +773,7 @@ describe("generateGradientPpmBuffer", () => {
     }
   });
 
-  it("composites Title Card on top of Lyrics, Visualizer, and Logo by default, and respects custom layerOrder", () => {
+  it("composites Logo on top of Title Card, Lyrics, and Visualizer by default, and respects custom layerOrder", () => {
     const defaultRes = buildFfmpegArgs({
       audioPath: "song.mp3",
       backgroundImagePath: "bg.jpg",
@@ -788,20 +789,21 @@ describe("generateGradientPpmBuffer", () => {
     });
 
     const fc = defaultRes.filterComplex;
-    expect(fc).toContain("[withlogo]");
-    expect(fc).toContain("[withviz]");
+    expect(fc).toContain("[bgloop]");
     expect(fc).toContain("[withviz]ass=subtitles.ass[withlyrics]");
-    expect(fc).toContain("[withlyrics]ass=title_card.ass[vout]");
-    expect(defaultRes.outputLabel).toBe("[vout]");
+    expect(fc).toContain("[withlyrics]ass=title_card.ass[withtitle]");
+    expect(fc).toContain("[withtitle][logo]overlay=");
+    expect(fc).toContain("eof_action=repeat");
+    expect(defaultRes.outputLabel).toBe("[withlogo]");
 
-    // Custom order: Visualizer -> Title Card -> Lyrics -> Logo (Logo on top of everything)
+    // Custom order: Logo -> Visualizer -> Lyrics -> Title Card (Title Card on top, Logo uses single-frame fast path)
     const customRes = buildFfmpegArgs({
       audioPath: "song.mp3",
       backgroundImagePath: "bg.jpg",
       logoImagePath: "logo.png",
       assFileName: "subtitles.ass",
       titleCardAssFileName: "title_card.ass",
-      layerOrder: ["visualizer", "titleCard", "lyrics", "logo"],
+      layerOrder: ["logo", "visualizer", "lyrics", "titleCard"],
       outputFileName: "output.mp4",
       durationSec: 45,
       background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image" },
@@ -811,12 +813,10 @@ describe("generateGradientPpmBuffer", () => {
     });
 
     const cfc = customRes.filterComplex;
-    expect(cfc).toContain("[bgloop]");
-    expect(cfc).toContain("[withviz]ass=title_card.ass[withtitle]");
-    expect(cfc).toContain("[withtitle]ass=subtitles.ass[withlyrics]");
-    expect(cfc).toContain("[withlyrics][logo]overlay=");
-    expect(cfc).toContain("eof_action=repeat");
-    expect(customRes.outputLabel).toBe("[withlogo]");
+    expect(cfc).toContain("[withlogo]");
+    expect(cfc).toContain("[withviz]ass=subtitles.ass[withlyrics]");
+    expect(cfc).toContain("[withlyrics]ass=title_card.ass[vout]");
+    expect(customRes.outputLabel).toBe("[vout]");
   });
 
   it("supports dual-pass gradient compositing for Title Card and computes vertical/horizontal gradient span", () => {

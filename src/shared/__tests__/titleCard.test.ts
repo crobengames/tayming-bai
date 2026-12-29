@@ -49,8 +49,9 @@ describe("titleCard & layerOrder normalization", () => {
     expect(cfg.subtextOpacity).toBe(0.2);
   });
 
-  it("normalizes layerOrder with titleCard on top by default and deduplicates custom arrays", () => {
+  it("normalizes layerOrder with logo on top by default and deduplicates custom arrays", () => {
     expect(normalizeLayerOrder(undefined)).toEqual([...DEFAULT_LAYER_ORDER]);
+    expect(DEFAULT_LAYER_ORDER[DEFAULT_LAYER_ORDER.length - 1]).toBe("logo");
     expect(normalizeLayerOrder(["lyrics", "logo", "lyrics", "bogus"])).toEqual([
       "lyrics",
       "logo",
