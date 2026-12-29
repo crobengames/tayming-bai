@@ -150,11 +150,12 @@ export function ExportPanel({
         <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
           Aspect Ratio
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           {(
             [
-              { id: "16:9", label: "16:9", desc: "YouTube / Landscape" },
-              { id: "9:16", label: "9:16", desc: "Reels / TikTok / Shorts" },
+              { id: "16:9", label: "16:9", desc: "Landscape" },
+              { id: "9:16", label: "9:16", desc: "Reels / Shorts" },
+              { id: "1:1", label: "1:1", desc: "Square / Social" },
             ] as Array<{ id: AspectRatio; label: string; desc: string }>
           ).map((ratio) => (
             <button
@@ -162,14 +163,14 @@ export function ExportPanel({
               type="button"
               disabled={isRunning}
               onClick={() => onChangeExport({ aspectRatio: ratio.id })}
-              className={`rounded-md border px-3 py-2 text-left transition ${
+              className={`rounded-md border px-2.5 py-2 text-left transition ${
                 exportConfig.aspectRatio === ratio.id
                   ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
                   : "border-[#434343] bg-[#262626] text-neutral-300 hover:border-[#5a5a5a]"
               }`}
             >
               <div className="font-semibold">{ratio.label}</div>
-              <div className="text-[10px] text-neutral-400">{ratio.desc}</div>
+              <div className="truncate text-[10px] text-neutral-400">{ratio.desc}</div>
             </button>
           ))}
         </div>

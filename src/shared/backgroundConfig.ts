@@ -136,6 +136,15 @@ export function getAspectRatioMetrics(aspectRatio: AspectRatio): AspectRatioMetr
       isVertical: true,
     };
   }
+  if (aspectRatio === "1:1") {
+    return {
+      numericAspect: 1,
+      cssAspectRatio: "1 / 1",
+      refWidth: 1080,
+      refHeight: 1080,
+      isVertical: false,
+    };
+  }
   return {
     numericAspect: 16 / 9,
     cssAspectRatio: "16 / 9",

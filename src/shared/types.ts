@@ -47,7 +47,7 @@ export {
   toFfmpegHexColor,
 } from "./backgroundConfig.js";
 
-export type AspectRatio = "16:9" | "9:16";
+export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
 export type DisplayMode = "single" | "current-next" | "three-line";
 export type TransitionEffect = "fade" | "scroll" | "none";
@@ -449,7 +449,8 @@ export function normalizeExportConfig(raw?: Partial<ExportConfig> | null): Expor
   const outputName = src.outputName || DEFAULT_EXPORT_CONFIG.outputName;
   const hasYearField = typeof src.year === "string";
   const defaultTitle = stripMp4Extension(outputName);
-  const aspectRatio: AspectRatio = src.aspectRatio === "9:16" ? "9:16" : "16:9";
+  const aspectRatio: AspectRatio =
+    src.aspectRatio === "9:16" ? "9:16" : src.aspectRatio === "1:1" ? "1:1" : "16:9";
   const resolution: VideoResolution = src.resolution === "720p" ? "720p" : "1080p";
 
   return {

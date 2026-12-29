@@ -47,11 +47,13 @@ Verse 2:
 });
 
 describe("getOutputDimensions", () => {
-  it("returns exact dimensions for 720p and 1080p in 16:9 and 9:16", () => {
+  it("returns exact dimensions for 720p and 1080p in 16:9, 9:16, and 1:1", () => {
     expect(getOutputDimensions("1080p", "16:9")).toEqual({ width: 1920, height: 1080 });
     expect(getOutputDimensions("720p", "16:9")).toEqual({ width: 1280, height: 720 });
     expect(getOutputDimensions("1080p", "9:16")).toEqual({ width: 1080, height: 1920 });
     expect(getOutputDimensions("720p", "9:16")).toEqual({ width: 720, height: 1280 });
+    expect(getOutputDimensions("1080p", "1:1")).toEqual({ width: 1080, height: 1080 });
+    expect(getOutputDimensions("720p", "1:1")).toEqual({ width: 720, height: 720 });
   });
 });
 

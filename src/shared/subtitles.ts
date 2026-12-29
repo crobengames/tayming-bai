@@ -41,6 +41,9 @@ export function getOutputDimensions(
   if (aspectRatio === "9:16") {
     return is1080 ? { width: 1080, height: 1920 } : { width: 720, height: 1280 };
   }
+  if (aspectRatio === "1:1") {
+    return is1080 ? { width: 1080, height: 1080 } : { width: 720, height: 720 };
+  }
   return is1080 ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
 }
 

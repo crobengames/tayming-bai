@@ -46,6 +46,32 @@ describe("buildFfmpegArgs", () => {
     expect(res.args).toContain(`date=${getCurrentYearString()}`);
   });
 
+  it("builds exact 1:1 square dimensions for 1080p (1080x1080) and 720p (720x720)", () => {
+    const sq1080 = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 45,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: { ...DEFAULT_EXPORT_CONFIG, resolution: "1080p", aspectRatio: "1:1" },
+    });
+    expect(sq1080.filterComplex).toContain("color=c=0x000000:s=1080x1080:r=30:d=45.000");
+
+    const sq720 = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 45,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: { ...DEFAULT_EXPORT_CONFIG, resolution: "720p", aspectRatio: "1:1" },
+    });
+    expect(sq720.filterComplex).toContain("color=c=0x000000:s=720x720:r=30:d=45.000");
+  });
+
   it("strips inherited audio metadata by default and applies custom artist, title, and year tags", () => {
     const res = buildFfmpegArgs({
       audioPath: "song.mp3",

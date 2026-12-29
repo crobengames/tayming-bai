@@ -17,7 +17,9 @@ import {
   computeRotatedBackdropSize,
   computeVignetteAlpha,
   computeVisualizerPositionPresets,
+  getAspectRatioMetrics,
   normalizeBackgroundConfig,
+  normalizeExportConfig,
   normalizeLogoConfig,
   stepBackgroundRotation,
 } from "../types.js";
@@ -285,5 +287,40 @@ describe("computeLogoCornerPresets", () => {
     expect(threeBot.y).toBeLessThan(singleBot.y);
     expect(singleTop.y).toBeGreaterThan(VERTICAL_SAFE_TOP);
     expect(singleBot.y).toBeLessThan(VERTICAL_SAFE_BOTTOM);
+  });
+
+  it("computes symmetric 1:1 square metrics and corner presets without 9:16 safe-area presets", () => {
+    expect(getAspectRatioMetrics("1:1")).toEqual({
+      numericAspect: 1,
+      cssAspectRatio: "1 / 1",
+      refWidth: 1080,
+      refHeight: 1080,
+      isVertical: false,
+    });
+    expect(normalizeExportConfig({ aspectRatio: "1:1" }).aspectRatio).toBe("1:1");
+
+    const logoSquare = computeLogoCornerPresets({
+      widthPct: 0.12,
+      aspectRatio: "1:1",
+      logoWidth: 500,
+      logoHeight: 500,
+    });
+    expect(logoSquare.some((p) => p.isSafeArea)).toBe(false);
+    const byId = Object.fromEntries(logoSquare.map((p) => [p.id, p]));
+    expect(byId["top-left"].x).toBeCloseTo(byId["top-left"].y, 4);
+    expect(byId["bottom-right"].x).toBeCloseTo(1 - byId["top-left"].x, 4);
+    expect(byId["bottom-right"].y).toBeCloseTo(1 - byId["top-left"].y, 4);
+    expect(
+      computeVisualizerPositionPresets({ aspectRatio: "1:1", heightPct: 0.12 }).some(
+        (p) => p.isSafeArea
+      )
+    ).toBe(false);
+    expect(
+      computeLyricsPositionPresets({
+        aspectRatio: "1:1",
+        displayMode: "three-line",
+        fontSizePx: 52,
+      }).some((p) => p.isSafeArea)
+    ).toBe(false);
   });
 });

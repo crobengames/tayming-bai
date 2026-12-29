@@ -319,7 +319,8 @@ export function PreviewCanvas({
     [cues, offsetMs, duration]
   );
 
-  const { refWidth, refHeight } = getAspectRatioMetrics(aspectRatio);
+  const aspectMetrics = getAspectRatioMetrics(aspectRatio);
+  const { refWidth, refHeight } = aspectMetrics;
   const maxCharsPerLine = useMemo(
     () =>
       computeMaxCharsPerLine({
@@ -728,18 +729,25 @@ export function PreviewCanvas({
         )}
 
         <div
-          ref={stageRef}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          style={{
-            backgroundColor: background.color || "#000000",
-            aspectRatio: aspectRatio === "9:16" ? "9 / 16" : "16 / 9",
-          }}
-          className={`relative select-none overflow-hidden rounded-lg border border-[#434343] shadow-2xl ${
-            aspectRatio === "9:16" ? "h-full max-h-full w-auto max-w-full" : "w-full max-w-4xl"
-          }`}
+          className="flex h-full w-full items-center justify-center"
+          style={{ containerType: "size" }}
         >
+          <div
+            ref={stageRef}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            style={{
+              backgroundColor: background.color || "#000000",
+              aspectRatio: aspectMetrics.cssAspectRatio,
+              ...(aspectRatio === "9:16"
+                ? { height: "min(100cqh, calc(100cqw * 16 / 9))" }
+                : aspectRatio === "1:1"
+                  ? { width: "min(100cqw, 100cqh)" }
+                  : { width: "min(100cqw, calc(100cqh * 16 / 9), 56rem)" }),
+            }}
+            className="relative select-none overflow-hidden rounded-lg border border-[#434343] shadow-2xl"
+          >
           {/* Background canvas (handles solid color, fit, scale/offset, 13 effects, dim/vignette) */}
           <canvas
             ref={bgCanvasRef}
@@ -1000,6 +1008,7 @@ export function PreviewCanvas({
               Upload audio on the left to begin • Drag text, visualizer &amp; logo to position
             </div>
           )}
+          </div>
         </div>
       </div>
 
