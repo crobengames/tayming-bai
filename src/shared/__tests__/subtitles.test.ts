@@ -4,6 +4,7 @@ import {
   MIN_EXPORT_CLIP_SEC,
   applyOffset,
   clipCuesToRange,
+  computeFadeGainAtTime,
   computeWindowRangeFromStart,
   findActiveCueIndex,
   formatLrc,
@@ -12,6 +13,7 @@ import {
   parseLrc,
   parseSrt,
   parseTimestamp,
+  resolveExportFadeConfig,
   resolveExportTrimRange,
   sanitizeCues,
   stripSectionHeaders,
@@ -213,5 +215,100 @@ describe("SRT & LRC round trips", () => {
     expect(
       computeWindowRangeFromStart({ startSec: 0, maxLengthSec: 60, totalDurationSec: 42 })
     ).toEqual({ startSec: 0, endSec: 42 });
+  });
+
+  it("resolves independent fade-in/out durations for full and trimmed clips and clamps overlaps", () => {
+    const fullRange = resolveExportTrimRange({ totalDurationSec: 120 });
+    const audioOnlyFade = resolveExportFadeConfig({
+      exportConfig: {
+        fadeInEnabled: true,
+        fadeInSec: 2,
+        fadeOutEnabled: true,
+        fadeOutSec: 3,
+        fadeMode: "audio",
+      },
+      trimRange: fullRange,
+    });
+    expect(audioOnlyFade).toEqual({
+      fadeInSec: 2,
+      fadeOutSec: 3,
+      fadeAudio: true,
+      fadeVideo: false,
+      hasAnyFade: true,
+    });
+
+    // Proportional clamping when fadeIn + fadeOut exceeds short clip length
+    const shortRange = resolveExportTrimRange({
+      trimStartSec: 10,
+      trimEndSec: 14,
+      totalDurationSec: 60,
+    });
+    const clamped = resolveExportFadeConfig({
+      exportConfig: {
+        fadeInEnabled: true,
+        fadeInSec: 3,
+        fadeOutEnabled: true,
+        fadeOutSec: 5,
+        fadeMode: "audio-video",
+      },
+      trimRange: shortRange,
+    });
+    expect(clamped.fadeInSec).toBeCloseTo(1.5, 3);
+    expect(clamped.fadeOutSec).toBeCloseTo(2.5, 3);
+    expect(clamped.fadeAudio).toBe(true);
+    expect(clamped.fadeVideo).toBe(true);
+
+    // Legacy trimFadeEdges fallback preserves 0.4s audio-only edge fades
+    const legacy = resolveExportFadeConfig({
+      exportConfig: { trimFadeEdges: true },
+      trimRange: shortRange,
+    });
+    expect(legacy).toEqual({
+      fadeInSec: 0.4,
+      fadeOutSec: 0.4,
+      fadeAudio: true,
+      fadeVideo: false,
+      hasAnyFade: true,
+    });
+  });
+
+  it("computes live fade gain at timestamps inside and outside trimmed bounds", () => {
+    const range = resolveExportTrimRange({
+      trimStartSec: 10,
+      trimEndSec: 30,
+      totalDurationSec: 100,
+    });
+    const fade = resolveExportFadeConfig({
+      exportConfig: {
+        fadeInEnabled: true,
+        fadeInSec: 2,
+        fadeOutEnabled: true,
+        fadeOutSec: 4,
+        fadeMode: "audio-video",
+      },
+      trimRange: range,
+    });
+
+    expect(computeFadeGainAtTime({ timeSec: 10, trimRange: range, fade })).toEqual({
+      audioGain: 0,
+      videoAlpha: 0,
+    });
+    expect(computeFadeGainAtTime({ timeSec: 11, trimRange: range, fade })).toEqual({
+      audioGain: 0.5,
+      videoAlpha: 0.5,
+    });
+    expect(computeFadeGainAtTime({ timeSec: 20, trimRange: range, fade })).toEqual({
+      audioGain: 1,
+      videoAlpha: 1,
+    });
+    expect(computeFadeGainAtTime({ timeSec: 28, trimRange: range, fade })).toEqual({
+      audioGain: 0.5,
+      videoAlpha: 0.5,
+    });
+    // Outside trim bounds -> full clarity for inspecting the rest of the song
+    expect(computeFadeGainAtTime({ timeSec: 5, trimRange: range, fade })).toEqual({
+      audioGain: 1,
+      videoAlpha: 1,
+    });
   });
 });

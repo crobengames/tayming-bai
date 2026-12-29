@@ -56,6 +56,11 @@ export type TextAlign = "left" | "center" | "right";
 export type AlignmentSpeed = "fast" | "balanced" | "accurate";
 export type VisualizerStyle = "bars" | "wave" | "line";
 export type GradientDirection = "horizontal" | "vertical";
+export type ExportFadeMode = "audio" | "audio-video";
+
+export const DEFAULT_FADE_DURATION_SEC = 1.5;
+export const MIN_FADE_DURATION_SEC = 0.1;
+export const MAX_FADE_DURATION_SEC = 15;
 
 export const MAX_GRADIENT_COLORS = 8;
 
@@ -199,7 +204,13 @@ export interface ExportConfig {
   year?: string;
   trimStartSec?: number;
   trimEndSec?: number;
+  /** Legacy single-checkbox fade edges flag (kept for backwards compatibility) */
   trimFadeEdges?: boolean;
+  fadeInEnabled?: boolean;
+  fadeInSec?: number;
+  fadeOutEnabled?: boolean;
+  fadeOutSec?: number;
+  fadeMode?: ExportFadeMode;
 }
 
 export function stripMp4Extension(name: string): string {
@@ -492,6 +503,11 @@ export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
   artist: "",
   title: "tayming-bai-video",
   year: getCurrentYearString(),
+  fadeInEnabled: false,
+  fadeInSec: DEFAULT_FADE_DURATION_SEC,
+  fadeOutEnabled: false,
+  fadeOutSec: DEFAULT_FADE_DURATION_SEC,
+  fadeMode: "audio",
 };
 
 export function normalizeLyricsStyleConfig(
@@ -579,6 +595,19 @@ export function normalizeExportConfig(raw?: Partial<ExportConfig> | null): Expor
         ? Math.max(0, src.trimEndSec)
         : undefined,
     trimFadeEdges: Boolean(src.trimFadeEdges),
+    fadeInEnabled:
+      typeof src.fadeInEnabled === "boolean" ? src.fadeInEnabled : false,
+    fadeInSec:
+      typeof src.fadeInSec === "number" && Number.isFinite(src.fadeInSec)
+        ? Math.max(MIN_FADE_DURATION_SEC, Math.min(MAX_FADE_DURATION_SEC, src.fadeInSec))
+        : DEFAULT_FADE_DURATION_SEC,
+    fadeOutEnabled:
+      typeof src.fadeOutEnabled === "boolean" ? src.fadeOutEnabled : false,
+    fadeOutSec:
+      typeof src.fadeOutSec === "number" && Number.isFinite(src.fadeOutSec)
+        ? Math.max(MIN_FADE_DURATION_SEC, Math.min(MAX_FADE_DURATION_SEC, src.fadeOutSec))
+        : DEFAULT_FADE_DURATION_SEC,
+    fadeMode: src.fadeMode === "audio-video" ? "audio-video" : "audio",
   };
 }
 

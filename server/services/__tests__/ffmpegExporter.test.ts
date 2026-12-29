@@ -507,6 +507,60 @@ describe("buildFfmpegArgs", () => {
     );
     expect(trimmedWithFade.args).toContain("[aout]");
   });
+
+  it("applies independent fade-in/out for full-length audio-only and audio-video exports", () => {
+    const fullAudioOnly = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 120,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        fadeInEnabled: true,
+        fadeInSec: 2,
+        fadeOutEnabled: true,
+        fadeOutSec: 3.5,
+        fadeMode: "audio",
+      },
+    });
+    expect(fullAudioOnly.filterComplex).toContain(
+      "[0:a:0]afade=t=in:st=0:d=2.000,afade=t=out:st=116.500:d=3.500[aout]"
+    );
+    expect(fullAudioOnly.filterComplex).not.toContain("[vfaded]");
+    expect(fullAudioOnly.filterComplex).not.toContain("[vout]fade=");
+    expect(fullAudioOnly.outputLabel).toBe("[vout]");
+
+    const trimmedAudioVideo = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 120,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        trimStartSec: 20,
+        trimEndSec: 50,
+        fadeInEnabled: true,
+        fadeInSec: 1.5,
+        fadeOutEnabled: true,
+        fadeOutSec: 2.5,
+        fadeMode: "audio-video",
+      },
+    });
+    expect(trimmedAudioVideo.filterComplex).toContain(
+      "[0:a:0]atrim=start=20.000:end=50.000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=1.500,afade=t=out:st=27.500:d=2.500[aout]"
+    );
+    expect(trimmedAudioVideo.filterComplex).toContain(
+      "[vout]fade=t=in:st=0:d=1.500,fade=t=out:st=27.500:d=2.500[vfaded]"
+    );
+    expect(trimmedAudioVideo.outputLabel).toBe("[vfaded]");
+    expect(trimmedAudioVideo.args).toContain("[vfaded]");
+  });
 });
 
 describe("generateVignettePgmBuffer & resolveExportTargetPath", () => {

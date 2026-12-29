@@ -1,4 +1,11 @@
-import type { AspectRatio, LyricCue, VideoResolution } from "./types.js";
+import {
+  DEFAULT_FADE_DURATION_SEC,
+  MAX_FADE_DURATION_SEC,
+  type AspectRatio,
+  type ExportConfig,
+  type LyricCue,
+  type VideoResolution,
+} from "./types.js";
 
 const SECTION_KEYWORDS =
   "verse|pre[-\\s]?chorus|post[-\\s]?chorus|chorus|bridge|intro|outro|hook|refrain|interlude|instrumental|solo|ad[-\\s]?lib|tag|coda|drop|break|music|spoken|end|fade\\s*out";
@@ -58,6 +65,125 @@ export interface ExportTrimRange {
   isTrimmed: boolean;
   trimStartActive: boolean;
   trimEndActive: boolean;
+}
+
+export interface ResolvedExportFadeConfig {
+  fadeInSec: number;
+  fadeOutSec: number;
+  fadeAudio: boolean;
+  fadeVideo: boolean;
+  hasAnyFade: boolean;
+}
+
+/**
+ * Resolves effective Fade In and Fade Out durations (clamped cleanly to clipDurationSec)
+ * for both full-length and trimmed exports. Preserves backwards compatibility with the
+ * legacy `trimFadeEdges` flag when explicit fadeInEnabled/fadeOutEnabled flags are unset.
+ */
+export function resolveExportFadeConfig(params: {
+  exportConfig: Partial<ExportConfig>;
+  trimRange: ExportTrimRange;
+}): ResolvedExportFadeConfig {
+  const { exportConfig, trimRange } = params;
+  const clipDur = Math.max(0, trimRange.clipDurationSec);
+  if (clipDur < 0.1) {
+    return {
+      fadeInSec: 0,
+      fadeOutSec: 0,
+      fadeAudio: false,
+      fadeVideo: false,
+      hasAnyFade: false,
+    };
+  }
+
+  const hasExplicitFlags =
+    typeof exportConfig.fadeInEnabled === "boolean" ||
+    typeof exportConfig.fadeOutEnabled === "boolean";
+
+  let rawIn = 0;
+  let rawOut = 0;
+
+  if (
+    exportConfig.trimFadeEdges &&
+    trimRange.isTrimmed &&
+    !exportConfig.fadeInEnabled &&
+    !exportConfig.fadeOutEnabled
+  ) {
+    const legacyDur = Math.min(0.4, clipDur / 3);
+    if (trimRange.trimStartActive) rawIn = legacyDur;
+    if (trimRange.trimEndActive) rawOut = legacyDur;
+  } else if (hasExplicitFlags) {
+    if (exportConfig.fadeInEnabled) {
+      const requested =
+        typeof exportConfig.fadeInSec === "number" && Number.isFinite(exportConfig.fadeInSec)
+          ? exportConfig.fadeInSec
+          : DEFAULT_FADE_DURATION_SEC;
+      rawIn = Math.max(0, Math.min(MAX_FADE_DURATION_SEC, requested));
+    }
+    if (exportConfig.fadeOutEnabled) {
+      const requested =
+        typeof exportConfig.fadeOutSec === "number" && Number.isFinite(exportConfig.fadeOutSec)
+          ? exportConfig.fadeOutSec
+          : DEFAULT_FADE_DURATION_SEC;
+      rawOut = Math.max(0, Math.min(MAX_FADE_DURATION_SEC, requested));
+    }
+  }
+
+  // Prevent fade-in and fade-out from overlapping past the total clip duration
+  const totalRequested = rawIn + rawOut;
+  if (totalRequested > clipDur && totalRequested > 0) {
+    const scale = clipDur / totalRequested;
+    rawIn *= scale;
+    rawOut *= scale;
+  }
+
+  const fadeInSec = rawIn >= 0.05 ? round3(rawIn) : 0;
+  const fadeOutSec = rawOut >= 0.05 ? round3(rawOut) : 0;
+  const hasAnyFade = fadeInSec > 0 || fadeOutSec > 0;
+  const fadeAudio = hasAnyFade;
+  const fadeVideo = hasAnyFade && exportConfig.fadeMode === "audio-video";
+
+  return {
+    fadeInSec,
+    fadeOutSec,
+    fadeAudio,
+    fadeVideo,
+    hasAnyFade,
+  };
+}
+
+/**
+ * Computes instantaneous audio gain and video opacity [0, 1] at a playback timestamp
+ * for live preview parity with FFmpeg export fades.
+ * Returns 1 when inspecting outside the trimmed range so scrubbing outside bounds stays clear.
+ */
+export function computeFadeGainAtTime(params: {
+  timeSec: number;
+  trimRange: ExportTrimRange;
+  fade: ResolvedExportFadeConfig;
+}): { audioGain: number; videoAlpha: number } {
+  const { timeSec, trimRange, fade } = params;
+  if (!fade.hasAnyFade || trimRange.clipDurationSec <= 0) {
+    return { audioGain: 1, videoAlpha: 1 };
+  }
+
+  // Allow clear inspection when user scrubs strictly outside the trimmed clip
+  if (timeSec < trimRange.startSec - 0.005 || timeSec > trimRange.endSec + 0.005) {
+    return { audioGain: 1, videoAlpha: 1 };
+  }
+
+  const elapsed = Math.max(0, timeSec - trimRange.startSec);
+  const remaining = Math.max(0, trimRange.endSec - timeSec);
+
+  const inFactor = fade.fadeInSec > 0 ? Math.max(0, Math.min(1, elapsed / fade.fadeInSec)) : 1;
+  const outFactor =
+    fade.fadeOutSec > 0 ? Math.max(0, Math.min(1, remaining / fade.fadeOutSec)) : 1;
+  const factor = Math.min(inFactor, outFactor);
+
+  return {
+    audioGain: fade.fadeAudio ? factor : 1,
+    videoAlpha: fade.fadeVideo ? factor : 1,
+  };
 }
 
 /**

@@ -21,7 +21,11 @@ import {
   type LyricsStyleConfig,
   type VisualizerConfig,
 } from "../../src/shared/types.js";
-import { getOutputDimensions, resolveExportTrimRange } from "../../src/shared/subtitles.js";
+import {
+  getOutputDimensions,
+  resolveExportFadeConfig,
+  resolveExportTrimRange,
+} from "../../src/shared/subtitles.js";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
@@ -346,6 +350,13 @@ export function buildFfmpegArgs(params: {
     totalDurationSec: fullDurationSec,
   });
   const safeDuration = Math.max(0.5, trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec);
+  const fadeConfig = resolveExportFadeConfig({
+    exportConfig,
+    trimRange: {
+      ...trimRange,
+      clipDurationSec: safeDuration,
+    },
+  });
 
   const hasBgImage =
     normalizedBg.mode === "image" && normalizedBg.imageVisible && Boolean(backgroundImagePath);
@@ -434,24 +445,26 @@ export function buildFfmpegArgs(params: {
     currentLabel = "bgloop";
   }
 
-  // 3.5 Optional sample-accurate audio trim (+ optional fade-in/out at trimmed edges)
+  // 3.5 Optional sample-accurate audio trim & independent audio fade-in/out (full or trimmed)
   let audioMapArg = "0:a:0";
   let vizAudioInput = "0:a:0";
-  if (trimRange.isTrimmed) {
-    const audioChain: string[] = [
-      `atrim=start=${trimRange.startSec.toFixed(3)}:end=${trimRange.endSec.toFixed(3)}`,
-      "asetpts=PTS-STARTPTS",
-    ];
-    if (exportConfig.trimFadeEdges) {
-      const fadeDur = Math.min(0.4, safeDuration / 3);
-      if (fadeDur >= 0.05) {
-        if (trimRange.trimStartActive) {
-          audioChain.push(`afade=t=in:st=0:d=${fadeDur.toFixed(3)}`);
-        }
-        if (trimRange.trimEndActive) {
-          const fadeOutStart = Math.max(0, safeDuration - fadeDur);
-          audioChain.push(`afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeDur.toFixed(3)}`);
-        }
+  if (trimRange.isTrimmed || fadeConfig.fadeAudio) {
+    const audioChain: string[] = [];
+    if (trimRange.isTrimmed) {
+      audioChain.push(
+        `atrim=start=${trimRange.startSec.toFixed(3)}:end=${trimRange.endSec.toFixed(3)}`,
+        "asetpts=PTS-STARTPTS"
+      );
+    }
+    if (fadeConfig.fadeAudio) {
+      if (fadeConfig.fadeInSec > 0) {
+        audioChain.push(`afade=t=in:st=0:d=${fadeConfig.fadeInSec.toFixed(3)}`);
+      }
+      if (fadeConfig.fadeOutSec > 0) {
+        const fadeOutStart = Math.max(0, safeDuration - fadeConfig.fadeOutSec);
+        audioChain.push(
+          `afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeConfig.fadeOutSec.toFixed(3)}`
+        );
       }
     }
     if (hasVisualizer) {
@@ -522,6 +535,22 @@ export function buildFfmpegArgs(params: {
       filters.push(`[${currentLabel}]ass=${assFileName}[vout]`);
     }
     outputLabel = "[vout]";
+  }
+
+  // 5.5 Optional Video Fade In / Fade Out from/to black (when fadeMode === "audio-video")
+  if (fadeConfig.fadeVideo) {
+    const videoFades: string[] = [];
+    if (fadeConfig.fadeInSec > 0) {
+      videoFades.push(`fade=t=in:st=0:d=${fadeConfig.fadeInSec.toFixed(3)}`);
+    }
+    if (fadeConfig.fadeOutSec > 0) {
+      const fadeOutStart = Math.max(0, safeDuration - fadeConfig.fadeOutSec);
+      videoFades.push(`fade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeConfig.fadeOutSec.toFixed(3)}`);
+    }
+    if (videoFades.length > 0) {
+      filters.push(`${outputLabel}${videoFades.join(",")}[vfaded]`);
+      outputLabel = "[vfaded]";
+    }
   }
   const filterComplex = filters.join(";");
 
