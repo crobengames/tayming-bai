@@ -13,7 +13,7 @@ export type FadeConfigPatch = Partial<
   >
 >;
 
-export interface FadeControlsProps {
+interface FadeControlsProps {
   fadeInEnabled: boolean;
   fadeInSec: number;
   fadeOutEnabled: boolean;

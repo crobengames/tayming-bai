@@ -36,7 +36,7 @@ function cleanOptionalString(input: unknown): string | undefined {
   return typeof input === "string" && input.trim().length > 0 ? input.trim() : undefined;
 }
 
-export function readPreferences(): StoredPreferences {
+function readPreferences(): StoredPreferences {
   try {
     const p = getPrefsPath();
     if (!existsSync(p)) return {};
@@ -55,7 +55,7 @@ export function readPreferences(): StoredPreferences {
   }
 }
 
-export function writePreferences(prefs: StoredPreferences): void {
+function writePreferences(prefs: StoredPreferences): void {
   const p = getPrefsPath();
   mkdirSync(path.dirname(p), { recursive: true });
   const tmp = `${p}.tmp`;

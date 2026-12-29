@@ -205,7 +205,7 @@ export function loadInitialDraft(): ProjectDraft {
   }
 }
 
-export function saveDraft(draft: ProjectDraft): void {
+function saveDraft(draft: ProjectDraft): void {
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
   } catch {

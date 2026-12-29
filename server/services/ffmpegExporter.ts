@@ -183,7 +183,7 @@ function roundEven(val: number, min = 32): number {
   return rounded % 2 === 0 ? rounded : rounded + 1;
 }
 
-export function sanitizeExportFileName(name: string): string {
+function sanitizeExportFileName(name: string): string {
   const base = (name || "tayming-bai-video")
     .replace(/\.mp4$/i, "")
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")

@@ -8,6 +8,7 @@ node_modules/
 dist/
 build/
 projects/
+presets/
 server/tmp/
 exports/
 *.mp4

@@ -113,7 +113,7 @@ function buildCanvasFillStyle(
       : ctx.createLinearGradient(0, 0, w, 0);
   const stops = visualizer.gradientColors.slice(0, 8);
   stops.forEach((col, idx) => {
-    grad.addColorStop(stops.length > 1 ? idx / (stops.length - 1) : 0, col);
+    grad.addColorStop(idx / (stops.length - 1), col);
   });
   return grad;
 }
@@ -487,6 +487,14 @@ export function PreviewCanvas({
       : `linear-gradient(to right, ${style.textGradientColors.slice(0, 8).join(", ")})`
     : undefined;
 
+  const boxStyle = style.boxEnabled
+    ? {
+        backgroundColor: hexToRgba(style.boxColor, style.boxOpacity),
+        padding: `${Math.max(2, activeFontSize * 0.14)}px ${Math.max(5, activeFontSize * 0.34)}px`,
+        borderRadius: `${Math.max(3, activeFontSize * 0.12)}px`,
+      }
+    : undefined;
+
   const renderActiveTextSpan = (text: string) => {
     if (!useTextGradient || !textGradientCss) {
       return (
@@ -526,29 +534,15 @@ export function PreviewCanvas({
     );
   };
 
-  const boxStyle = style.boxEnabled
-    ? {
-        backgroundColor: hexToRgba(style.boxColor, style.boxOpacity),
-        padding: `${Math.max(2, activeFontSize * 0.14)}px ${Math.max(5, activeFontSize * 0.34)}px`,
-        borderRadius: `${Math.max(3, activeFontSize * 0.12)}px`,
-      }
-    : undefined;
-
   const transitionMs = style.transitionMs ?? style.fadeMs ?? 280;
   let fadeAlpha = 1;
-  if (style.transitionEffect === "fade") {
-    if (activeIdx !== -1 && transitionMs > 0) {
-      const cue = shiftedCues[activeIdx];
-      const fadeSec = transitionMs / 1000;
-      const sinceStart = currentTime - cue.startSec;
-      const untilEnd = cue.endSec - currentTime;
-      if (sinceStart < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, sinceStart / fadeSec));
-      if (untilEnd < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, untilEnd / fadeSec));
-    } else if (previewCueIdx !== -1 && activeIdx === -1 && isPlaying) {
-      fadeAlpha = 0;
-    }
-  } else if (style.transitionEffect === "none" && activeIdx === -1 && isPlaying) {
-    fadeAlpha = 0;
+  if (style.transitionEffect === "fade" && activeIdx !== -1 && transitionMs > 0) {
+    const cue = shiftedCues[activeIdx];
+    const fadeSec = transitionMs / 1000;
+    const sinceStart = currentTime - cue.startSec;
+    const untilEnd = cue.endSec - currentTime;
+    if (sinceStart < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, sinceStart / fadeSec));
+    if (untilEnd < fadeSec) fadeAlpha = Math.min(fadeAlpha, Math.max(0, untilEnd / fadeSec));
   }
 
   const handlePointerDown = (target: Exclude<DragTarget, null>, e: React.PointerEvent) => {

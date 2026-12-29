@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Download, Eye, EyeOff, Plus, Scissors, Trash2 } from "lucide-react";
-import type { LyricCue } from "../shared/types";
+import { stripMp4Extension, type LyricCue } from "../shared/types";
 import {
   applyOffset,
   createCueId,
@@ -106,7 +106,7 @@ export function CueEditor({
     onChangeCues(copy);
   };
 
-  const safeBaseName = (outputName || "tayming-bai").replace(/\.mp4$/i, "");
+  const safeBaseName = stripMp4Extension(outputName || "tayming-bai");
 
   return (
     <div className="flex h-full flex-col">

@@ -84,7 +84,7 @@ export function resetMediaStoreCache(): void {
   assets.clear();
 }
 
-export function ensureMediaDir(): void {
+function ensureMediaDir(): void {
   if (!existsSync(TMP_MEDIA_DIR)) {
     mkdirSync(TMP_MEDIA_DIR, { recursive: true });
   }
@@ -103,7 +103,7 @@ interface ProbeInfo {
   height?: number;
 }
 
-export async function probeMedia(filePath: string, kind: "audio" | "image" | "logo"): Promise<ProbeInfo> {
+async function probeMedia(filePath: string, kind: "audio" | "image" | "logo"): Promise<ProbeInfo> {
   return new Promise((resolve) => {
     const args =
       kind === "audio"

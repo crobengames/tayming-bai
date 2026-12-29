@@ -2,7 +2,6 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_LOGO_CONFIG,
   computeLogoCornerPresets,
-  computeLyricsPositionPresets,
   computeVisualizerPositionPresets,
   normalizeBackgroundConfig,
   normalizeLogoConfig,
@@ -196,15 +195,6 @@ function createReelsSafePreset(): PresetData {
     "safe-bottom",
     { x: 0.5, y: 0.68 }
   );
-  const lyrics9x16Safe = getSafePos(
-    computeLyricsPositionPresets({
-      aspectRatio: "9:16",
-      displayMode: "current-next",
-      fontSizePx: 54,
-    }),
-    "center",
-    { x: 0.5, y: 0.45 }
-  );
 
   const view9x16 = makeSavedView({
     customized: true,
@@ -236,7 +226,7 @@ function createReelsSafePreset(): PresetData {
       boxEnabled: true,
       boxColor: "#000000",
       boxOpacity: 0.4,
-      x: lyrics9x16Safe.x,
+      x: 0.5,
       y: 0.45,
       maxWidthPct: 0.86,
     },

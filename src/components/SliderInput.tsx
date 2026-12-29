@@ -6,7 +6,7 @@ import {
   parseSliderDisplayText,
 } from "../shared/sliderMath";
 
-export interface SliderInputProps {
+interface SliderInputProps {
   label: string;
   value: number;
   min: number;

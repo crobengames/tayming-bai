@@ -78,7 +78,7 @@ export function createDefaultAspectViewBase(customized = false): AspectViewBase 
   };
 }
 
-export function createDefaultAspectViewSnapshot(customized = false): AspectViewSnapshot {
+function createDefaultAspectViewSnapshot(customized = false): AspectViewSnapshot {
   return {
     ...createDefaultAspectViewBase(customized),
     bgAsset: null,

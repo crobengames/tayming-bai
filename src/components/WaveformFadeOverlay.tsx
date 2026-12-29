@@ -1,4 +1,4 @@
-export interface WaveformFadeOverlayProps {
+interface WaveformFadeOverlayProps {
   /** All values are percentage positions in viewport space (may extend slightly outside 0..100 when zoomed) */
   trimStartPct: number;
   trimEndPct: number;

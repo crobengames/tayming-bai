@@ -118,7 +118,7 @@ function TimeInputBox({
   );
 }
 
-export interface ExportRangeSliderProps {
+interface ExportRangeSliderProps {
   totalDurationSec: number;
   currentTime: number;
   waveformPeaks?: readonly number[] | null;

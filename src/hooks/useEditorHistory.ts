@@ -22,9 +22,7 @@ import {
   type HistoryState,
 } from "../shared/history";
 
-export type { AspectViewSnapshot, AspectViewsSnapshotMap };
-
-export interface EditorSnapshot {
+interface EditorSnapshot {
   audioAsset: MediaAsset | null;
   cues: LyricCue[];
   pastedLyrics: string;
@@ -34,7 +32,7 @@ export interface EditorSnapshot {
   views: AspectViewsSnapshotMap;
 }
 
-export interface CommitOptions {
+interface CommitOptions {
   coalesceKey?: string;
   coalesceWindowMs?: number;
 }
@@ -60,7 +58,7 @@ function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): bool
   );
 }
 
-export function areEditorSnapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean {
+function areEditorSnapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean {
   if (Object.is(a, b)) return true;
   if (
     a.audioAsset?.id !== b.audioAsset?.id ||
@@ -167,8 +165,6 @@ export function useEditorHistory(initialSnapshot: EditorSnapshot) {
     present: history.present,
     canUndo: canUndo(history),
     canRedo: canRedo(history),
-    undoCount: history.past.length,
-    redoCount: history.future.length,
     commit,
     undo,
     redo,

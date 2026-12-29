@@ -49,7 +49,7 @@ export function clearWaveformCache(): void {
  * and downsamples it into normalized [0, 1] waveform peaks.
  * Uses explicit `-map 0:a:0` so embedded cover art streams never interfere.
  */
-export function extractWaveformPeaksFromFile(
+function extractWaveformPeaksFromFile(
   filePath: string,
   bucketCount: number = WAVEFORM_BUCKET_COUNT
 ): Promise<number[]> {

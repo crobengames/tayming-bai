@@ -56,7 +56,7 @@ async function decodePeaksInBrowser(
   }
 }
 
-export interface AudioWaveformState {
+interface AudioWaveformState {
   peaks: number[] | null;
   isLoading: boolean;
 }

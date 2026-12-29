@@ -1,22 +1,9 @@
 @import "tailwindcss";
 
 :root {
-  --brand-blue: #3771c8;
-  --brand-blue-hover: #2f62b0;
-  --brand-green: #00aa00;
-  --brand-green-hover: #009200;
   --brand-orange: #ff6600;
-  --brand-charcoal: #434343;
-
   --surface-0: #161616;
-  --surface-1: #222222;
-  --surface-2: #2c2c2c;
-  --surface-3: #363636;
   --border-subtle: #434343;
-}
-
-* {
-  box-sizing: border-box;
 }
 
 html,

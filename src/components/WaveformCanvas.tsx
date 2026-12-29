@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { resamplePeaksForViewport } from "../shared/waveform";
 
-export interface WaveformCanvasProps {
+interface WaveformCanvasProps {
   peaks: readonly number[] | null;
   isLoading?: boolean;
   variant: "seek" | "trim";
@@ -17,7 +17,6 @@ export interface WaveformCanvasProps {
   isTrimmed?: boolean;
   /** Optional bottom padding in CSS pixels (e.g. to clear the lyric cue strip) */
   bottomPaddingPx?: number;
-  className?: string;
 }
 
 const COLOR_SEEK_PLAYED = "#3771C8";
@@ -38,7 +37,6 @@ export function WaveformCanvas({
   trimEndRatio = 1,
   isTrimmed = false,
   bottomPaddingPx = 0,
-  className = "",
 }: WaveformCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -171,7 +169,7 @@ export function WaveformCanvas({
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className={`pointer-events-none block h-full w-full ${className}`}
+      className="pointer-events-none block h-full w-full"
     />
   );
 }

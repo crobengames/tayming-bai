@@ -335,7 +335,7 @@ export interface ProjectsListResponse {
 }
 
 export type SavedPresetView = SavedProjectView;
-export type SavePresetViewPayload = SaveProjectViewPayload;
+type SavePresetViewPayload = SaveProjectViewPayload;
 export type LoadedPresetViewAssets = LoadedProjectViewAssets;
 
 export interface PresetData {
@@ -392,7 +392,7 @@ export interface PresetsListResponse extends PresetsLocationInfo {
   defaultPresetId: string | null;
 }
 
-export type PresetApplyScope = "all" | "current";
+type PresetApplyScope = "all" | "current";
 
 export interface PresetApplyOptions {
   scope: PresetApplyScope;
@@ -404,7 +404,7 @@ export interface PresetApplyOptions {
   applyBundledImages: boolean;
 }
 
-export interface LanguageOption {
+interface LanguageOption {
   code: string;
   label: string;
   bcp47?: string;

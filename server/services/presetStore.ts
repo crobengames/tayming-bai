@@ -55,7 +55,6 @@ export {
   getDefaultPresetsRoot,
   getPresetsLocationInfo,
   getPresetsRoot,
-  setDefaultPresetId,
   setPresetsRoot,
 };
 

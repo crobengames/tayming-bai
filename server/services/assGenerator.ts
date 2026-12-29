@@ -34,7 +34,7 @@ export function hexToAssColor(hex: string, opacity = 1): string {
   return `&H${assAlpha}${b}${g}${r}`;
 }
 
-export function opacityToAssAlphaHex(opacity: number): string {
+function opacityToAssAlphaHex(opacity: number): string {
   const clampedOpacity = Math.max(0, Math.min(1, opacity));
   return Math.round((1 - clampedOpacity) * 255)
     .toString(16)

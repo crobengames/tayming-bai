@@ -33,7 +33,7 @@ import { FadeControls, type FadeConfigPatch } from "./FadeControls";
 
 const HANDLE_SNAP_PX = 8;
 
-export interface WaveformSeekBarProps {
+interface WaveformSeekBarProps {
   audioAsset: MediaAsset | null;
   peaks: readonly number[] | null;
   isWaveformLoading?: boolean;

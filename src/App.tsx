@@ -459,7 +459,6 @@ export default function App() {
   // Audio playback + Web Audio analyser state
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const isScrubbingRef = useRef(false);
   const clipPreviewEndRef = useRef<number | null>(null);
   const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
@@ -1220,7 +1219,6 @@ export default function App() {
         source.connect(analyser);
         analyser.connect(ctx.destination);
         audioCtxRef.current = ctx;
-        sourceNodeRef.current = source;
         setAnalyserNode(analyser);
       }
       if (audioCtxRef.current.state === "suspended") {
@@ -2886,19 +2884,6 @@ export default function App() {
                   if (patch.trimStartSec !== undefined || patch.trimEndSec !== undefined) {
                     clipPreviewEndRef.current = null;
                     setIsPreviewingClip(false);
-                  }
-                  if (patch.aspectRatio !== undefined) {
-                    handleSelectAspectRatio(patch.aspectRatio);
-                    const { aspectRatio: _ignored, ...restPatch } = patch;
-                    if (Object.keys(restPatch).length === 0) return;
-                    commitEditor(
-                      (prev) => ({
-                        ...prev,
-                        exportConfig: patchExportConfig(prev.exportConfig, restPatch),
-                      }),
-                      { coalesceKey: getPatchCoalesceKey("export", restPatch, EXPORT_CONTINUOUS_KEYS) }
-                    );
-                    return;
                   }
                   commitEditor(
                     (prev) => ({
