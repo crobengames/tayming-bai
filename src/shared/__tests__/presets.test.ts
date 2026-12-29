@@ -4,6 +4,7 @@ import {
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_VISUALIZER_CONFIG,
   type LoadedPresetResponse,
   type MediaAsset,
@@ -363,5 +364,41 @@ describe("presets shared module", () => {
     expect(next.views["16:9"].logo.x).toBe(0.77);
     expect(next.views["16:9"].style.fontSizePx).toBe(64);
     expect(next.views["16:9"].visualizer.style).toBe("wave");
+  });
+
+  it("applies Title Card styling and layerOrder when enabled in preset while honoring applyTitleCard toggle", () => {
+    const loaded = makeCustomLoadedPreset();
+    loaded.preset.views["16:9"].titleCard = {
+      ...DEFAULT_TITLE_CARD_CONFIG,
+      enabled: true,
+      transitionEffect: "zoom",
+      titleFontSizePx: 76,
+    };
+    loaded.preset.views["16:9"].layerOrder = ["visualizer", "lyrics", "titleCard", "logo"];
+
+    const summary = buildPresetSummary(loaded.preset, null);
+    expect(summary.titleCardEnabled).toBe(false); // active ratio is 9:16 where titleCard is default off
+
+    const current = {
+      exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "16:9" as const },
+      views: createInitialAspectViewsSnapshot(),
+    };
+
+    const applied = applyPresetToState(current, loaded, {
+      ...DEFAULT_PRESET_APPLY_OPTIONS,
+      scope: "current",
+    });
+    expect(applied.views["16:9"].titleCard.enabled).toBe(true);
+    expect(applied.views["16:9"].titleCard.transitionEffect).toBe("zoom");
+    expect(applied.views["16:9"].titleCard.titleFontSizePx).toBe(76);
+    expect(applied.views["16:9"].layerOrder).toEqual(["visualizer", "lyrics", "titleCard", "logo"]);
+
+    const skippedTitle = applyPresetToState(current, loaded, {
+      ...DEFAULT_PRESET_APPLY_OPTIONS,
+      scope: "current",
+      applyTitleCard: false,
+    });
+    expect(skippedTitle.views["16:9"].titleCard.enabled).toBe(false);
+    expect(skippedTitle.views["16:9"].titleCard.transitionEffect).toBe("fade");
   });
 });

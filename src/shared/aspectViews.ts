@@ -1,7 +1,9 @@
 import {
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_VISUALIZER_CONFIG,
   stripMp4Extension,
   type AspectRatio,
@@ -9,6 +11,8 @@ import {
   type LogoConfig,
   type LyricsStyleConfig,
   type MediaAsset,
+  type OverlayLayerId,
+  type TitleCardConfig,
   type VisualizerConfig,
 } from "./types.js";
 
@@ -35,6 +39,8 @@ export interface AspectViewBase {
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard: TitleCardConfig;
+  layerOrder: OverlayLayerId[];
 }
 
 export interface AspectViewSnapshot extends AspectViewBase {
@@ -59,6 +65,11 @@ export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "c
       ...view.visualizer,
       gradientColors: [...view.visualizer.gradientColors],
     },
+    titleCard: {
+      ...view.titleCard,
+      titleGradientColors: [...view.titleCard.titleGradientColors],
+    },
+    layerOrder: [...view.layerOrder],
   };
 }
 
@@ -75,6 +86,11 @@ export function createDefaultAspectViewBase(customized = false): AspectViewBase 
       ...DEFAULT_VISUALIZER_CONFIG,
       gradientColors: [...DEFAULT_VISUALIZER_CONFIG.gradientColors],
     },
+    titleCard: {
+      ...DEFAULT_TITLE_CARD_CONFIG,
+      titleGradientColors: [...DEFAULT_TITLE_CARD_CONFIG.titleGradientColors],
+    },
+    layerOrder: [...DEFAULT_LAYER_ORDER],
   };
 }
 

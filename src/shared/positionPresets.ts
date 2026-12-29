@@ -293,3 +293,72 @@ export function computeLyricsPositionPresets(params: {
 
   return presets;
 }
+
+/**
+ * Computes position presets for the Title Card block.
+ * In 9:16, appends Safe Top and Safe Bot centered presets sized to keep the full title +
+ * subtext block strictly inside [VERTICAL_SAFE_TOP, VERTICAL_SAFE_BOTTOM].
+ */
+export function computeTitleCardPositionPresets(params: {
+  aspectRatio: AspectRatio;
+  titleFontSizePx: number;
+  subtextFontSizePx: number;
+  subtextGapPx: number;
+  hasSubtext?: boolean;
+}): PositionPreset[] {
+  const presets: PositionPreset[] = [
+    { id: "top", label: "Top", x: 0.5, y: 0.16 },
+    { id: "center", label: "Center", x: 0.5, y: 0.5 },
+    { id: "bottom", label: "Bottom", x: 0.5, y: 0.82 },
+  ];
+
+  if (params.aspectRatio === "9:16") {
+    const refHeight = 1920;
+    const titleFontPx = clampNumber(params.titleFontSizePx, 20, 160, 64);
+    const subFontPx = clampNumber(params.subtextFontSizePx, 14, 100, 34);
+    const gapPx = clampNumber(params.subtextGapPx, 0, 64, 14);
+    const includeSub = params.hasSubtext !== false;
+
+    const totalPx =
+      titleFontPx * ACTIVE_LINE_HEIGHT_MULT * 1.4 +
+      (includeSub ? gapPx + subFontPx * ACTIVE_LINE_HEIGHT_MULT : 0);
+    const halfPx = totalPx / 2;
+
+    const safeTopY = Number(
+      Math.min(
+        0.5,
+        Math.max(VERTICAL_SAFE_TOP, VERTICAL_SAFE_TOP + halfPx / refHeight + VERTICAL_SAFE_PAD)
+      ).toFixed(4)
+    );
+    const safeBotY = Number(
+      Math.max(
+        0.5,
+        Math.min(
+          VERTICAL_SAFE_BOTTOM,
+          VERTICAL_SAFE_BOTTOM - halfPx / refHeight - VERTICAL_SAFE_PAD
+        )
+      ).toFixed(4)
+    );
+
+    presets.push(
+      {
+        id: "safe-top",
+        label: "Safe Top",
+        x: 0.5,
+        y: safeTopY,
+        isSafeArea: true,
+        title: "Safe Center Top — clears 9:16 top UI (15%)",
+      },
+      {
+        id: "safe-bottom",
+        label: "Safe Bot",
+        x: 0.5,
+        y: safeBotY,
+        isSafeArea: true,
+        title: "Safe Center Bottom — clears 9:16 bottom UI (25%)",
+      }
+    );
+  }
+
+  return presets;
+}

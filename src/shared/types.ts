@@ -26,6 +26,26 @@ export type AlignmentSpeed = "fast" | "balanced" | "accurate";
 export type VisualizerStyle = "bars" | "wave" | "line";
 export type GradientDirection = "horizontal" | "vertical";
 export type ExportFadeMode = "audio" | "audio-video";
+export type OverlayLayerId = "logo" | "visualizer" | "lyrics" | "titleCard";
+export type TitleCardBehavior = "auto" | "manual" | "always";
+export type TitleCardTransition = "fade" | "slide-up" | "slide-down" | "zoom" | "none";
+
+export const DEFAULT_LAYER_ORDER: readonly OverlayLayerId[] = [
+  "logo",
+  "visualizer",
+  "lyrics",
+  "titleCard",
+] as const;
+
+export const OVERLAY_LAYER_META: Record<
+  OverlayLayerId,
+  { label: string; shortLabel: string }
+> = {
+  logo: { label: "Logo", shortLabel: "Logo" },
+  visualizer: { label: "Audio Visualizer", shortLabel: "Visualizer" },
+  lyrics: { label: "Lyrics", shortLabel: "Lyrics" },
+  titleCard: { label: "Title Card", shortLabel: "Title" },
+};
 
 export const DEFAULT_FADE_DURATION_SEC = 1.5;
 export const MIN_FADE_DURATION_SEC = 0.1;
@@ -184,6 +204,45 @@ export interface VisualizerConfig {
   opacity: number; // 0.1..1
 }
 
+export interface TitleCardText {
+  title: string;
+  subtext: string;
+}
+
+export interface TitleCardConfig {
+  enabled: boolean;
+  behavior: TitleCardBehavior;
+  minDurationSec: number; // 0.5..15 (default 2.0)
+  skipIfIntroTooShort: boolean; // default true
+  manualDurationSec: number; // 0.5..60 (default 4.0)
+  transitionEffect: TitleCardTransition; // default "fade"
+  transitionMs: number; // 100..2000 (default 500)
+  animateIn: boolean; // default false (starts visible at clip start, fades out by default)
+  x: number; // normalized 0..1 (center anchor)
+  y: number; // normalized 0..1 (center anchor)
+  maxWidthPct: number; // 0.3..0.95
+  align: TextAlign;
+  fontFamily: string;
+  titleFontSizePx: number; // relative to 1080p short edge
+  titleBold: boolean;
+  titleColor: string;
+  titleColorMode: "solid" | "gradient";
+  titleGradientColors: string[]; // 2..8 hex colors
+  titleGradientDirection: GradientDirection;
+  subtextFontSizePx: number; // relative to 1080p short edge
+  subtextBold: boolean;
+  subtextColor: string;
+  subtextOpacity: number; // 0.2..1
+  subtextGapPx: number; // 0..64 (relative to 1080p short edge)
+  outlineColor: string;
+  outlineWidth: number; // 0..8
+  shadowColor: string;
+  shadowDepth: number; // 0..8
+  boxEnabled: boolean;
+  boxColor: string;
+  boxOpacity: number; // 0..1
+}
+
 export interface ExportConfig {
   resolution: VideoResolution;
   aspectRatio: AspectRatio;
@@ -230,6 +289,8 @@ export interface SavedProjectView {
   logo: Omit<LogoConfig, "assetId">;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard?: TitleCardConfig;
+  layerOrder?: OverlayLayerId[];
   media?: {
     backgroundImage?: SavedMediaMeta;
     logoImage?: SavedMediaMeta;
@@ -242,6 +303,8 @@ export interface SaveProjectViewPayload {
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard?: TitleCardConfig;
+  layerOrder?: OverlayLayerId[];
 }
 
 export interface LoadedProjectViewAssets {
@@ -258,10 +321,13 @@ export interface ProjectData {
   customLanguage: string;
   pastedLyrics: string;
   cues: LyricCue[];
+  titleCardText?: TitleCardText;
   background: Omit<BackgroundConfig, "imageAssetId">;
   logo: Omit<LogoConfig, "assetId">;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard?: TitleCardConfig;
+  layerOrder?: OverlayLayerId[];
   exportConfig: ExportConfig;
   views?: Record<AspectRatio, SavedProjectView>;
   media: {
@@ -288,10 +354,13 @@ export interface SaveProjectPayload {
   customLanguage: string;
   pastedLyrics: string;
   cues: LyricCue[];
+  titleCardText?: TitleCardText;
   background: BackgroundConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard?: TitleCardConfig;
+  layerOrder?: OverlayLayerId[];
   exportConfig: ExportConfig;
   views?: Record<AspectRatio, SaveProjectViewPayload>;
   audioAssetId?: string;
@@ -355,6 +424,7 @@ export interface PresetSummary {
   hasLogoImage: boolean;
   lyricsEnabled: boolean;
   visualizerEnabled: boolean;
+  titleCardEnabled?: boolean;
 }
 
 export interface SavePresetPayload {
@@ -389,6 +459,7 @@ export interface PresetApplyOptions {
   scope: PresetApplyScope;
   applyResolution: boolean;
   applyLyrics: boolean;
+  applyTitleCard?: boolean;
   applyVisualizer: boolean;
   applyLogo: boolean;
   applyBackground: boolean;
@@ -500,6 +571,45 @@ export const DEFAULT_VISUALIZER_CONFIG: VisualizerConfig = {
   gradientColors: ["#3771c8", "#00aa00", "#ff6600"],
   gradientDirection: "horizontal",
   opacity: 0.85,
+};
+
+export const DEFAULT_TITLE_CARD_TEXT: TitleCardText = {
+  title: "",
+  subtext: "",
+};
+
+export const DEFAULT_TITLE_CARD_CONFIG: TitleCardConfig = {
+  enabled: false,
+  behavior: "auto",
+  minDurationSec: 2.0,
+  skipIfIntroTooShort: true,
+  manualDurationSec: 4.0,
+  transitionEffect: "fade",
+  transitionMs: 500,
+  animateIn: false,
+  x: 0.5,
+  y: 0.5,
+  maxWidthPct: 0.82,
+  align: "center",
+  fontFamily: "Segoe UI",
+  titleFontSizePx: 64,
+  titleBold: true,
+  titleColor: "#ffffff",
+  titleColorMode: "solid",
+  titleGradientColors: ["#3771c8", "#00aa00", "#ff6600"],
+  titleGradientDirection: "horizontal",
+  subtextFontSizePx: 34,
+  subtextBold: false,
+  subtextColor: "#e5e5e5",
+  subtextOpacity: 0.85,
+  subtextGapPx: 14,
+  outlineColor: "#000000",
+  outlineWidth: 3,
+  shadowColor: "#000000",
+  shadowDepth: 0,
+  boxEnabled: false,
+  boxColor: "#000000",
+  boxOpacity: 0.55,
 };
 
 export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
@@ -671,6 +781,180 @@ export function normalizeVisualizerConfig(
       DEFAULT_VISUALIZER_CONFIG.opacity
     ),
   };
+}
+
+export function normalizeTitleCardText(
+  raw?: Partial<TitleCardText> | null
+): TitleCardText {
+  const src = raw ?? {};
+  return {
+    title: typeof src.title === "string" ? src.title : "",
+    subtext: typeof src.subtext === "string" ? src.subtext : "",
+  };
+}
+
+export function normalizeTitleCardConfig(
+  raw?: Partial<TitleCardConfig> | null
+): TitleCardConfig {
+  const src = raw ?? {};
+  const behavior: TitleCardBehavior =
+    src.behavior === "manual" || src.behavior === "always" || src.behavior === "auto"
+      ? src.behavior
+      : DEFAULT_TITLE_CARD_CONFIG.behavior;
+  const transitionEffect: TitleCardTransition =
+    src.transitionEffect === "fade" ||
+    src.transitionEffect === "slide-up" ||
+    src.transitionEffect === "slide-down" ||
+    src.transitionEffect === "zoom" ||
+    src.transitionEffect === "none"
+      ? src.transitionEffect
+      : DEFAULT_TITLE_CARD_CONFIG.transitionEffect;
+  const align: TextAlign =
+    src.align === "left" || src.align === "right" || src.align === "center"
+      ? src.align
+      : DEFAULT_TITLE_CARD_CONFIG.align;
+
+  return {
+    ...DEFAULT_TITLE_CARD_CONFIG,
+    ...src,
+    enabled: Boolean(src.enabled ?? DEFAULT_TITLE_CARD_CONFIG.enabled),
+    behavior,
+    minDurationSec: Number(
+      clampNumber(
+        src.minDurationSec ?? DEFAULT_TITLE_CARD_CONFIG.minDurationSec,
+        0.5,
+        15,
+        DEFAULT_TITLE_CARD_CONFIG.minDurationSec
+      ).toFixed(2)
+    ),
+    skipIfIntroTooShort:
+      typeof src.skipIfIntroTooShort === "boolean"
+        ? src.skipIfIntroTooShort
+        : DEFAULT_TITLE_CARD_CONFIG.skipIfIntroTooShort,
+    manualDurationSec: Number(
+      clampNumber(
+        src.manualDurationSec ?? DEFAULT_TITLE_CARD_CONFIG.manualDurationSec,
+        0.5,
+        60,
+        DEFAULT_TITLE_CARD_CONFIG.manualDurationSec
+      ).toFixed(2)
+    ),
+    transitionEffect,
+    transitionMs: Math.round(
+      clampNumber(
+        src.transitionMs ?? DEFAULT_TITLE_CARD_CONFIG.transitionMs,
+        100,
+        2000,
+        DEFAULT_TITLE_CARD_CONFIG.transitionMs
+      )
+    ),
+    animateIn:
+      typeof src.animateIn === "boolean"
+        ? src.animateIn
+        : DEFAULT_TITLE_CARD_CONFIG.animateIn,
+    x: clampNumber(src.x ?? DEFAULT_TITLE_CARD_CONFIG.x, 0, 1, DEFAULT_TITLE_CARD_CONFIG.x),
+    y: clampNumber(src.y ?? DEFAULT_TITLE_CARD_CONFIG.y, 0, 1, DEFAULT_TITLE_CARD_CONFIG.y),
+    maxWidthPct: clampNumber(
+      src.maxWidthPct ?? DEFAULT_TITLE_CARD_CONFIG.maxWidthPct,
+      0.2,
+      1,
+      DEFAULT_TITLE_CARD_CONFIG.maxWidthPct
+    ),
+    align,
+    fontFamily:
+      typeof src.fontFamily === "string" && src.fontFamily.trim()
+        ? src.fontFamily.trim()
+        : DEFAULT_TITLE_CARD_CONFIG.fontFamily,
+    titleFontSizePx: Math.round(
+      clampNumber(
+        src.titleFontSizePx ?? DEFAULT_TITLE_CARD_CONFIG.titleFontSizePx,
+        20,
+        200,
+        DEFAULT_TITLE_CARD_CONFIG.titleFontSizePx
+      )
+    ),
+    titleBold:
+      typeof src.titleBold === "boolean" ? src.titleBold : DEFAULT_TITLE_CARD_CONFIG.titleBold,
+    titleColor: normalizeHexColor(src.titleColor, DEFAULT_TITLE_CARD_CONFIG.titleColor),
+    titleColorMode: src.titleColorMode === "gradient" ? "gradient" : "solid",
+    titleGradientColors: cloneGradientColors(
+      src.titleGradientColors,
+      DEFAULT_TITLE_CARD_CONFIG.titleGradientColors
+    ),
+    titleGradientDirection:
+      src.titleGradientDirection === "vertical" ? "vertical" : "horizontal",
+    subtextFontSizePx: Math.round(
+      clampNumber(
+        src.subtextFontSizePx ?? DEFAULT_TITLE_CARD_CONFIG.subtextFontSizePx,
+        14,
+        140,
+        DEFAULT_TITLE_CARD_CONFIG.subtextFontSizePx
+      )
+    ),
+    subtextBold:
+      typeof src.subtextBold === "boolean"
+        ? src.subtextBold
+        : DEFAULT_TITLE_CARD_CONFIG.subtextBold,
+    subtextColor: normalizeHexColor(src.subtextColor, DEFAULT_TITLE_CARD_CONFIG.subtextColor),
+    subtextOpacity: clampNumber(
+      src.subtextOpacity ?? DEFAULT_TITLE_CARD_CONFIG.subtextOpacity,
+      0.2,
+      1,
+      DEFAULT_TITLE_CARD_CONFIG.subtextOpacity
+    ),
+    subtextGapPx: Math.round(
+      clampNumber(
+        src.subtextGapPx ?? DEFAULT_TITLE_CARD_CONFIG.subtextGapPx,
+        0,
+        64,
+        DEFAULT_TITLE_CARD_CONFIG.subtextGapPx
+      )
+    ),
+    outlineColor: normalizeHexColor(src.outlineColor, DEFAULT_TITLE_CARD_CONFIG.outlineColor),
+    outlineWidth: clampNumber(
+      src.outlineWidth ?? DEFAULT_TITLE_CARD_CONFIG.outlineWidth,
+      0,
+      12,
+      DEFAULT_TITLE_CARD_CONFIG.outlineWidth
+    ),
+    shadowColor: normalizeHexColor(src.shadowColor, DEFAULT_TITLE_CARD_CONFIG.shadowColor),
+    shadowDepth: clampNumber(
+      src.shadowDepth ?? DEFAULT_TITLE_CARD_CONFIG.shadowDepth,
+      0,
+      12,
+      DEFAULT_TITLE_CARD_CONFIG.shadowDepth
+    ),
+    boxEnabled: Boolean(src.boxEnabled),
+    boxColor: normalizeHexColor(src.boxColor, DEFAULT_TITLE_CARD_CONFIG.boxColor),
+    boxOpacity: clampNumber(
+      src.boxOpacity ?? DEFAULT_TITLE_CARD_CONFIG.boxOpacity,
+      0,
+      1,
+      DEFAULT_TITLE_CARD_CONFIG.boxOpacity
+    ),
+  };
+}
+
+export function normalizeLayerOrder(raw?: unknown): OverlayLayerId[] {
+  const validSet = new Set<OverlayLayerId>(DEFAULT_LAYER_ORDER);
+  const out: OverlayLayerId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (
+        typeof item === "string" &&
+        validSet.has(item as OverlayLayerId) &&
+        !out.includes(item as OverlayLayerId)
+      ) {
+        out.push(item as OverlayLayerId);
+      }
+    }
+  }
+  for (const id of DEFAULT_LAYER_ORDER) {
+    if (!out.includes(id)) {
+      out.push(id);
+    }
+  }
+  return out;
 }
 
 export function normalizeExportConfig(raw?: Partial<ExportConfig> | null): ExportConfig {

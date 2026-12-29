@@ -1,5 +1,7 @@
 import {
+  normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeTitleCardConfig,
   normalizeVisualizerConfig,
   type AspectRatio,
   type BackgroundConfig,
@@ -8,10 +10,12 @@ import {
   type LoadedPresetViewAssets,
   type LogoConfig,
   type LyricsStyleConfig,
+  type OverlayLayerId,
   type PresetApplyOptions,
   type PresetData,
   type PresetSummary,
   type SavedPresetView,
+  type TitleCardConfig,
   type VideoResolution,
   type VisualizerConfig,
 } from "./types.js";
@@ -34,6 +38,7 @@ export const DEFAULT_PRESET_APPLY_OPTIONS: PresetApplyOptions = {
   scope: "all",
   applyResolution: true,
   applyLyrics: true,
+  applyTitleCard: true,
   applyVisualizer: true,
   applyLogo: true,
   applyBackground: true,
@@ -67,6 +72,7 @@ export function buildPresetSummary(
     hasLogoImage,
     lyricsEnabled: activeView.style.enabled !== false,
     visualizerEnabled: Boolean(activeView.visualizer.enabled),
+    titleCardEnabled: Boolean(activeView.titleCard?.enabled),
   };
 }
 
@@ -88,12 +94,25 @@ function mergePresetViewIntoSnapshot(
     ...currentView.visualizer,
     gradientColors: [...currentView.visualizer.gradientColors],
   };
+  let nextTitleCard: TitleCardConfig = {
+    ...currentView.titleCard,
+    titleGradientColors: [...currentView.titleCard.titleGradientColors],
+  };
+  let nextLayerOrder: OverlayLayerId[] = [...currentView.layerOrder];
 
   if (options.applyLyrics) {
     const normalized = normalizeLyricsStyleConfig(presetView.style);
     nextStyle = {
       ...normalized,
       textGradientColors: [...normalized.textGradientColors],
+    };
+  }
+
+  if (options.applyTitleCard) {
+    const normalized = normalizeTitleCardConfig(presetView.titleCard);
+    nextTitleCard = {
+      ...normalized,
+      titleGradientColors: [...normalized.titleGradientColors],
     };
   }
 
@@ -155,6 +174,15 @@ function mergePresetViewIntoSnapshot(
     }
   }
 
+  const isFullOverlayApply =
+    Boolean(options.applyLyrics) &&
+    Boolean(options.applyTitleCard) &&
+    Boolean(options.applyVisualizer) &&
+    Boolean(options.applyLogo);
+  if (isFullOverlayApply && presetView.layerOrder) {
+    nextLayerOrder = normalizeLayerOrder(presetView.layerOrder);
+  }
+
   return {
     customized: currentView.customized,
     bgAsset: nextBgAsset,
@@ -163,6 +191,8 @@ function mergePresetViewIntoSnapshot(
     logo: nextLogo,
     style: nextStyle,
     visualizer: nextVisualizer,
+    titleCard: nextTitleCard,
+    layerOrder: nextLayerOrder,
   };
 }
 
@@ -188,6 +218,7 @@ export function applyPresetToState(
   const { preset, viewAssets } = loaded;
   const isFullVisualApply =
     options.applyLyrics &&
+    (options.applyTitleCard !== false) &&
     options.applyVisualizer &&
     options.applyLogo &&
     options.applyBackground;
