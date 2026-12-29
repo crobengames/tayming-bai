@@ -12,6 +12,7 @@ interface VisualizerOverlayProps {
   analyserNode: AnalyserNode | null;
   isPlaying: boolean;
   isDragging: boolean;
+  zIndex?: number;
   onPointerDown: (e: React.PointerEvent) => void;
 }
 
@@ -25,6 +26,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
   analyserNode,
   isPlaying,
   isDragging,
+  zIndex,
   onPointerDown,
 }: VisualizerOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -159,6 +161,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
         width: `${visualizer.widthPct * 100}%`,
         height: `${visualizer.heightPct * 100}%`,
         opacity: visualizer.opacity,
+        zIndex,
       }}
       className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded active:cursor-grabbing ${
         isDragging

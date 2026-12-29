@@ -147,6 +147,11 @@ export function PresetCard({
             >
               {preset.visualizerEnabled ? "Visualizer On" : "Visualizer Off"}
             </span>
+            {preset.titleCardEnabled && (
+              <span className="rounded border border-[#FF6600]/40 bg-[#FF6600]/15 px-1.5 py-0.5 text-amber-200">
+                Title Card On
+              </span>
+            )}
             {preset.hasLogoImage && (
               <span className="flex items-center gap-1 rounded border border-[#00AA00]/40 bg-[#00AA00]/10 px-1.5 py-0.5 text-emerald-200">
                 <Sparkles className="h-2.5 w-2.5" />

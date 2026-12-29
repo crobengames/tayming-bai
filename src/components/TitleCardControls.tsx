@@ -1,0 +1,669 @@
+import { memo, useMemo } from "react";
+import {
+  AlertTriangle,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Eye,
+  EyeOff,
+  Info,
+  RotateCcw,
+  Sparkles,
+  Type,
+  Wand2,
+} from "lucide-react";
+import {
+  DEFAULT_TITLE_CARD_CONFIG,
+  FONT_OPTIONS,
+  type AspectRatio,
+  type TitleCardBehavior,
+  type TitleCardConfig,
+  type TitleCardText,
+  type TitleCardTransition,
+} from "../shared/types";
+import { computeTitleCardPositionPresets } from "../shared/positionPresets";
+import type { ResolvedTitleCardTiming } from "../shared/titleCard";
+import { SliderInput } from "./SliderInput";
+import { ColorFillControl } from "./ui/ColorFillControl";
+import { PositionControls } from "./ui/PositionControls";
+
+interface TitleCardControlsProps {
+  titleCard: TitleCardConfig;
+  titleCardText: TitleCardText;
+  aspectRatio: AspectRatio;
+  timing: ResolvedTitleCardTiming;
+  onChangeTitleCard: (patch: Partial<TitleCardConfig>) => void;
+  onChangeTitleCardText: (patch: Partial<TitleCardText>) => void;
+  onFillFromSongInfo: () => void;
+  onMatchLyricsStyle: () => void;
+  onResetTitleCard: () => void;
+}
+
+const BEHAVIOR_OPTIONS: Array<{
+  id: TitleCardBehavior;
+  label: string;
+  desc: string;
+}> = [
+  { id: "auto", label: "Before Lyrics", desc: "Auto intro" },
+  { id: "manual", label: "Manual", desc: "Set duration" },
+  { id: "always", label: "Always Show", desc: "Full video" },
+];
+
+const TRANSITION_OPTIONS: Array<{ id: TitleCardTransition; label: string }> = [
+  { id: "fade", label: "Fade" },
+  { id: "slide-up", label: "Slide Up" },
+  { id: "slide-down", label: "Slide Down" },
+  { id: "zoom", label: "Zoom" },
+  { id: "none", label: "None" },
+];
+
+export const TitleCardControls = memo(function TitleCardControls({
+  titleCard,
+  titleCardText,
+  aspectRatio,
+  timing,
+  onChangeTitleCard,
+  onChangeTitleCardText,
+  onFillFromSongInfo,
+  onMatchLyricsStyle,
+  onResetTitleCard,
+}: TitleCardControlsProps) {
+  const positionPresets = useMemo(
+    () =>
+      computeTitleCardPositionPresets({
+        aspectRatio,
+        titleFontSizePx: titleCard.titleFontSizePx,
+        subtextFontSizePx: titleCard.subtextFontSizePx,
+        subtextGapPx: titleCard.subtextGapPx,
+        hasSubtext: Boolean(titleCardText.subtext.trim()),
+      }),
+    [
+      aspectRatio,
+      titleCard.titleFontSizePx,
+      titleCard.subtextFontSizePx,
+      titleCard.subtextGapPx,
+      titleCardText.subtext,
+    ]
+  );
+
+  const isVisible = Boolean(titleCard.enabled);
+
+  return (
+    <div className="space-y-3.5 text-xs">
+      {/* 1. Visibility & Master Toggle */}
+      <section className="space-y-2 rounded-lg border border-[#434343] bg-[#262626] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-300">
+            <Type className="h-3.5 w-3.5 text-[#3771C8]" />
+            <span>Title Card</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onChangeTitleCard({ enabled: !isVisible })}
+            className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+              isVisible
+                ? "border-[#3771C8]/70 bg-[#3771C8]/20 text-blue-100 hover:bg-[#3771C8]/30"
+                : "border-[#434343] bg-[#1c1c1c] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
+            }`}
+            title={
+              isVisible
+                ? "Hide title card (Preview & Export)"
+                : "Enable optional title card (Preview & Export)"
+            }
+          >
+            {isVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            <span>{isVisible ? "Visible" : "Hidden"}</span>
+          </button>
+        </div>
+
+        {!isVisible && (
+          <p className="text-[11px] leading-relaxed text-neutral-400">
+            Optional intro or persistent title overlay with a main title and subtext. Enable above
+            to display it in Preview and MP4 Export.
+          </p>
+        )}
+      </section>
+
+      {isVisible && (
+        <>
+          {/* 2. Content (Song-level text shared across aspect ratios) */}
+          <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                Content
+              </div>
+              <button
+                type="button"
+                onClick={onFillFromSongInfo}
+                className="flex items-center gap-1 rounded border border-[#434343] bg-[#1c1c1c] px-2 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                title="Fill Main Title and Subtext from Export Song Title & Artist"
+              >
+                <Sparkles className="h-3 w-3 text-[#FF6600]" />
+                <span>Fill from Song Info</span>
+              </button>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-neutral-300">Main Title</span>
+              <textarea
+                rows={2}
+                value={titleCardText.title}
+                onChange={(e) => onChangeTitleCardText({ title: e.target.value })}
+                placeholder="Song title..."
+                className="w-full resize-y rounded border border-[#434343] bg-[#1a1a1a] px-2.5 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-neutral-400">Subtext (Optional)</span>
+              <textarea
+                rows={2}
+                value={titleCardText.subtext}
+                onChange={(e) => onChangeTitleCardText({ subtext: e.target.value })}
+                placeholder="Artist name, album, or subtitle..."
+                className="w-full resize-y rounded border border-[#434343] bg-[#1a1a1a] px-2.5 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none"
+              />
+            </label>
+
+            {!timing.hasContent && (
+              <div className="flex items-start gap-1.5 rounded border border-[#434343] bg-[#1c1c1c] px-2.5 py-1.5 text-[11px] text-neutral-400">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3771C8]" />
+                <span>Enter a Main Title or Subtext to render the Title Card on export.</span>
+              </div>
+            )}
+          </section>
+
+          {/* 3. Behavior, Timing & Transitions */}
+          <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+              Timing &amp; Behavior
+            </div>
+
+            <div className="grid grid-cols-3 gap-1">
+              {BEHAVIOR_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeTitleCard({ behavior: opt.id })}
+                  className={`rounded-md border px-2 py-1.5 text-left transition ${
+                    titleCard.behavior === opt.id
+                      ? "border-[#FF6600] bg-[#FF6600]/15 text-white"
+                      : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:border-[#5a5a5a]"
+                  }`}
+                >
+                  <div className="truncate text-[11px] font-semibold">{opt.label}</div>
+                  <div className="text-[10px] text-neutral-400">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+
+            {titleCard.behavior === "auto" && (
+              <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#1e1e1e] p-2.5">
+                <SliderInput
+                  label="Min Display Time"
+                  value={titleCard.minDurationSec}
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  decimals={1}
+                  suffix="s"
+                  onChange={(minDurationSec) =>
+                    onChangeTitleCard({ minDurationSec: Number(minDurationSec.toFixed(2)) })
+                  }
+                />
+
+                <label className="flex cursor-pointer items-center justify-between gap-2 pt-0.5 select-none">
+                  <span className="text-[11px] text-neutral-300">
+                    Hide if intro before lyrics is too short
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={titleCard.skipIfIntroTooShort}
+                    onChange={(e) => onChangeTitleCard({ skipIfIntroTooShort: e.target.checked })}
+                    className="h-3.5 w-3.5 shrink-0 accent-[#3771C8]"
+                  />
+                </label>
+
+                {timing.firstCueRelSec !== null ? (
+                  <div className="text-[10px] text-neutral-400">
+                    First lyric at <span className="font-mono text-neutral-200">{timing.firstCueRelSec.toFixed(1)}s</span>
+                    {timing.shouldRender ? (
+                      <>
+                        {" "}• Title exits by{" "}
+                        <span className="font-mono text-neutral-200">
+                          {timing.durationSec.toFixed(1)}s
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-neutral-400">
+                    No active lyrics in clip — defaults to {timing.durationSec.toFixed(1)}s intro.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {titleCard.behavior === "manual" && (
+              <div className="space-y-1.5 rounded border border-[#3a3a3a] bg-[#1e1e1e] p-2.5">
+                <SliderInput
+                  label="Display Duration"
+                  value={titleCard.manualDurationSec}
+                  min={0.5}
+                  max={30}
+                  step={0.5}
+                  decimals={1}
+                  suffix="s"
+                  onChange={(manualDurationSec) =>
+                    onChangeTitleCard({ manualDurationSec: Number(manualDurationSec.toFixed(2)) })
+                  }
+                />
+              </div>
+            )}
+
+            {titleCard.behavior === "always" && (
+              <div className="rounded border border-[#3a3a3a] bg-[#1e1e1e] px-2.5 py-1.5 text-[10px] text-neutral-400">
+                Stays visible for the entire video. Drag or use Position Presets below to place it
+                clear of your lyrics.
+              </div>
+            )}
+
+            {/* Skipped notice */}
+            {timing.skipped && timing.skipReason === "intro-too-short" && (
+              <div className="flex items-start gap-2 rounded border border-[#3771C8]/50 bg-[#3771C8]/15 px-2.5 py-2 text-[11px] text-blue-100">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3771C8]" />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">Title Card skipped (short intro)</div>
+                  <div className="text-[10px] text-blue-200/90">
+                    Available intro ({(timing.availableIntroSec ?? 0).toFixed(1)}s) is shorter than
+                    Min Display Time ({titleCard.minDurationSec.toFixed(1)}s). Uncheck &ldquo;Hide
+                    if intro is too short&rdquo; or switch to Manual / Always Show to display it.
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Overlap warning */}
+            {timing.overlapsLyrics && !timing.skipped && (
+              <div className="flex items-start gap-2 rounded border border-amber-500/60 bg-amber-500/15 px-2.5 py-2 text-[11px] text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">Overlaps with lyrics</div>
+                  <div className="text-[10px] text-amber-200/90">
+                    The title card stays visible after lyric #1 begins
+                    {timing.firstCueRelSec !== null
+                      ? ` (${timing.firstCueRelSec.toFixed(1)}s)`
+                      : ""}
+                    . Reposition it away from lyrics or shorten its exit timing if you want them
+                    separated.
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Transitions */}
+            <div className="space-y-2 border-t border-[#3b3b3b] pt-2.5">
+              <div className="text-[11px] font-medium text-neutral-300">Transition Effect</div>
+              <div className="grid grid-cols-5 gap-1">
+                {TRANSITION_OPTIONS.map((eff) => (
+                  <button
+                    key={eff.id}
+                    type="button"
+                    onClick={() => onChangeTitleCard({ transitionEffect: eff.id })}
+                    className={`rounded border px-1 py-1.5 text-[10px] font-medium transition ${
+                      titleCard.transitionEffect === eff.id
+                        ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
+                        : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:text-white"
+                    }`}
+                  >
+                    {eff.label}
+                  </button>
+                ))}
+              </div>
+
+              {titleCard.transitionEffect !== "none" && (
+                <>
+                  <SliderInput
+                    label="Transition Speed"
+                    value={titleCard.transitionMs}
+                    min={100}
+                    max={1500}
+                    step={50}
+                    nudgeStep={25}
+                    suffix="ms"
+                    inputWidthClass="w-13"
+                    onChange={(ms) => onChangeTitleCard({ transitionMs: Math.round(ms) })}
+                  />
+
+                  <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                    <span className="text-[11px] text-neutral-300">Animate in at start</span>
+                    <input
+                      type="checkbox"
+                      checked={titleCard.animateIn}
+                      onChange={(e) => onChangeTitleCard({ animateIn: e.target.checked })}
+                      className="h-3.5 w-3.5 accent-[#3771C8]"
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          </section>
+
+          {/* 4. Typography & Layout */}
+          <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                Typography
+              </div>
+              <button
+                type="button"
+                onClick={onMatchLyricsStyle}
+                className="flex items-center gap-1 rounded border border-[#434343] bg-[#1c1c1c] px-2 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                title="Copy font, colors, stroke, shadow, and box from Lyrics Style"
+              >
+                <Wand2 className="h-3 w-3 text-[#3771C8]" />
+                <span>Match Lyrics Style</span>
+              </button>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-neutral-400">Font Family</span>
+              <select
+                value={titleCard.fontFamily}
+                onChange={(e) => onChangeTitleCard({ fontFamily: e.target.value })}
+                className="w-full rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1.5 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
+              >
+                {FONT_OPTIONS.map((font) => (
+                  <option key={font} value={font} style={{ fontFamily: font }}>
+                    {font}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-neutral-400">Alignment</span>
+              <div className="flex overflow-hidden rounded border border-[#434343]">
+                {(
+                  [
+                    { id: "left", icon: AlignLeft },
+                    { id: "center", icon: AlignCenter },
+                    { id: "right", icon: AlignRight },
+                  ] as const
+                ).map(({ id, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onChangeTitleCard({ align: id })}
+                    className={`p-1.5 ${
+                      titleCard.align === id
+                        ? "bg-[#3771C8] text-white"
+                        : "bg-[#1c1c1c] text-neutral-400 hover:text-neutral-200"
+                    }`}
+                    title={`Align ${id}`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <SliderInput
+              label="Max Text Width"
+              value={titleCard.maxWidthPct}
+              min={0.35}
+              max={0.95}
+              step={0.02}
+              displayScale={100}
+              suffix="%"
+              onChange={(maxWidthPct) => onChangeTitleCard({ maxWidthPct })}
+            />
+
+            {/* Main Title Styling */}
+            <div className="space-y-2 border-t border-[#3b3b3b] pt-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-neutral-200">Main Title</span>
+                <button
+                  type="button"
+                  onClick={() => onChangeTitleCard({ titleBold: !titleCard.titleBold })}
+                  className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                    titleCard.titleBold
+                      ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                      : "border-[#434343] bg-[#1c1c1c] text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  <Bold className="h-3 w-3" />
+                  Bold
+                </button>
+              </div>
+
+              <SliderInput
+                label="Title Size"
+                value={titleCard.titleFontSizePx}
+                min={28}
+                max={140}
+                step={2}
+                suffix="px"
+                onChange={(titleFontSizePx) =>
+                  onChangeTitleCard({ titleFontSizePx: Math.round(titleFontSizePx) })
+                }
+              />
+
+              <ColorFillControl
+                label="Title Color"
+                colorMode={titleCard.titleColorMode || "solid"}
+                solidColor={titleCard.titleColor}
+                gradientColors={
+                  titleCard.titleGradientColors || DEFAULT_TITLE_CARD_CONFIG.titleGradientColors
+                }
+                gradientDirection={titleCard.titleGradientDirection || "horizontal"}
+                defaultGradientColors={DEFAULT_TITLE_CARD_CONFIG.titleGradientColors}
+                onChangeMode={(mode) => onChangeTitleCard({ titleColorMode: mode })}
+                onChangeSolidColor={(hex) => onChangeTitleCard({ titleColor: hex })}
+                onChangeGradientColors={(colors) =>
+                  onChangeTitleCard({ titleGradientColors: colors })
+                }
+                onChangeGradientDirection={(dir) =>
+                  onChangeTitleCard({ titleGradientDirection: dir })
+                }
+              />
+            </div>
+
+            {/* Subtext Styling */}
+            <div className="space-y-2 border-t border-[#3b3b3b] pt-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-neutral-200">Subtext</span>
+                <button
+                  type="button"
+                  onClick={() => onChangeTitleCard({ subtextBold: !titleCard.subtextBold })}
+                  className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                    titleCard.subtextBold
+                      ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                      : "border-[#434343] bg-[#1c1c1c] text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  <Bold className="h-3 w-3" />
+                  Bold
+                </button>
+              </div>
+
+              <SliderInput
+                label="Subtext Size"
+                value={titleCard.subtextFontSizePx}
+                min={16}
+                max={88}
+                step={2}
+                suffix="px"
+                onChange={(subtextFontSizePx) =>
+                  onChangeTitleCard({ subtextFontSizePx: Math.round(subtextFontSizePx) })
+                }
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-neutral-400">Subtext Color</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    value={titleCard.subtextColor}
+                    onChange={(e) => onChangeTitleCard({ subtextColor: e.target.value })}
+                    className="h-7 w-9 shrink-0 rounded"
+                  />
+                  <span className="font-mono text-[11px] text-neutral-300">
+                    {titleCard.subtextColor}
+                  </span>
+                </div>
+              </div>
+
+              <SliderInput
+                label="Subtext Opacity"
+                value={titleCard.subtextOpacity}
+                min={0.2}
+                max={1}
+                step={0.05}
+                displayScale={100}
+                suffix="%"
+                onChange={(subtextOpacity) => onChangeTitleCard({ subtextOpacity })}
+              />
+
+              <SliderInput
+                label="Title / Subtext Gap"
+                value={titleCard.subtextGapPx}
+                min={0}
+                max={56}
+                step={2}
+                suffix="px"
+                onChange={(subtextGapPx) =>
+                  onChangeTitleCard({ subtextGapPx: Math.round(subtextGapPx) })
+                }
+              />
+            </div>
+          </section>
+
+          {/* 5. Stroke, Shadow & Box */}
+          <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+              Stroke, Shadow &amp; Box
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] text-neutral-400">Stroke Color</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    value={titleCard.outlineColor}
+                    onChange={(e) => onChangeTitleCard({ outlineColor: e.target.value })}
+                    className="h-7 w-9 shrink-0 rounded"
+                  />
+                  <span className="font-mono text-[11px] text-neutral-300">
+                    {titleCard.outlineColor}
+                  </span>
+                </div>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[11px] text-neutral-400">Shadow Color</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    value={titleCard.shadowColor || "#000000"}
+                    onChange={(e) => onChangeTitleCard({ shadowColor: e.target.value })}
+                    className="h-7 w-9 shrink-0 rounded"
+                  />
+                  <span className="font-mono text-[11px] text-neutral-300">
+                    {titleCard.shadowColor || "#000000"}
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <SliderInput
+              label="Stroke Width"
+              value={titleCard.outlineWidth}
+              min={0}
+              max={8}
+              step={0.5}
+              decimals={2}
+              nudgeStep={0.5}
+              onChange={(outlineWidth) => onChangeTitleCard({ outlineWidth })}
+            />
+
+            <SliderInput
+              label="Drop Shadow"
+              value={titleCard.shadowDepth}
+              min={0}
+              max={8}
+              step={0.5}
+              decimals={2}
+              nudgeStep={0.5}
+              onChange={(shadowDepth) => onChangeTitleCard({ shadowDepth })}
+            />
+
+            <div className="border-t border-[#3b3b3b] pt-2.5">
+              <label className="flex cursor-pointer items-center justify-between">
+                <span className="text-[11px] font-medium text-neutral-300">Background Box</span>
+                <input
+                  type="checkbox"
+                  checked={titleCard.boxEnabled}
+                  onChange={(e) => onChangeTitleCard({ boxEnabled: e.target.checked })}
+                  className="h-4 w-4 accent-[#3771C8]"
+                />
+              </label>
+
+              {titleCard.boxEnabled && (
+                <div className="mt-2 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={titleCard.boxColor}
+                      onChange={(e) => onChangeTitleCard({ boxColor: e.target.value })}
+                      className="h-7 w-9 rounded"
+                    />
+                    <span className="font-mono text-[11px] text-neutral-300">
+                      {titleCard.boxColor}
+                    </span>
+                  </div>
+                  <SliderInput
+                    label="Box Opacity"
+                    value={titleCard.boxOpacity}
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    displayScale={100}
+                    suffix="%"
+                    onChange={(boxOpacity) => onChangeTitleCard({ boxOpacity })}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 6. Position */}
+          <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+              Title Card Position
+            </div>
+
+            <PositionControls
+              x={titleCard.x}
+              y={titleCard.y}
+              presets={positionPresets}
+              onChange={(pos) => onChangeTitleCard(pos)}
+            />
+          </section>
+
+          {/* Reset */}
+          <button
+            type="button"
+            onClick={onResetTitleCard}
+            className="flex w-full items-center justify-center gap-1.5 rounded border border-[#434343] bg-[#1c1c1c] py-2 text-[11px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset Title Card Style
+          </button>
+        </>
+      )}
+    </div>
+  );
+});

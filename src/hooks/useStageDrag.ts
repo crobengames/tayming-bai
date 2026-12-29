@@ -4,16 +4,18 @@ import type {
   LogoConfig,
   LyricsStyleConfig,
   MediaAsset,
+  TitleCardConfig,
   VisualizerConfig,
 } from "../shared/types";
 import { LOGO_POS_MAX, LOGO_POS_MIN } from "../shared/backgroundConfig";
 import {
   computeLogoCornerPresets,
   computeLyricsPositionPresets,
+  computeTitleCardPositionPresets,
   computeVisualizerPositionPresets,
 } from "../shared/positionPresets";
 
-export type DragTarget = "logo" | "lyrics" | "visualizer" | null;
+export type DragTarget = "logo" | "lyrics" | "visualizer" | "titleCard" | null;
 export type SnapYTarget = "center" | "safe-top" | "safe-bottom" | null;
 
 interface UseStageDragParams {
@@ -23,9 +25,11 @@ interface UseStageDragParams {
   logoAsset: MediaAsset | null;
   visualizer: VisualizerConfig;
   style: LyricsStyleConfig;
+  titleCard: TitleCardConfig;
   onChangeLogoPos: (x: number, y: number) => void;
   onChangeLyricsPos: (x: number, y: number) => void;
   onChangeVisualizerPos: (x: number, y: number) => void;
+  onChangeTitleCardPos: (x: number, y: number) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
 }
@@ -37,9 +41,11 @@ export function useStageDrag({
   logoAsset,
   visualizer,
   style,
+  titleCard,
   onChangeLogoPos,
   onChangeLyricsPos,
   onChangeVisualizerPos,
+  onChangeTitleCardPos,
   onDragStart,
   onDragEnd,
 }: UseStageDragParams) {
@@ -78,6 +84,14 @@ export function useStageDrag({
           fontSizePx: style.fontSizePx,
         })
       ),
+      titleCard: findSafeY(
+        computeTitleCardPositionPresets({
+          aspectRatio,
+          titleFontSizePx: titleCard.titleFontSizePx,
+          subtextFontSizePx: titleCard.subtextFontSizePx,
+          subtextGapPx: titleCard.subtextGapPx,
+        })
+      ),
     };
   }, [
     aspectRatio,
@@ -88,6 +102,9 @@ export function useStageDrag({
     visualizer.heightPct,
     style.displayMode,
     style.fontSizePx,
+    titleCard.titleFontSizePx,
+    titleCard.subtextFontSizePx,
+    titleCard.subtextGapPx,
   ]);
 
   const handlePointerDown = useCallback(
@@ -105,13 +122,26 @@ export function useStageDrag({
           ? { x: logo.x, y: logo.y }
           : target === "visualizer"
             ? { x: visualizer.x, y: visualizer.y }
-            : { x: style.x, y: style.y };
+            : target === "titleCard"
+              ? { x: titleCard.x, y: titleCard.y }
+              : { x: style.x, y: style.y };
       dragStartOffset.current = { dx: pointerX - current.x, dy: pointerY - current.y };
       onDragStart?.();
       setDragTarget(target);
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     },
-    [stageRef, logo.x, logo.y, visualizer.x, visualizer.y, style.x, style.y, onDragStart]
+    [
+      stageRef,
+      logo.x,
+      logo.y,
+      visualizer.x,
+      visualizer.y,
+      style.x,
+      style.y,
+      titleCard.x,
+      titleCard.y,
+      onDragStart,
+    ]
   );
 
   const handlePointerMove = useCallback(
@@ -157,6 +187,8 @@ export function useStageDrag({
         onChangeLogoPos(roundedX, roundedY);
       } else if (dragTarget === "visualizer") {
         onChangeVisualizerPos(roundedX, roundedY);
+      } else if (dragTarget === "titleCard") {
+        onChangeTitleCardPos(roundedX, roundedY);
       } else {
         onChangeLyricsPos(roundedX, roundedY);
       }
@@ -167,6 +199,7 @@ export function useStageDrag({
       safeSnapTargets,
       onChangeLogoPos,
       onChangeVisualizerPos,
+      onChangeTitleCardPos,
       onChangeLyricsPos,
     ]
   );

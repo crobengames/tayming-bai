@@ -26,6 +26,8 @@ interface LyricsOverlayProps {
   playbackStore: PlaybackTimeStore;
   isPlaying: boolean;
   isDragging: boolean;
+  zIndex?: number;
+  suppressIdleAtZero?: boolean;
   onPointerDown: (e: React.PointerEvent) => void;
 }
 
@@ -37,6 +39,8 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   playbackStore,
   isPlaying,
   isDragging,
+  zIndex,
+  suppressIdleAtZero = false,
   onPointerDown,
 }: LyricsOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
@@ -198,13 +202,15 @@ export const LyricsOverlay = memo(function LyricsOverlay({
 
   const activeIdx = findActiveCueIndex(shiftedCues, currentTime);
   const contextIdx = isPlaying ? activeIdx : findDisplayContextIndex(shiftedCues, currentTime);
-  const previewCueIdx =
-    contextIdx !== -1
+  const shouldSuppressIdle = suppressIdleAtZero && !isPlaying && activeIdx === -1;
+  const previewCueIdx = shouldSuppressIdle
+    ? -1
+    : contextIdx !== -1
       ? contextIdx
       : shiftedCues.length > 0 && !isPlaying && currentTime === 0
         ? 0
         : -1;
-  const isPlaceholderPreview = shiftedCues.length === 0 && !isPlaying;
+  const isPlaceholderPreview = !shouldSuppressIdle && shiftedCues.length === 0 && !isPlaying;
 
   const transitionMs = style.transitionMs ?? style.fadeMs ?? 280;
   let fadeAlpha = 1;
@@ -295,6 +301,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
           height: `${Math.max(activeFontSize * 5.2, staticHitHeightPx)}px`,
           textAlign: style.align,
           fontFamily: `"${style.fontFamily}", sans-serif`,
+          zIndex,
         }}
         className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
         title="Drag to reposition lyrics"
@@ -359,6 +366,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         textAlign: style.align,
         fontFamily: `"${style.fontFamily}", sans-serif`,
         opacity: isPlaceholderPreview ? 0.85 : fadeAlpha,
+        zIndex,
       }}
       className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
       title="Drag to reposition lyrics"

@@ -7,6 +7,9 @@ import type {
   LogoConfig,
   LyricCue,
   LyricsStyleConfig,
+  OverlayLayerId,
+  TitleCardConfig,
+  TitleCardText,
   VisualizerConfig,
 } from "../shared/types";
 import { apiFetch, apiJson, openSseStream, type SseSubscription } from "./client";
@@ -77,6 +80,9 @@ export interface StartExportRequest {
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer?: VisualizerConfig;
+  titleCard?: TitleCardConfig;
+  titleCardText?: TitleCardText;
+  layerOrder?: OverlayLayerId[];
   exportConfig: ExportConfig;
   cues: LyricCue[];
   exportDir?: string;

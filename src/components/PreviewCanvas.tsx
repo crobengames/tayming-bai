@@ -8,6 +8,9 @@ import type {
   LyricCue,
   LyricsStyleConfig,
   MediaAsset,
+  OverlayLayerId,
+  TitleCardConfig,
+  TitleCardText,
   VisualizerConfig,
 } from "../shared/types";
 import { isBackgroundImageVisible } from "../shared/backgroundConfig";
@@ -20,6 +23,7 @@ import {
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../shared/exportTiming";
+import type { ResolvedTitleCardTiming } from "../shared/titleCard";
 import type { FadeConfigPatch, TrimRangePatch } from "../shared/waveform";
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
@@ -27,6 +31,7 @@ import { useStageDrag } from "../hooks/useStageDrag";
 import { LayerVisibilityBar } from "./preview/LayerVisibilityBar";
 import { LyricsOverlay } from "./preview/LyricsOverlay";
 import { SafeAreaOverlay } from "./preview/SafeAreaOverlay";
+import { TitleCardOverlay } from "./preview/TitleCardOverlay";
 import { TransportBar } from "./preview/TransportBar";
 import { VisualizerOverlay } from "./preview/VisualizerOverlay";
 
@@ -38,6 +43,11 @@ interface PreviewCanvasProps {
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard: TitleCardConfig;
+  titleCardText: TitleCardText;
+  titleCardTiming: ResolvedTitleCardTiming;
+  layerOrder: OverlayLayerId[];
+  isEditingTitleCard: boolean;
   analyserNode: AnalyserNode | null;
   waveformPeaks: readonly number[] | null;
   isWaveformLoading?: boolean;
@@ -72,12 +82,15 @@ interface PreviewCanvasProps {
   onChangeLogoPos: (x: number, y: number) => void;
   onChangeLyricsPos: (x: number, y: number) => void;
   onChangeVisualizerPos: (x: number, y: number) => void;
+  onChangeTitleCardPos: (x: number, y: number) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   onToggleBgVisible: () => void;
   onToggleLogoVisible: () => void;
   onToggleVisualizerVisible: () => void;
   onToggleLyricsVisible: () => void;
+  onToggleTitleCardVisible: () => void;
+  onChangeLayerOrder: (nextOrder: OverlayLayerId[]) => void;
 }
 
 /**
@@ -118,6 +131,11 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   logo,
   style,
   visualizer,
+  titleCard,
+  titleCardText,
+  titleCardTiming,
+  layerOrder,
+  isEditingTitleCard,
   analyserNode,
   waveformPeaks,
   isWaveformLoading = false,
@@ -152,12 +170,15 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onChangeLogoPos,
   onChangeLyricsPos,
   onChangeVisualizerPos,
+  onChangeTitleCardPos,
   onDragStart,
   onDragEnd,
   onToggleBgVisible,
   onToggleLogoVisible,
   onToggleVisualizerVisible,
   onToggleLyricsVisible,
+  onToggleTitleCardVisible,
+  onChangeLayerOrder,
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -179,9 +200,11 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     logoAsset,
     visualizer,
     style,
+    titleCard,
     onChangeLogoPos,
     onChangeLyricsPos,
     onChangeVisualizerPos,
+    onChangeTitleCardPos,
     onDragStart,
     onDragEnd,
   });
@@ -196,6 +219,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   );
   const handleLyricsPointerDown = useCallback(
     (e: React.PointerEvent) => handlePointerDown("lyrics", e),
+    [handlePointerDown]
+  );
+  const handleTitleCardPointerDown = useCallback(
+    (e: React.PointerEvent) => handlePointerDown("titleCard", e),
     [handlePointerDown]
   );
 
@@ -266,6 +293,23 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const isLogoVisible = Boolean(logoAsset && logo.enabled);
   const isVisualizerVisible = Boolean(visualizer.enabled);
   const isLyricsVisible = style.enabled !== false;
+  const isTitleCardVisible = Boolean(titleCard.enabled);
+
+  const layerZIndex = useMemo(() => {
+    const map: Record<OverlayLayerId, number> = {
+      logo: 2,
+      visualizer: 3,
+      lyrics: 4,
+      titleCard: 5,
+    };
+    layerOrder.forEach((id, idx) => {
+      map[id] = 2 + idx;
+    });
+    return map;
+  }, [layerOrder]);
+
+  const suppressLyricsIdleAtZero =
+    Boolean(titleCard.enabled && (titleCardTiming.shouldRender || isEditingTitleCard));
 
   const exportTrimRange = useMemo(
     () =>
@@ -304,10 +348,14 @@ export const PreviewCanvas = memo(function PreviewCanvas({
           isLogoVisible={isLogoVisible}
           isVisualizerVisible={isVisualizerVisible}
           isLyricsVisible={isLyricsVisible}
+          isTitleCardVisible={isTitleCardVisible}
+          layerOrder={layerOrder}
           onToggleBgVisible={onToggleBgVisible}
           onToggleLogoVisible={onToggleLogoVisible}
           onToggleVisualizerVisible={onToggleVisualizerVisible}
           onToggleLyricsVisible={onToggleLyricsVisible}
+          onToggleTitleCardVisible={onToggleTitleCardVisible}
+          onChangeLayerOrder={onChangeLayerOrder}
         />
 
         {aspectRatio === "9:16" && (
@@ -360,13 +408,14 @@ export const PreviewCanvas = memo(function PreviewCanvas({
               <div className="pointer-events-none absolute right-0 left-0 top-1/2 z-20 h-px -translate-y-1/2 bg-[#FF6600]/90" />
             )}
 
-            {/* Optional draggable Audio Visualizer (rendered below lyrics) */}
+            {/* Optional draggable Audio Visualizer */}
             {visualizer.enabled && (
               <VisualizerOverlay
                 visualizer={visualizer}
                 analyserNode={analyserNode}
                 isPlaying={isPlaying}
                 isDragging={dragTarget === "visualizer"}
+                zIndex={layerZIndex.visualizer}
                 onPointerDown={handleVisualizerPointerDown}
               />
             )}
@@ -380,6 +429,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                   top: `${logo.y * 100}%`,
                   width: `${logo.widthPct * 100}%`,
                   opacity: logo.opacity,
+                  zIndex: layerZIndex.logo,
                 }}
                 className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none transition-shadow active:cursor-grabbing ${
                   dragTarget === "logo"
@@ -407,7 +457,25 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 playbackStore={playbackStore}
                 isPlaying={isPlaying}
                 isDragging={dragTarget === "lyrics"}
+                zIndex={layerZIndex.lyrics}
+                suppressIdleAtZero={suppressLyricsIdleAtZero}
                 onPointerDown={handleLyricsPointerDown}
+              />
+            )}
+
+            {/* Optional draggable Title Card */}
+            {isTitleCardVisible && (
+              <TitleCardOverlay
+                config={titleCard}
+                text={titleCardText}
+                timing={titleCardTiming}
+                stageSize={stageSize}
+                playbackStore={playbackStore}
+                isPlaying={isPlaying}
+                isEditingTitleCard={isEditingTitleCard}
+                isDragging={dragTarget === "titleCard"}
+                zIndex={layerZIndex.titleCard}
+                onPointerDown={handleTitleCardPointerDown}
               />
             )}
 

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { ExportConfig, LyricCue, MediaAsset } from "../shared/types";
+import type { ExportConfig, LyricCue, MediaAsset, TitleCardText } from "../shared/types";
 import {
   ASPECT_RATIOS,
   type AspectViewSnapshot,
@@ -26,6 +26,7 @@ export interface EditorSnapshot {
   pastedLyrics: string;
   languageCode: string;
   customLanguage: string;
+  titleCardText: TitleCardText;
   exportConfig: ExportConfig;
   views: AspectViewsSnapshotMap;
 }
@@ -52,7 +53,9 @@ function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): bool
     shallowOrJsonEqual(a.background, b.background) &&
     shallowOrJsonEqual(a.logo, b.logo) &&
     shallowOrJsonEqual(a.style, b.style) &&
-    shallowOrJsonEqual(a.visualizer, b.visualizer)
+    shallowOrJsonEqual(a.visualizer, b.visualizer) &&
+    shallowOrJsonEqual(a.titleCard, b.titleCard) &&
+    shallowOrJsonEqual(a.layerOrder, b.layerOrder)
   );
 }
 
@@ -63,6 +66,7 @@ function areEditorSnapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean 
     a.pastedLyrics !== b.pastedLyrics ||
     a.languageCode !== b.languageCode ||
     a.customLanguage !== b.customLanguage ||
+    !shallowOrJsonEqual(a.titleCardText, b.titleCardText) ||
     !shallowOrJsonEqual(a.cues, b.cues) ||
     !shallowOrJsonEqual(a.exportConfig, b.exportConfig)
   ) {

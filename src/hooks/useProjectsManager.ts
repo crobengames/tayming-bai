@@ -1,10 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type {
-  LoadedPresetResponse,
-  LoadedProjectResponse,
-  LyricCue,
-  ProjectsListResponse,
-  ProjectSummary,
+import {
+  normalizeTitleCardText,
+  type LoadedPresetResponse,
+  type LoadedProjectResponse,
+  type LyricCue,
+  type ProjectsListResponse,
+  type ProjectSummary,
 } from "../shared/types";
 import { ASPECT_RATIOS, createInitialAspectViewsSnapshot } from "../shared/aspectViews";
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "../shared/presets";
@@ -51,6 +52,7 @@ function fingerprintLoadedProject(loaded: LoadedProjectResponse): string {
     pastedLyrics: loaded.project.pastedLyrics || "",
     languageCode: loaded.project.languageCode || DEFAULT_DRAFT.languageCode,
     customLanguage: loaded.project.customLanguage || "",
+    titleCardText: normalizeTitleCardText(loaded.project.titleCardText),
     exportConfig: loaded.project.exportConfig,
     audioId: loaded.audioAsset?.id ?? null,
     views: loadedViews,
@@ -85,6 +87,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
         pastedLyrics: editor.pastedLyrics,
         languageCode: editor.languageCode,
         customLanguage: editor.customLanguage,
+        titleCardText: editor.titleCardText,
         exportConfig: editor.exportConfig,
         audioId: editor.audioAsset?.id ?? null,
         views: editor.views,
@@ -94,6 +97,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       editor.pastedLyrics,
       editor.languageCode,
       editor.customLanguage,
+      editor.titleCardText,
       editor.exportConfig,
       editor.audioAsset?.id,
       editor.views,
@@ -106,6 +110,8 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
         editor.audioAsset ||
           editor.cues.length > 0 ||
           editor.pastedLyrics.trim() ||
+          editor.titleCardText.title.trim() ||
+          editor.titleCardText.subtext.trim() ||
           ASPECT_RATIOS.some((r) => editor.views[r].customized)
       );
     }
@@ -117,6 +123,8 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
     editor.audioAsset,
     editor.cues.length,
     editor.pastedLyrics,
+    editor.titleCardText.title,
+    editor.titleCardText.subtext,
     editor.views,
   ]);
 
@@ -198,6 +206,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       pastedLyrics: project.pastedLyrics || "",
       languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
       customLanguage: project.customLanguage || "",
+      titleCardText: normalizeTitleCardText(project.titleCardText),
       exportConfig: project.exportConfig,
       views: nextViews,
     });
@@ -243,10 +252,13 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
             customLanguage: e.customLanguage,
             pastedLyrics: e.pastedLyrics,
             cues: e.cues,
+            titleCardText: e.titleCardText,
             background: activeView.background,
             logo: activeView.logo,
             style: activeView.style,
             visualizer: activeView.visualizer,
+            titleCard: activeView.titleCard,
+            layerOrder: activeView.layerOrder,
             exportConfig: e.exportConfig,
             views: serializeViewsForSave(e.views),
             audioAssetId: e.audioAsset?.id,
@@ -334,6 +346,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       pastedLyrics: "",
       languageCode: DEFAULT_DRAFT.languageCode,
       customLanguage: "",
+      titleCardText: { ...DEFAULT_DRAFT.titleCardText },
       exportConfig: { ...DEFAULT_DRAFT.exportConfig },
       views: createInitialAspectViewsSnapshot(),
     };

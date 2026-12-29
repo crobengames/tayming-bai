@@ -1,5 +1,18 @@
-import { memo } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Layers,
+  RotateCcw,
+} from "lucide-react";
+import {
+  DEFAULT_LAYER_ORDER,
+  OVERLAY_LAYER_META,
+  type OverlayLayerId,
+} from "../../shared/types";
 
 interface LayerVisibilityBarProps {
   hasBgAsset: boolean;
@@ -8,10 +21,14 @@ interface LayerVisibilityBarProps {
   isLogoVisible: boolean;
   isVisualizerVisible: boolean;
   isLyricsVisible: boolean;
+  isTitleCardVisible: boolean;
+  layerOrder: OverlayLayerId[];
   onToggleBgVisible: () => void;
   onToggleLogoVisible: () => void;
   onToggleVisualizerVisible: () => void;
   onToggleLyricsVisible: () => void;
+  onToggleTitleCardVisible: () => void;
+  onChangeLayerOrder: (nextOrder: OverlayLayerId[]) => void;
 }
 
 export const LayerVisibilityBar = memo(function LayerVisibilityBar({
@@ -21,11 +38,38 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
   isLogoVisible,
   isVisualizerVisible,
   isLyricsVisible,
+  isTitleCardVisible,
+  layerOrder,
   onToggleBgVisible,
   onToggleLogoVisible,
   onToggleVisualizerVisible,
   onToggleLyricsVisible,
+  onToggleTitleCardVisible,
+  onChangeLayerOrder,
 }: LayerVisibilityBarProps) {
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [draggedId, setDraggedId] = useState<OverlayLayerId | null>(null);
+  const [dragOverId, setDragOverId] = useState<OverlayLayerId | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!orderOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setOrderOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOrderOpen(false);
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [orderOpen]);
+
   const layers = [
     {
       id: "bg",
@@ -75,13 +119,72 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
         ? "Hide lyrics & subtitles (Preview & Export)"
         : "Show lyrics & subtitles",
     },
+    {
+      id: "titleCard",
+      label: "Title",
+      visible: isTitleCardVisible,
+      disabled: false,
+      onClick: onToggleTitleCardVisible,
+      activeClass: "border-[#3771C8]/70 bg-[#3771C8]/25 text-blue-100 hover:bg-[#3771C8]/35",
+      title: isTitleCardVisible
+        ? "Hide title card (Preview & Export)"
+        : "Show title card (Preview & Export)",
+    },
   ] as const;
+
+  // Display top-to-bottom in the Order popover (highest z-index first, matching layer stacks)
+  const topToBottom = [...layerOrder].reverse();
+
+  const isCustomOrder =
+    layerOrder.length !== DEFAULT_LAYER_ORDER.length ||
+    layerOrder.some((id, idx) => id !== DEFAULT_LAYER_ORDER[idx]);
+
+  const isOverlayActive = (id: OverlayLayerId): boolean => {
+    if (id === "logo") return isLogoVisible;
+    if (id === "visualizer") return isVisualizerVisible;
+    if (id === "lyrics") return isLyricsVisible;
+    return isTitleCardVisible;
+  };
+
+  const commitTopToBottom = (nextTopToBottom: OverlayLayerId[]) => {
+    onChangeLayerOrder([...nextTopToBottom].reverse());
+  };
+
+  const moveItem = (indexInDisplay: number, delta: -1 | 1) => {
+    const targetIdx = indexInDisplay + delta;
+    if (targetIdx < 0 || targetIdx >= topToBottom.length) return;
+    const next = [...topToBottom];
+    const [moved] = next.splice(indexInDisplay, 1);
+    next.splice(targetIdx, 0, moved);
+    commitTopToBottom(next);
+  };
+
+  const handleDropOn = (targetId: OverlayLayerId) => {
+    if (!draggedId || draggedId === targetId) {
+      setDraggedId(null);
+      setDragOverId(null);
+      return;
+    }
+    const fromIdx = topToBottom.indexOf(draggedId);
+    const toIdx = topToBottom.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) {
+      setDraggedId(null);
+      setDragOverId(null);
+      return;
+    }
+    const next = [...topToBottom];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    commitTopToBottom(next);
+    setDraggedId(null);
+    setDragOverId(null);
+  };
 
   return (
     <div
       className="absolute top-2.5 left-3 z-20 flex flex-wrap items-center gap-1"
       role="toolbar"
-      aria-label="Layer visibility"
+      aria-label="Layer visibility and order"
     >
       {layers.map((layer) => (
         <button
@@ -104,6 +207,132 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
           <span>{layer.label}</span>
         </button>
       ))}
+
+      {/* Layer Render Order Popover */}
+      <div ref={popoverRef} className="relative">
+        <button
+          type="button"
+          onClick={() => setOrderOpen((v) => !v)}
+          title="Change overlay render order (Preview & Export)"
+          aria-expanded={orderOpen}
+          className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            orderOpen || isCustomOrder
+              ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-100 hover:bg-[#FF6600]/25"
+              : "border-[#434343] bg-[#222]/90 text-neutral-300 hover:border-[#5a5a5a] hover:text-white"
+          }`}
+        >
+          <Layers className="h-3 w-3 shrink-0" />
+          <span>Order</span>
+        </button>
+
+        {orderOpen && (
+          <div className="absolute top-full left-0 mt-1.5 w-56 rounded-lg border border-[#434343] bg-[#1e1e1e] p-2.5 text-xs shadow-2xl">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-300">
+                Render Order (Top → Bottom)
+              </span>
+              {isCustomOrder && (
+                <button
+                  type="button"
+                  onClick={() => onChangeLayerOrder([...DEFAULT_LAYER_ORDER])}
+                  className="flex items-center gap-0.5 text-[10px] text-[#3771C8] hover:underline"
+                  title="Reset to default render order"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  Reset
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              {topToBottom.map((id, idx) => {
+                const active = isOverlayActive(id);
+                const isOver = dragOverId === id && draggedId !== id;
+                return (
+                  <div
+                    key={id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggedId(id);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", id);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dragOverId !== id) setDragOverId(id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverId === id) setDragOverId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleDropOn(id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedId(null);
+                      setDragOverId(null);
+                    }}
+                    className={`flex items-center justify-between gap-1.5 rounded border px-2 py-1.5 transition select-none ${
+                      isOver
+                        ? "border-[#FF6600] bg-[#FF6600]/15"
+                        : draggedId === id
+                          ? "border-[#3771C8] bg-[#2a2a2a] opacity-60"
+                          : "border-[#3a3a3a] bg-[#262626] hover:border-[#555]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5 cursor-grab active:cursor-grabbing">
+                      <GripVertical className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          active ? "bg-[#00AA00]" : "bg-neutral-600"
+                        }`}
+                        title={active ? "Layer visible" : "Layer hidden"}
+                      />
+                      <span
+                        className={`truncate text-[11px] font-medium ${
+                          active ? "text-neutral-100" : "text-neutral-400"
+                        }`}
+                      >
+                        {OVERLAY_LAYER_META[id].label}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveItem(idx, -1)}
+                        className="rounded p-0.5 text-neutral-400 hover:bg-[#333] hover:text-white disabled:opacity-30"
+                        title="Bring forward"
+                        aria-label={`Move ${OVERLAY_LAYER_META[id].label} up`}
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === topToBottom.length - 1}
+                        onClick={() => moveItem(idx, 1)}
+                        className="rounded p-0.5 text-neutral-400 hover:bg-[#333] hover:text-white disabled:opacity-30"
+                        title="Send backward"
+                        aria-label={`Move ${OVERLAY_LAYER_META[id].label} down`}
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Background pinned at bottom */}
+              <div className="flex items-center justify-between rounded border border-dashed border-[#363636] bg-[#181818] px-2 py-1 text-[10px] text-neutral-500">
+                <span>Background</span>
+                <span>Base layer</span>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 });

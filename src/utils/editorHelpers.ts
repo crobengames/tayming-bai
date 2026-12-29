@@ -1,4 +1,6 @@
 import {
+  normalizeLayerOrder,
+  normalizeTitleCardConfig,
   stripMp4Extension,
   type AspectRatio,
   type BackgroundConfig,
@@ -7,7 +9,10 @@ import {
   type LogoConfig,
   type LyricCue,
   type LyricsStyleConfig,
+  type OverlayLayerId,
   type SaveProjectViewPayload,
+  type TitleCardConfig,
+  type TitleCardText,
   type VisualizerConfig,
 } from "../shared/types";
 import {
@@ -65,6 +70,8 @@ export function buildViewsFromLoadedProject(
     const rawLogo = savedView ? savedView.logo : project.logo;
     const rawStyle = savedView ? savedView.style : project.style;
     const rawVisualizer = savedView ? savedView.visualizer : project.visualizer;
+    const rawTitleCard = savedView ? savedView.titleCard : project.titleCard;
+    const rawLayerOrder = savedView ? savedView.layerOrder : project.layerOrder;
 
     result[ratio] = {
       customized: savedView
@@ -83,6 +90,8 @@ export function buildViewsFromLoadedProject(
       },
       style: rawStyle,
       visualizer: rawVisualizer,
+      titleCard: normalizeTitleCardConfig(rawTitleCard),
+      layerOrder: normalizeLayerOrder(rawLayerOrder),
     };
   }
 
@@ -101,6 +110,8 @@ export function serializeViewsForSave(
       logo: v.logo,
       style: v.style,
       visualizer: v.visualizer,
+      titleCard: v.titleCard,
+      layerOrder: v.layerOrder,
     };
   }
   return out;
@@ -111,6 +122,7 @@ export function buildProjectFingerprint(params: {
   pastedLyrics: string;
   languageCode: string;
   customLanguage: string;
+  titleCardText: TitleCardText;
   exportConfig: ExportConfig;
   audioId: string | null;
   views: AspectViewsSnapshotMap;
@@ -123,6 +135,8 @@ export function buildProjectFingerprint(params: {
       logo: LogoConfig;
       style: AspectViewSnapshot["style"];
       visualizer: AspectViewSnapshot["visualizer"];
+      titleCard: TitleCardConfig;
+      layerOrder: OverlayLayerId[];
       bgId: string | null;
       logoId: string | null;
     }
@@ -136,6 +150,8 @@ export function buildProjectFingerprint(params: {
       logo: v.logo,
       style: v.style,
       visualizer: v.visualizer,
+      titleCard: v.titleCard,
+      layerOrder: v.layerOrder,
       bgId: v.bgAsset?.id ?? null,
       logoId: v.logoAsset?.id ?? null,
     };
@@ -146,6 +162,7 @@ export function buildProjectFingerprint(params: {
     pastedLyrics: params.pastedLyrics,
     languageCode: params.languageCode,
     customLanguage: params.customLanguage,
+    titleCardText: params.titleCardText,
     exportConfig: params.exportConfig,
     audioId: params.audioId,
     views: normalizedViews,
@@ -219,6 +236,33 @@ export const VIZ_CONTINUOUS_KEYS: ReadonlySet<keyof VisualizerConfig> = new Set(
   "color",
   "gradientColors",
   "opacity",
+]);
+
+export const TITLE_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardConfig> = new Set([
+  "minDurationSec",
+  "manualDurationSec",
+  "transitionMs",
+  "x",
+  "y",
+  "maxWidthPct",
+  "titleFontSizePx",
+  "titleColor",
+  "titleGradientColors",
+  "subtextFontSizePx",
+  "subtextColor",
+  "subtextOpacity",
+  "subtextGapPx",
+  "outlineColor",
+  "outlineWidth",
+  "shadowColor",
+  "shadowDepth",
+  "boxColor",
+  "boxOpacity",
+]);
+
+export const TITLE_CARD_TEXT_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardText> = new Set([
+  "title",
+  "subtext",
 ]);
 
 export const EXPORT_CONTINUOUS_KEYS: ReadonlySet<keyof ExportConfig> = new Set([

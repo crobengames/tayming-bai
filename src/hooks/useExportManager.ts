@@ -8,6 +8,7 @@ import {
   type ExportLocationInfo,
   type LyricCue,
   type MediaAsset,
+  type TitleCardText,
 } from "../shared/types";
 import {
   buildAspectRatioOutputName,
@@ -39,6 +40,7 @@ import type {
 interface UseExportManagerParams {
   audioAsset: MediaAsset | null;
   cues: LyricCue[];
+  titleCardText: TitleCardText;
   exportConfig: ExportConfig;
   views: AspectViewsSnapshotMap;
   defaultArtist: string;
@@ -236,6 +238,9 @@ export function useExportManager(params: UseExportManagerParams) {
               logo: view.logo,
               style: view.style,
               visualizer: view.visualizer,
+              titleCard: view.titleCard,
+              titleCardText: p.titleCardText,
+              layerOrder: view.layerOrder,
               exportConfig: effectiveExportConfig,
               cues: p.cues,
               exportDir: targetExportDir || stateRef.current.exportDir || undefined,

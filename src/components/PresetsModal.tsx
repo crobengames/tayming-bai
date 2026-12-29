@@ -131,6 +131,7 @@ export function PresetsModal({
   const anySectionSelected =
     applyOptions.applyResolution ||
     applyOptions.applyLyrics ||
+    Boolean(applyOptions.applyTitleCard) ||
     applyOptions.applyVisualizer ||
     applyOptions.applyLogo ||
     applyOptions.applyBackground;
@@ -139,6 +140,7 @@ export function PresetsModal({
     applyOptions.scope === "all" &&
     applyOptions.applyResolution &&
     applyOptions.applyLyrics &&
+    applyOptions.applyTitleCard !== false &&
     applyOptions.applyVisualizer &&
     applyOptions.applyLogo &&
     applyOptions.applyBackground &&
@@ -147,6 +149,7 @@ export function PresetsModal({
   const activeSectionsCount = [
     applyOptions.applyResolution,
     applyOptions.applyLyrics,
+    Boolean(applyOptions.applyTitleCard),
     applyOptions.applyVisualizer,
     applyOptions.applyLogo,
     applyOptions.applyBackground,
@@ -154,7 +157,7 @@ export function PresetsModal({
 
   const applySummaryLabel = isDefaultApplyOptions
     ? "All Views • All Sections"
-    : `${applyOptions.scope === "current" ? `${activeRatio} Only` : "All Views"} • ${activeSectionsCount}/5 Sections${
+    : `${applyOptions.scope === "current" ? `${activeRatio} Only` : "All Views"} • ${activeSectionsCount}/6 Sections${
         !applyOptions.applyBundledImages ? " • Keep Images" : ""
       }`;
 
@@ -412,6 +415,7 @@ export function PresetsModal({
                   [
                     { key: "applyResolution", label: "Resolution & Ratio" },
                     { key: "applyLyrics", label: "Lyrics Style" },
+                    { key: "applyTitleCard", label: "Title Card" },
                     { key: "applyVisualizer", label: "Visualizer" },
                     { key: "applyLogo", label: "Logo" },
                     { key: "applyBackground", label: "Background" },
@@ -420,7 +424,7 @@ export function PresetsModal({
                   <label key={item.key} className="flex cursor-pointer items-center gap-1.5 select-none">
                     <input
                       type="checkbox"
-                      checked={applyOptions[item.key]}
+                      checked={Boolean(applyOptions[item.key])}
                       onChange={(e) =>
                         setApplyOptions((prev) => ({ ...prev, [item.key]: e.target.checked }))
                       }

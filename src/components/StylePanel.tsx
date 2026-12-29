@@ -21,6 +21,8 @@ import {
   type LyricsStyleConfig,
   type PresetSummary,
   type TextAlign,
+  type TitleCardConfig,
+  type TitleCardText,
   type TransitionEffect,
   type VisualizerConfig,
   type VisualizerStyle,
@@ -29,13 +31,22 @@ import {
   computeLyricsPositionPresets,
   computeVisualizerPositionPresets,
 } from "../shared/positionPresets";
+import type { ResolvedTitleCardTiming } from "../shared/titleCard";
 import { SliderInput } from "./SliderInput";
+import { TitleCardControls } from "./TitleCardControls";
 import { ColorFillControl } from "./ui/ColorFillControl";
 import { PositionControls } from "./ui/PositionControls";
 
+export type StyleSubTab = "lyrics" | "titleCard" | "visualizer";
+
 interface StylePanelProps {
+  activeSubTab: StyleSubTab;
+  onChangeSubTab: (tab: StyleSubTab) => void;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard: TitleCardConfig;
+  titleCardText: TitleCardText;
+  titleCardTiming: ResolvedTitleCardTiming;
   aspectRatio: AspectRatio;
   presets: PresetSummary[];
   defaultPresetId: string | null;
@@ -44,12 +55,22 @@ interface StylePanelProps {
   onOpenPresetsModal: (focusSave?: boolean) => void;
   onChangeStyle: (patch: Partial<LyricsStyleConfig>) => void;
   onChangeVisualizer: (patch: Partial<VisualizerConfig>) => void;
+  onChangeTitleCard: (patch: Partial<TitleCardConfig>) => void;
+  onChangeTitleCardText: (patch: Partial<TitleCardText>) => void;
+  onFillTitleFromSongInfo: () => void;
+  onMatchTitleToLyricsStyle: () => void;
+  onResetTitleCard: () => void;
   onResetStyleAndVisualizer: () => void;
 }
 
 export const StylePanel = memo(function StylePanel({
+  activeSubTab,
+  onChangeSubTab,
   style,
   visualizer,
+  titleCard,
+  titleCardText,
+  titleCardTiming,
   aspectRatio,
   presets,
   defaultPresetId,
@@ -58,6 +79,11 @@ export const StylePanel = memo(function StylePanel({
   onOpenPresetsModal,
   onChangeStyle,
   onChangeVisualizer,
+  onChangeTitleCard,
+  onChangeTitleCardText,
+  onFillTitleFromSongInfo,
+  onMatchTitleToLyricsStyle,
+  onResetTitleCard,
   onResetStyleAndVisualizer,
 }: StylePanelProps) {
   const showInactiveControls = style.displayMode !== "single";
@@ -168,6 +194,61 @@ export const StylePanel = memo(function StylePanel({
         </div>
       </section>
 
+      {/* Style Sub-Tabs: Lyrics | Title Card | Visualizer */}
+      <div
+        className="grid grid-cols-3 gap-1 rounded-lg border border-[#434343] bg-[#1a1a1a] p-1"
+        role="tablist"
+        aria-label="Style sections"
+      >
+        {(
+          [
+            { id: "lyrics", label: "Lyrics", activeDot: lyricsVisible },
+            { id: "titleCard", label: "Title Card", activeDot: Boolean(titleCard.enabled) },
+            { id: "visualizer", label: "Visualizer", activeDot: Boolean(visualizer.enabled) },
+          ] as Array<{ id: StyleSubTab; label: string; activeDot: boolean }>
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === tab.id}
+            onClick={() => onChangeSubTab(tab.id)}
+            className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
+              activeSubTab === tab.id
+                ? "bg-[#3771C8] text-white shadow-sm"
+                : "text-neutral-400 hover:bg-[#262626] hover:text-neutral-200"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                tab.activeDot
+                  ? activeSubTab === tab.id
+                    ? "bg-[#00FF66]"
+                    : "bg-[#00AA00]"
+                  : "bg-neutral-600"
+              }`}
+            />
+            <span className="truncate">{tab.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {activeSubTab === "titleCard" && (
+        <TitleCardControls
+          titleCard={titleCard}
+          titleCardText={titleCardText}
+          aspectRatio={aspectRatio}
+          timing={titleCardTiming}
+          onChangeTitleCard={onChangeTitleCard}
+          onChangeTitleCardText={onChangeTitleCardText}
+          onFillFromSongInfo={onFillTitleFromSongInfo}
+          onMatchLyricsStyle={onMatchTitleToLyricsStyle}
+          onResetTitleCard={onResetTitleCard}
+        />
+      )}
+
+      {activeSubTab === "lyrics" && (
+        <>
       {/* 1. Lyrics Visibility Mode */}
       <section className="space-y-1.5">
         <div className="flex items-center justify-between">
@@ -491,6 +572,20 @@ export const StylePanel = memo(function StylePanel({
         />
       </section>
 
+      {/* Reset Lyrics */}
+      <button
+        type="button"
+        onClick={onResetStyleAndVisualizer}
+        className="flex w-full items-center justify-center gap-1.5 rounded border border-[#434343] bg-[#1c1c1c] py-2 text-[11px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
+      >
+        <RotateCcw className="h-3 w-3" />
+        Reset Lyrics &amp; Visualizer
+      </button>
+        </>
+      )}
+
+      {activeSubTab === "visualizer" && (
+        <>
       {/* 6. Audio Visualizer */}
       <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
         <div className="flex items-center justify-between">
@@ -610,8 +705,10 @@ export const StylePanel = memo(function StylePanel({
         className="flex w-full items-center justify-center gap-1.5 rounded border border-[#434343] bg-[#1c1c1c] py-2 text-[11px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
       >
         <RotateCcw className="h-3 w-3" />
-        Reset Style &amp; Visualizer
+        Reset Lyrics &amp; Visualizer
       </button>
+        </>
+      )}
     </div>
   );
 });

@@ -3,11 +3,17 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LANGUAGE_CODE,
+  DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  DEFAULT_TITLE_CARD_CONFIG,
+  DEFAULT_TITLE_CARD_TEXT,
   DEFAULT_VISUALIZER_CONFIG,
   normalizeExportConfig,
+  normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeTitleCardConfig,
+  normalizeTitleCardText,
   normalizeVisualizerConfig,
   type AlignmentSpeed,
   type AspectRatio,
@@ -16,6 +22,9 @@ import {
   type LogoConfig,
   type LyricCue,
   type LyricsStyleConfig,
+  type OverlayLayerId,
+  type TitleCardConfig,
+  type TitleCardText,
   type VisualizerConfig,
 } from "../shared/types";
 import {
@@ -39,10 +48,13 @@ export interface ProjectDraft {
   pastedLyrics: string;
   languageCode: string;
   customLanguage: string;
+  titleCardText: TitleCardText;
   background: BackgroundConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
+  titleCard: TitleCardConfig;
+  layerOrder: OverlayLayerId[];
   exportConfig: ExportConfig;
   views: AspectViewsMap<AspectViewBase>;
   audioAssetId?: string;
@@ -63,10 +75,13 @@ export const DEFAULT_DRAFT: ProjectDraft = {
   pastedLyrics: "",
   languageCode: DEFAULT_LANGUAGE_CODE,
   customLanguage: "",
+  titleCardText: DEFAULT_TITLE_CARD_TEXT,
   background: DEFAULT_BACKGROUND_CONFIG,
   logo: DEFAULT_LOGO_CONFIG,
   style: DEFAULT_LYRICS_STYLE,
   visualizer: DEFAULT_VISUALIZER_CONFIG,
+  titleCard: DEFAULT_TITLE_CARD_CONFIG,
+  layerOrder: [...DEFAULT_LAYER_ORDER],
   exportConfig: DEFAULT_EXPORT_CONFIG,
   views: createInitialAspectViewsBase(),
   audioAssetId: undefined,
@@ -97,6 +112,8 @@ function normalizeDraftView(raw?: Partial<AspectViewBase> | null): AspectViewBas
     logo,
     style: normalizeLyricsStyleConfig(raw?.style),
     visualizer: normalizeVisualizerConfig(raw?.visualizer),
+    titleCard: normalizeTitleCardConfig(raw?.titleCard),
+    layerOrder: normalizeLayerOrder(raw?.layerOrder),
   };
 }
 
@@ -143,6 +160,8 @@ export function loadInitialDraft(): ProjectDraft {
           logo: parsed.logo,
           style: parsed.style,
           visualizer: parsed.visualizer,
+          titleCard: parsed.titleCard,
+          layerOrder: parsed.layerOrder,
         });
       for (const ratio of missing) {
         normalized[ratio] = {
@@ -158,6 +177,8 @@ export function loadInitialDraft(): ProjectDraft {
         logo: parsed.logo,
         style: parsed.style,
         visualizer: parsed.visualizer,
+        titleCard: parsed.titleCard,
+        layerOrder: parsed.layerOrder,
       });
       const wasEdited = isViewDifferentFromDefault(legacyView);
       views = {
@@ -183,10 +204,13 @@ export function loadInitialDraft(): ProjectDraft {
       pastedLyrics: typeof parsed.pastedLyrics === "string" ? parsed.pastedLyrics : "",
       languageCode: parsed.languageCode || DEFAULT_LANGUAGE_CODE,
       customLanguage: typeof parsed.customLanguage === "string" ? parsed.customLanguage : "",
+      titleCardText: normalizeTitleCardText(parsed.titleCardText),
       background: activeView.background,
       logo: activeView.logo,
       style: activeView.style,
       visualizer: activeView.visualizer,
+      titleCard: activeView.titleCard,
+      layerOrder: activeView.layerOrder,
       exportConfig,
       views,
       audioAssetId:

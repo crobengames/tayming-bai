@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Film, ListMusic, Palette } from "lucide-react";
 import {
   DEFAULT_GEMINI_MODEL,
+  DEFAULT_TITLE_CARD_CONFIG,
+  normalizeLayerOrder,
+  stripMp4Extension,
   type AppServerConfig,
   type AspectRatio,
   type BackgroundConfig,
@@ -10,6 +13,9 @@ import {
   type LyricCue,
   type LyricsStyleConfig,
   type MediaAsset,
+  type OverlayLayerId,
+  type TitleCardConfig,
+  type TitleCardText,
   type VisualizerConfig,
 } from "./shared/types";
 import {
@@ -23,8 +29,13 @@ import {
   type AspectViewsMap,
   type AspectViewsSnapshotMap,
 } from "./shared/aspectViews";
-import { DEFAULT_CUSTOM_EXPORT_LENGTH_SEC } from "./shared/exportTiming";
+import {
+  DEFAULT_CUSTOM_EXPORT_LENGTH_SEC,
+  resolveExportTrimRange,
+} from "./shared/exportTiming";
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "./shared/presets";
+import { applyOffset } from "./shared/subtitles";
+import { resolveTitleCardTiming } from "./shared/titleCard";
 import type { FadeConfigPatch, TrimRangePatch } from "./shared/waveform";
 import { errorMessage } from "./api/client";
 import { fetchExportLocation } from "./api/exportApi";
@@ -36,6 +47,8 @@ import {
   EXPORT_CONTINUOUS_KEYS,
   LOGO_CONTINUOUS_KEYS,
   STYLE_CONTINUOUS_KEYS,
+  TITLE_CARD_CONTINUOUS_KEYS,
+  TITLE_CARD_TEXT_CONTINUOUS_KEYS,
   VIZ_CONTINUOUS_KEYS,
   buildViewsFromDraft,
   getCuesCoalesceKey,
@@ -65,7 +78,7 @@ import { PreviewCanvas } from "./components/PreviewCanvas";
 import { ProjectsModal } from "./components/ProjectsModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { StudioHeader } from "./components/StudioHeader";
-import { StylePanel } from "./components/StylePanel";
+import { StylePanel, type StyleSubTab } from "./components/StylePanel";
 
 type RightTab = "lyrics" | "style" | "export";
 
@@ -88,6 +101,7 @@ export default function App() {
   const { settings, setSettings } = useClientSettings(serverConfig.defaultModel);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>("lyrics");
+  const [styleSubTab, setStyleSubTab] = useState<StyleSubTab>("lyrics");
   const [toastError, setToastError] = useState("");
   const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
 
@@ -127,6 +141,7 @@ export default function App() {
     pastedLyrics: initialDraft.pastedLyrics,
     languageCode: initialDraft.languageCode,
     customLanguage: initialDraft.customLanguage,
+    titleCardText: initialDraft.titleCardText,
     exportConfig: initialDraft.exportConfig,
     views: buildViewsFromDraft(initialDraft.views),
   });
@@ -134,10 +149,19 @@ export default function App() {
   const editorRef = useRef(editor);
   editorRef.current = editor;
 
-  const { audioAsset, cues, pastedLyrics, languageCode, customLanguage, exportConfig, views } =
-    editor;
+  const {
+    audioAsset,
+    cues,
+    pastedLyrics,
+    languageCode,
+    customLanguage,
+    titleCardText,
+    exportConfig,
+    views,
+  } = editor;
   const activeView = views[exportConfig.aspectRatio];
-  const { bgAsset, logoAsset, background, logo, style, visualizer } = activeView;
+  const { bgAsset, logoAsset, background, logo, style, visualizer, titleCard, layerOrder } =
+    activeView;
 
   const commitActiveView = useCallback(
     (
@@ -230,6 +254,7 @@ export default function App() {
   const exportMgr = useExportManager({
     audioAsset,
     cues,
+    titleCardText,
     exportConfig,
     views,
     defaultArtist: settings.defaultArtist,
@@ -275,6 +300,8 @@ export default function App() {
         },
         style: v.style,
         visualizer: v.visualizer,
+        titleCard: v.titleCard,
+        layerOrder: v.layerOrder,
       };
     }
     const activeSerialized = serializedViews[exportConfig.aspectRatio];
@@ -283,10 +310,13 @@ export default function App() {
       pastedLyrics,
       languageCode,
       customLanguage,
+      titleCardText,
       background: activeSerialized.background,
       logo: activeSerialized.logo,
       style: activeSerialized.style,
       visualizer: activeSerialized.visualizer,
+      titleCard: activeSerialized.titleCard,
+      layerOrder: activeSerialized.layerOrder,
       exportConfig,
       views: serializedViews,
       audioAssetId: audioAsset?.id ?? (isHydratingMedia ? initialDraft.audioAssetId : undefined),
@@ -298,6 +328,7 @@ export default function App() {
     pastedLyrics,
     languageCode,
     customLanguage,
+    titleCardText,
     exportConfig,
     views,
     audioAsset?.id,
@@ -660,6 +691,112 @@ export default function App() {
     [commitActiveView]
   );
 
+  const seedTitleCardTextIfEmpty = useCallback(
+    (prev: typeof editorRef.current): TitleCardText => {
+      if (prev.titleCardText.title.trim() || prev.titleCardText.subtext.trim()) {
+        return prev.titleCardText;
+      }
+      const fallbackTitle =
+        (prev.exportConfig.title ?? "").trim() ||
+        stripMp4Extension(prev.exportConfig.outputName);
+      const fallbackArtist =
+        (prev.exportConfig.artist ?? "").trim() || settings.defaultArtist.trim();
+      return {
+        title: fallbackTitle,
+        subtext: fallbackArtist,
+      };
+    },
+    [settings.defaultArtist]
+  );
+
+  const handleChangeTitleCard = useCallback(
+    (patch: Partial<TitleCardConfig>) => {
+      commitEditor(
+        (prev) => {
+          const nextTitleText =
+            patch.enabled === true ? seedTitleCardTextIfEmpty(prev) : prev.titleCardText;
+          return {
+            ...prev,
+            titleCardText: nextTitleText,
+            views: updateActiveAspectView(prev.views, prev.exportConfig.aspectRatio, (prevView) => ({
+              ...prevView,
+              titleCard: { ...prevView.titleCard, ...patch },
+            })),
+          };
+        },
+        { coalesceKey: getPatchCoalesceKey("titleCard", patch, TITLE_CARD_CONTINUOUS_KEYS) }
+      );
+    },
+    [commitEditor, seedTitleCardTextIfEmpty]
+  );
+
+  const handleChangeTitleCardText = useCallback(
+    (patch: Partial<TitleCardText>) =>
+      commitEditor(
+        (prev) => ({
+          ...prev,
+          titleCardText: { ...prev.titleCardText, ...patch },
+        }),
+        { coalesceKey: getPatchCoalesceKey("titleCardText", patch, TITLE_CARD_TEXT_CONTINUOUS_KEYS) }
+      ),
+    [commitEditor]
+  );
+
+  const handleFillTitleFromSongInfo = useCallback(() => {
+    commitEditor((prev) => {
+      const nextTitle =
+        (prev.exportConfig.title ?? "").trim() ||
+        stripMp4Extension(prev.exportConfig.outputName);
+      const nextSubtext =
+        (prev.exportConfig.artist ?? "").trim() || settings.defaultArtist.trim();
+      return {
+        ...prev,
+        titleCardText: {
+          title: nextTitle,
+          subtext: nextSubtext,
+        },
+      };
+    });
+  }, [commitEditor, settings.defaultArtist]);
+
+  const handleMatchTitleToLyricsStyle = useCallback(() => {
+    commitActiveView((prevView) => {
+      const ls = prevView.style;
+      return {
+        ...prevView,
+        titleCard: {
+          ...prevView.titleCard,
+          fontFamily: ls.fontFamily,
+          align: ls.align,
+          titleBold: ls.bold,
+          titleColor: ls.textColor,
+          titleColorMode: ls.textColorMode,
+          titleGradientColors: [...ls.textGradientColors],
+          titleGradientDirection: ls.textGradientDirection,
+          subtextColor: ls.textColor,
+          outlineColor: ls.outlineColor,
+          outlineWidth: ls.outlineWidth,
+          shadowColor: ls.shadowColor,
+          shadowDepth: ls.shadowDepth,
+          boxEnabled: ls.boxEnabled,
+          boxColor: ls.boxColor,
+          boxOpacity: ls.boxOpacity,
+        },
+      };
+    });
+  }, [commitActiveView]);
+
+  const handleResetTitleCard = useCallback(() => {
+    commitActiveView((prevView) => ({
+      ...prevView,
+      titleCard: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        titleGradientColors: [...DEFAULT_TITLE_CARD_CONFIG.titleGradientColors],
+        enabled: prevView.titleCard.enabled,
+      },
+    }));
+  }, [commitActiveView]);
+
   const handleResetStyleAndVisualizer = useCallback(
     () =>
       commitActiveView((prevView) => ({
@@ -760,6 +897,42 @@ export default function App() {
         ...prevView,
         visualizer: { ...prevView.visualizer, x, y },
       })),
+    [commitActiveView]
+  );
+
+  const handleChangeTitleCardPos = useCallback(
+    (x: number, y: number) =>
+      commitActiveView((prevView) => ({
+        ...prevView,
+        titleCard: { ...prevView.titleCard, x, y },
+      })),
+    [commitActiveView]
+  );
+
+  const handleToggleTitleCardVisible = useCallback(() => {
+    commitEditor((prev) => {
+      const currentEnabled = prev.views[prev.exportConfig.aspectRatio].titleCard.enabled;
+      const nextEnabled = !currentEnabled;
+      const nextTitleText = nextEnabled ? seedTitleCardTextIfEmpty(prev) : prev.titleCardText;
+      return {
+        ...prev,
+        titleCardText: nextTitleText,
+        views: updateActiveAspectView(prev.views, prev.exportConfig.aspectRatio, (prevView) => ({
+          ...prevView,
+          titleCard: { ...prevView.titleCard, enabled: nextEnabled },
+        })),
+      };
+    });
+  }, [commitEditor, seedTitleCardTextIfEmpty]);
+
+  const handleChangeLayerOrder = useCallback(
+    (nextOrder: OverlayLayerId[]) => {
+      const normalized = normalizeLayerOrder(nextOrder);
+      commitActiveView((prevView) => ({
+        ...prevView,
+        layerOrder: normalized,
+      }));
+    },
     [commitActiveView]
   );
 
@@ -864,6 +1037,45 @@ export default function App() {
 
   const hasApiKey = Boolean(serverConfig.hasEnvApiKey || settings.apiKey.trim());
 
+  const shiftedCuesForTiming = useMemo(
+    () => applyOffset(cues, exportConfig.offsetMs, playback.duration > 0 ? playback.duration : undefined),
+    [cues, exportConfig.offsetMs, playback.duration]
+  );
+
+  const activeTrimRange = useMemo(
+    () =>
+      resolveExportTrimRange({
+        trimStartSec: exportConfig.trimStartSec,
+        trimEndSec: exportConfig.trimEndSec,
+        totalDurationSec: playback.duration,
+      }),
+    [exportConfig.trimStartSec, exportConfig.trimEndSec, playback.duration]
+  );
+
+  const titleCardTiming = useMemo(
+    () =>
+      resolveTitleCardTiming({
+        config: titleCard,
+        text: titleCardText,
+        shiftedCues: shiftedCuesForTiming,
+        clipStartSec: activeTrimRange.startSec,
+        clipDurationSec: activeTrimRange.clipDurationSec,
+        lyricsEnabled: style.enabled !== false,
+        lyricsStyleY: style.y,
+      }),
+    [
+      titleCard,
+      titleCardText,
+      shiftedCuesForTiming,
+      activeTrimRange.startSec,
+      activeTrimRange.clipDurationSec,
+      style.enabled,
+      style.y,
+    ]
+  );
+
+  const isEditingTitleCard = rightTab === "style" && styleSubTab === "titleCard";
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#161616] text-neutral-100">
       {/* Hidden Audio Engine */}
@@ -963,6 +1175,11 @@ export default function App() {
           logo={logo}
           style={style}
           visualizer={visualizer}
+          titleCard={titleCard}
+          titleCardText={titleCardText}
+          titleCardTiming={titleCardTiming}
+          layerOrder={layerOrder}
+          isEditingTitleCard={isEditingTitleCard}
           analyserNode={playback.analyserNode}
           waveformPeaks={waveformPeaks}
           isWaveformLoading={isWaveformLoading}
@@ -997,12 +1214,15 @@ export default function App() {
           onChangeLogoPos={handleChangeLogoPos}
           onChangeLyricsPos={handleChangeLyricsPos}
           onChangeVisualizerPos={handleChangeVisualizerPos}
+          onChangeTitleCardPos={handleChangeTitleCardPos}
           onDragStart={beginHistoryTransaction}
           onDragEnd={endHistoryTransaction}
           onToggleBgVisible={handleToggleBgVisible}
           onToggleLogoVisible={handleToggleLogoVisible}
           onToggleVisualizerVisible={handleToggleVisualizerVisible}
           onToggleLyricsVisible={handleToggleLyricsVisible}
+          onToggleTitleCardVisible={handleToggleTitleCardVisible}
+          onChangeLayerOrder={handleChangeLayerOrder}
         />
 
         {/* Right: Tabbed Inspector */}
@@ -1041,8 +1261,13 @@ export default function App() {
             )}
             {rightTab === "style" && (
               <StylePanel
+                activeSubTab={styleSubTab}
+                onChangeSubTab={setStyleSubTab}
                 style={style}
                 visualizer={visualizer}
+                titleCard={titleCard}
+                titleCardText={titleCardText}
+                titleCardTiming={titleCardTiming}
                 aspectRatio={exportConfig.aspectRatio}
                 presets={presetsMgr.savedPresets}
                 defaultPresetId={presetsMgr.defaultPresetId}
@@ -1051,6 +1276,11 @@ export default function App() {
                 onOpenPresetsModal={presetsMgr.handleOpenPresetsModal}
                 onChangeStyle={handleChangeStyle}
                 onChangeVisualizer={handleChangeVisualizer}
+                onChangeTitleCard={handleChangeTitleCard}
+                onChangeTitleCardText={handleChangeTitleCardText}
+                onFillTitleFromSongInfo={handleFillTitleFromSongInfo}
+                onMatchTitleToLyricsStyle={handleMatchTitleToLyricsStyle}
+                onResetTitleCard={handleResetTitleCard}
                 onResetStyleAndVisualizer={handleResetStyleAndVisualizer}
               />
             )}
