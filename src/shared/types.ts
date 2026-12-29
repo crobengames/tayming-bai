@@ -23,7 +23,39 @@ export type BackgroundEffect =
 export type BackgroundMirrorMode = "flip-h" | "flip-v" | "split-lr" | "quad";
 export type TextAlign = "left" | "center" | "right";
 export type AlignmentSpeed = "fast" | "balanced" | "accurate";
-export type VisualizerStyle = "bars" | "wave" | "line";
+export type VisualizerStyle =
+  | "bars"
+  | "wave"
+  | "line"
+  | "ribbon"
+  | "oscilloscope"
+  | "mirror-bars"
+  | "spectrum-area"
+  | "led-bars"
+  | "radial";
+
+export const VISUALIZER_STYLE_OPTIONS: ReadonlyArray<{
+  id: VisualizerStyle;
+  label: string;
+  description: string;
+}> = [
+  { id: "bars", label: "Bars", description: "Classic 48-band vertical frequency bars" },
+  { id: "wave", label: "Wave", description: "Discrete mirrored waveform columns" },
+  { id: "line", label: "Smooth Line", description: "Thick flowing audio curve" },
+  { id: "ribbon", label: "Wave Ribbon", description: "Filled symmetric ribbon with bright edges" },
+  { id: "oscilloscope", label: "Oscilloscope", description: "Raw high-frequency spiky audio trace" },
+  { id: "mirror-bars", label: "Mirror Bars", description: "Symmetric mirrored frequency bars" },
+  { id: "spectrum-area", label: "Spectrum", description: "Smooth filled mountain frequency curve" },
+  { id: "led-bars", label: "LED Bars", description: "Segmented retro bars with falling peak caps" },
+  { id: "radial", label: "Radial Ring", description: "Circular spectrum bars around a ring" },
+] as const;
+
+const VALID_VISUALIZER_STYLES = new Set<VisualizerStyle>(
+  VISUALIZER_STYLE_OPTIONS.map((opt) => opt.id)
+);
+
+export const VISUALIZER_MIN_HEIGHT_PCT = 0.04;
+export const VISUALIZER_MAX_HEIGHT_PCT = 0.85;
 export type GradientDirection = "horizontal" | "vertical";
 export type ExportFadeMode = "audio" | "audio-video";
 export type OverlayLayerId = "logo" | "visualizer" | "lyrics" | "titleCard" | "endCard";
@@ -199,7 +231,7 @@ export interface VisualizerConfig {
   x: number; // normalized 0..1 (center anchor)
   y: number; // normalized 0..1 (center anchor)
   widthPct: number; // 0.2..1 fraction of video width
-  heightPct: number; // 0.05..0.35 fraction of video height
+  heightPct: number; // 0.05..0.85 fraction of video height
   color: string; // solid color
   colorMode: "solid" | "gradient";
   gradientColors: string[]; // 2..8 hex colors
@@ -800,8 +832,8 @@ export function normalizeVisualizerConfig(
 ): VisualizerConfig {
   const src = raw ?? {};
   const style: VisualizerStyle =
-    src.style === "wave" || src.style === "line" || src.style === "bars"
-      ? src.style
+    typeof src.style === "string" && VALID_VISUALIZER_STYLES.has(src.style as VisualizerStyle)
+      ? (src.style as VisualizerStyle)
       : DEFAULT_VISUALIZER_CONFIG.style;
   return {
     ...DEFAULT_VISUALIZER_CONFIG,
@@ -818,8 +850,8 @@ export function normalizeVisualizerConfig(
     ),
     heightPct: clampNumber(
       src.heightPct ?? DEFAULT_VISUALIZER_CONFIG.heightPct,
-      0.04,
-      0.5,
+      VISUALIZER_MIN_HEIGHT_PCT,
+      VISUALIZER_MAX_HEIGHT_PCT,
       DEFAULT_VISUALIZER_CONFIG.heightPct
     ),
     color: normalizeHexColor(src.color, DEFAULT_VISUALIZER_CONFIG.color),

@@ -188,7 +188,7 @@ export function computeVisualizerPositionPresets(params: {
   ];
 
   if (params.aspectRatio === "9:16") {
-    const halfH = clampNumber(params.heightPct, 0.04, 0.4, 0.12) / 2;
+    const halfH = clampNumber(params.heightPct, 0.04, 0.85, 0.12) / 2;
     const safeTopY = Number(
       Math.min(0.5, Math.max(VERTICAL_SAFE_TOP, VERTICAL_SAFE_TOP + halfH + VERTICAL_SAFE_PAD)).toFixed(4)
     );
