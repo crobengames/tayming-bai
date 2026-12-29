@@ -4,14 +4,9 @@ import {
   computeVignetteAlpha,
   normalizeBackgroundConfig,
   parseHexRgb,
+  toFfmpegHexColor,
   type BackgroundConfig,
 } from "../../src/shared/types.js";
-
-function toFfmpegHexColor(hex: string): string {
-  const cleaned = (hex || "#000000").trim().replace(/^#/, "");
-  const valid = /^[0-9a-fA-F]{6}$/.test(cleaned) ? cleaned : "000000";
-  return `0x${valid.toUpperCase()}`;
-}
 
 /**
  * Generates a binary P5 grayscale PGM radial vignette alpha mask (1 byte/pixel)

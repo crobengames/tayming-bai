@@ -6,6 +6,7 @@ import {
 } from "./backgroundConfig.js";
 
 export type {
+  AspectRatioMetrics,
   BackgroundEffect,
   BackgroundMirrorMode,
   BackgroundOverlayMode,
@@ -37,11 +38,13 @@ export {
   computeRotatedBackdropSize,
   computeVignetteAlpha,
   computeVisualizerPositionPresets,
+  getAspectRatioMetrics,
   normalizeBackgroundConfig,
   normalizeHexColor,
   normalizeLogoConfig,
   parseHexRgb,
   stepBackgroundRotation,
+  toFfmpegHexColor,
 } from "./backgroundConfig.js";
 
 export type AspectRatio = "16:9" | "9:16";
@@ -53,10 +56,8 @@ export type TextAlign = "left" | "center" | "right";
 export type AlignmentSpeed = "fast" | "balanced" | "accurate";
 export type VisualizerStyle = "bars" | "wave" | "line";
 export type GradientDirection = "horizontal" | "vertical";
-export type VisualizerGradientDirection = GradientDirection;
 
 export const MAX_GRADIENT_COLORS = 8;
-export const MAX_VISUALIZER_GRADIENT_COLORS = MAX_GRADIENT_COLORS;
 
 export const FALLBACK_MODEL_CHAIN = [
   "gemini-helium",
@@ -181,7 +182,7 @@ export interface VisualizerConfig {
   color: string; // solid color
   colorMode: "solid" | "gradient";
   gradientColors: string[]; // 2..8 hex colors
-  gradientDirection: VisualizerGradientDirection;
+  gradientDirection: GradientDirection;
   opacity: number; // 0.1..1
 }
 
@@ -390,6 +391,92 @@ export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
   title: "tayming-bai-video",
   year: getCurrentYearString(),
 };
+
+export function normalizeLyricsStyleConfig(
+  raw?: Partial<LyricsStyleConfig> | null
+): LyricsStyleConfig {
+  const src = raw ?? {};
+  const transitionMs =
+    typeof src.transitionMs === "number"
+      ? src.transitionMs
+      : typeof src.fadeMs === "number"
+        ? src.fadeMs
+        : DEFAULT_LYRICS_STYLE.transitionMs;
+
+  return {
+    ...DEFAULT_LYRICS_STYLE,
+    ...src,
+    textColorMode: src.textColorMode === "gradient" ? "gradient" : "solid",
+    textGradientColors:
+      Array.isArray(src.textGradientColors) && src.textGradientColors.length >= 2
+        ? src.textGradientColors
+        : DEFAULT_LYRICS_STYLE.textGradientColors,
+    textGradientDirection: src.textGradientDirection === "vertical" ? "vertical" : "horizontal",
+    shadowColor:
+      typeof src.shadowColor === "string" && src.shadowColor.trim()
+        ? src.shadowColor
+        : DEFAULT_LYRICS_STYLE.shadowColor,
+    shadowDepth:
+      typeof src.shadowDepth === "number" ? src.shadowDepth : DEFAULT_LYRICS_STYLE.shadowDepth,
+    transitionEffect: src.transitionEffect || DEFAULT_LYRICS_STYLE.transitionEffect,
+    transitionMs,
+    fadeMs: transitionMs,
+    inactiveOpacity:
+      typeof src.inactiveOpacity === "number"
+        ? src.inactiveOpacity
+        : DEFAULT_LYRICS_STYLE.inactiveOpacity,
+  };
+}
+
+export function normalizeVisualizerConfig(
+  raw?: Partial<VisualizerConfig> | null
+): VisualizerConfig {
+  const src = raw ?? {};
+  return {
+    ...DEFAULT_VISUALIZER_CONFIG,
+    ...src,
+    colorMode: src.colorMode === "solid" ? "solid" : "gradient",
+    gradientColors:
+      Array.isArray(src.gradientColors) && src.gradientColors.length >= 2
+        ? src.gradientColors
+        : DEFAULT_VISUALIZER_CONFIG.gradientColors,
+    gradientDirection: src.gradientDirection === "vertical" ? "vertical" : "horizontal",
+  };
+}
+
+export function normalizeExportConfig(raw?: Partial<ExportConfig> | null): ExportConfig {
+  const src = raw ?? {};
+  const outputName = src.outputName || DEFAULT_EXPORT_CONFIG.outputName;
+  const hasYearField = typeof src.year === "string";
+  const defaultTitle = stripMp4Extension(outputName);
+  const aspectRatio: AspectRatio = src.aspectRatio === "9:16" ? "9:16" : "16:9";
+  const resolution: VideoResolution = src.resolution === "720p" ? "720p" : "1080p";
+
+  return {
+    ...DEFAULT_EXPORT_CONFIG,
+    ...src,
+    resolution,
+    aspectRatio,
+    outputName,
+    artist: typeof src.artist === "string" ? src.artist : "",
+    title:
+      hasYearField && typeof src.title === "string"
+        ? src.title
+        : typeof src.title === "string" && src.title.trim()
+          ? src.title
+          : defaultTitle,
+    year: hasYearField ? src.year : getCurrentYearString(),
+    trimStartSec:
+      typeof src.trimStartSec === "number" && Number.isFinite(src.trimStartSec)
+        ? Math.max(0, src.trimStartSec)
+        : undefined,
+    trimEndSec:
+      typeof src.trimEndSec === "number" && Number.isFinite(src.trimEndSec)
+        ? Math.max(0, src.trimEndSec)
+        : undefined,
+    trimFadeEdges: Boolean(src.trimFadeEdges),
+  };
+}
 
 export interface AppServerConfig {
   hasEnvApiKey: boolean;

@@ -114,6 +114,37 @@ export function parseHexRgb(hex: string | undefined, fallback = "#000000"): [num
   ];
 }
 
+export function toFfmpegHexColor(hex: string | undefined, fallback = "#000000"): string {
+  return `0x${normalizeHexColor(hex, fallback).slice(1).toUpperCase()}`;
+}
+
+export interface AspectRatioMetrics {
+  numericAspect: number;
+  cssAspectRatio: string;
+  refWidth: number;
+  refHeight: number;
+  isVertical: boolean;
+}
+
+export function getAspectRatioMetrics(aspectRatio: AspectRatio): AspectRatioMetrics {
+  if (aspectRatio === "9:16") {
+    return {
+      numericAspect: 9 / 16,
+      cssAspectRatio: "9 / 16",
+      refWidth: 1080,
+      refHeight: 1920,
+      isVertical: true,
+    };
+  }
+  return {
+    numericAspect: 16 / 9,
+    cssAspectRatio: "16 / 9",
+    refWidth: 1920,
+    refHeight: 1080,
+    isVertical: false,
+  };
+}
+
 export const DEFAULT_BACKGROUND_EXTRAS = {
   overlayMode: "none" as BackgroundOverlayMode,
   overlayColor: "#000000",
@@ -308,16 +339,16 @@ export function computeLogoCornerPresets(params: {
   logoHeight?: number;
 }): LogoCornerPreset[] {
   const widthPct = clampNumber(params.widthPct, 0.04, 0.5, 0.12);
-  const videoAspect = params.aspectRatio === "9:16" ? 9 / 16 : 16 / 9;
+  const { numericAspect: videoAspect, isVertical } = getAspectRatioMetrics(params.aspectRatio);
   const logoAspect =
     params.logoWidth && params.logoHeight && params.logoWidth > 0 && params.logoHeight > 0
       ? params.logoHeight / params.logoWidth
       : 1;
 
-  // Uniform physical edge margin (~9.6px on 1080p regardless of 16:9 or 9:16)
+  // Uniform physical edge margin (~9.6px on 1080p regardless of aspect ratio)
   const shortEdgeMargin = 0.005 * (16 / 9);
-  const marginX = params.aspectRatio === "9:16" ? shortEdgeMargin : shortEdgeMargin / videoAspect;
-  const marginY = params.aspectRatio === "9:16" ? shortEdgeMargin * videoAspect : shortEdgeMargin;
+  const marginX = videoAspect < 1 ? shortEdgeMargin : shortEdgeMargin / videoAspect;
+  const marginY = videoAspect < 1 ? shortEdgeMargin * videoAspect : shortEdgeMargin;
 
   const halfW = widthPct / 2;
   const halfH = (widthPct * videoAspect * logoAspect) / 2;
@@ -335,7 +366,7 @@ export function computeLogoCornerPresets(params: {
     { id: "bottom-right", label: "Bot R", x: xRight, y: yBottom },
   ];
 
-  if (params.aspectRatio === "9:16") {
+  if (isVertical) {
     const safeTopY = Number(
       Math.min(0.5, Math.max(VERTICAL_SAFE_TOP, VERTICAL_SAFE_TOP + halfH + marginY)).toFixed(4)
     );

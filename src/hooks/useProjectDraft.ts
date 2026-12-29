@@ -6,10 +6,11 @@ import {
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
-  getCurrentYearString,
   normalizeBackgroundConfig,
+  normalizeExportConfig,
   normalizeLogoConfig,
-  stripMp4Extension,
+  normalizeLyricsStyleConfig,
+  normalizeVisualizerConfig,
   type AlignmentSpeed,
   type BackgroundConfig,
   type ExportConfig,
@@ -65,7 +66,6 @@ export function loadInitialDraft(): ProjectDraft {
     const raw = localStorage.getItem(DRAFT_KEY);
     if (!raw) return DEFAULT_DRAFT;
     const parsed = JSON.parse(raw) as Partial<ProjectDraft>;
-    const legacyFade = parsed.style?.fadeMs;
     const parsedBg = parsed.background;
     const parsedLogo = parsed.logo;
     return {
@@ -92,69 +92,9 @@ export function loadInitialDraft(): ProjectDraft {
           enabled: Boolean(normalized.enabled && normalized.assetId),
         };
       })(),
-      style: {
-        ...DEFAULT_LYRICS_STYLE,
-        ...(parsed.style ?? {}),
-        textColorMode: parsed.style?.textColorMode === "gradient" ? "gradient" : "solid",
-        textGradientColors:
-          Array.isArray(parsed.style?.textGradientColors) &&
-          parsed.style.textGradientColors.length >= 2
-            ? parsed.style.textGradientColors
-            : DEFAULT_LYRICS_STYLE.textGradientColors,
-        textGradientDirection:
-          parsed.style?.textGradientDirection === "vertical" ? "vertical" : "horizontal",
-        shadowColor:
-          typeof parsed.style?.shadowColor === "string" && parsed.style.shadowColor.trim()
-            ? parsed.style.shadowColor
-            : DEFAULT_LYRICS_STYLE.shadowColor,
-        shadowDepth:
-          typeof parsed.style?.shadowDepth === "number"
-            ? parsed.style.shadowDepth
-            : DEFAULT_LYRICS_STYLE.shadowDepth,
-        transitionEffect: parsed.style?.transitionEffect || "fade",
-        transitionMs:
-          typeof parsed.style?.transitionMs === "number"
-            ? parsed.style.transitionMs
-            : typeof legacyFade === "number"
-              ? legacyFade
-              : DEFAULT_LYRICS_STYLE.transitionMs,
-        inactiveOpacity:
-          typeof parsed.style?.inactiveOpacity === "number"
-            ? parsed.style.inactiveOpacity
-            : DEFAULT_LYRICS_STYLE.inactiveOpacity,
-      },
-      visualizer: {
-        ...DEFAULT_VISUALIZER_CONFIG,
-        ...(parsed.visualizer ?? {}),
-      },
-      exportConfig: (() => {
-        const rawExport: Partial<ExportConfig> = parsed.exportConfig ?? {};
-        const outputName = rawExport.outputName || DEFAULT_EXPORT_CONFIG.outputName;
-        const hasYearField = typeof rawExport.year === "string";
-        const defaultTitle = stripMp4Extension(outputName);
-        return {
-          ...DEFAULT_EXPORT_CONFIG,
-          ...rawExport,
-          outputName,
-          artist: typeof rawExport.artist === "string" ? rawExport.artist : "",
-          title:
-            hasYearField && typeof rawExport.title === "string"
-              ? rawExport.title
-              : typeof rawExport.title === "string" && rawExport.title.trim()
-                ? rawExport.title
-                : defaultTitle,
-          year: hasYearField ? rawExport.year : getCurrentYearString(),
-          trimStartSec:
-            typeof rawExport.trimStartSec === "number" && Number.isFinite(rawExport.trimStartSec)
-              ? Math.max(0, rawExport.trimStartSec)
-              : undefined,
-          trimEndSec:
-            typeof rawExport.trimEndSec === "number" && Number.isFinite(rawExport.trimEndSec)
-              ? Math.max(0, rawExport.trimEndSec)
-              : undefined,
-          trimFadeEdges: Boolean(rawExport.trimFadeEdges),
-        };
-      })(),
+      style: normalizeLyricsStyleConfig(parsed.style),
+      visualizer: normalizeVisualizerConfig(parsed.visualizer),
+      exportConfig: normalizeExportConfig(parsed.exportConfig),
       audioAssetId:
         typeof parsed.audioAssetId === "string" && parsed.audioAssetId.trim()
           ? parsed.audioAssetId

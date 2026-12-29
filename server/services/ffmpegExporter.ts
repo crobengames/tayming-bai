@@ -8,16 +8,18 @@ import {
   getCurrentYearString,
   LOGO_POS_MAX,
   LOGO_POS_MIN,
-  MAX_VISUALIZER_GRADIENT_COLORS,
+  MAX_GRADIENT_COLORS,
   normalizeBackgroundConfig,
+  parseHexRgb,
   stripMp4Extension,
+  toFfmpegHexColor,
   type BackgroundConfig,
   type ExportConfig,
+  type GradientDirection,
   type LogoConfig,
   type LyricCue,
   type LyricsStyleConfig,
   type VisualizerConfig,
-  type VisualizerGradientDirection,
 } from "../../src/shared/types.js";
 import { getOutputDimensions, resolveExportTrimRange } from "../../src/shared/subtitles.js";
 import {
@@ -67,31 +69,6 @@ export function getExportJob(id: string): ExportJob | undefined {
   return jobs.get(id);
 }
 
-function sanitizeHexColor(hex: string): string {
-  const cleaned = (hex || "#000000").trim().replace(/^#/, "");
-  const valid = /^[0-9a-fA-F]{6}$/.test(cleaned) ? cleaned : "000000";
-  return `0x${valid.toUpperCase()}`;
-}
-
-function parseHexRgb(hex: string): [number, number, number] {
-  const cleaned = (hex || "#ffffff").trim().replace(/^#/, "");
-  const full =
-    cleaned.length === 3
-      ? cleaned
-          .split("")
-          .map((c) => c + c)
-          .join("")
-      : cleaned.padEnd(6, "0").slice(0, 6);
-  const r = Number.parseInt(full.slice(0, 2), 16);
-  const g = Number.parseInt(full.slice(2, 4), 16);
-  const b = Number.parseInt(full.slice(4, 6), 16);
-  return [
-    Number.isFinite(r) ? r : 255,
-    Number.isFinite(g) ? g : 255,
-    Number.isFinite(b) ? b : 255,
-  ];
-}
-
 function interpolateStops(stops: Array<[number, number, number]>, t: number): [number, number, number] {
   if (stops.length === 0) return [255, 255, 255];
   if (stops.length === 1) return stops[0];
@@ -117,16 +94,16 @@ export function generateGradientPpmBuffer(
   width: number,
   height: number,
   colors: string[],
-  direction: VisualizerGradientDirection = "horizontal",
+  direction: GradientDirection = "horizontal",
   span?: { start: number; end: number }
 ): Buffer {
   const safeW = Math.max(2, Math.round(width));
   const safeH = Math.max(2, Math.round(height));
   const capped = (colors.length > 0 ? colors : ["#3771c8", "#00aa00", "#ff6600"]).slice(
     0,
-    MAX_VISUALIZER_GRADIENT_COLORS
+    MAX_GRADIENT_COLORS
   );
-  const stops = capped.map(parseHexRgb);
+  const stops = capped.map((col) => parseHexRgb(col, "#ffffff"));
 
   const header = Buffer.from(`P6\n${safeW} ${safeH}\n255\n`, "ascii");
   const pixels = Buffer.allocUnsafe(safeW * safeH * 3);
@@ -516,7 +493,7 @@ export function buildFfmpegArgs(params: {
         `[${vizGradInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[vizfill]`
       );
     } else {
-      const vizHex = sanitizeHexColor(visualizer.color);
+      const vizHex = toFfmpegHexColor(visualizer.color);
       filters.push(`color=c=${vizHex}:s=${vw}x${vh}:r=${fps}:d=${safeDuration.toFixed(3)},format=rgba[vizfill]`);
     }
 

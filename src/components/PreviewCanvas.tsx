@@ -8,6 +8,8 @@ import {
   computeLogoCornerPresets,
   computeLyricsPositionPresets,
   computeVisualizerPositionPresets,
+  getAspectRatioMetrics,
+  parseHexRgb,
   type AspectRatio,
   type BackgroundConfig,
   type LogoConfig,
@@ -72,17 +74,7 @@ interface PreviewCanvasProps {
 type DragTarget = "logo" | "lyrics" | "visualizer" | null;
 
 function hexToRgba(hex: string, alpha: number): string {
-  const cleaned = hex.trim().replace(/^#/, "");
-  const full =
-    cleaned.length === 3
-      ? cleaned
-          .split("")
-          .map((c) => c + c)
-          .join("")
-      : cleaned.padEnd(6, "0").slice(0, 6);
-  const r = Number.parseInt(full.slice(0, 2), 16) || 0;
-  const g = Number.parseInt(full.slice(2, 4), 16) || 0;
-  const b = Number.parseInt(full.slice(4, 6), 16) || 0;
+  const [r, g, b] = parseHexRgb(hex, "#000000");
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
@@ -327,8 +319,7 @@ export function PreviewCanvas({
     [cues, offsetMs, duration]
   );
 
-  const refWidth = aspectRatio === "9:16" ? 1080 : 1920;
-  const refHeight = aspectRatio === "9:16" ? 1920 : 1080;
+  const { refWidth, refHeight } = getAspectRatioMetrics(aspectRatio);
   const maxCharsPerLine = useMemo(
     () =>
       computeMaxCharsPerLine({

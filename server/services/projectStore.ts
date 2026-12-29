@@ -13,7 +13,6 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type {
-  ExportConfig,
   LoadedProjectResponse,
   ProjectData,
   ProjectSummary,
@@ -21,14 +20,12 @@ import type {
   SaveProjectPayload,
 } from "../../src/shared/types.js";
 import {
-  DEFAULT_EXPORT_CONFIG,
   DEFAULT_LANGUAGE_CODE,
-  DEFAULT_LYRICS_STYLE,
-  DEFAULT_VISUALIZER_CONFIG,
-  getCurrentYearString,
   normalizeBackgroundConfig,
+  normalizeExportConfig,
   normalizeLogoConfig,
-  stripMp4Extension,
+  normalizeLyricsStyleConfig,
+  normalizeVisualizerConfig,
 } from "../../src/shared/types.js";
 import {
   getAsset,
@@ -160,38 +157,9 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
       const { assetId: _logoId, ...normalizedLogo } = normalizeLogoConfig(raw.logo);
       return normalizedLogo;
     })(),
-    style: {
-      ...DEFAULT_LYRICS_STYLE,
-      ...(raw.style ?? {}),
-      textColorMode: raw.style?.textColorMode === "gradient" ? "gradient" : "solid",
-      textGradientColors:
-        Array.isArray(raw.style?.textGradientColors) && raw.style.textGradientColors.length >= 2
-          ? raw.style.textGradientColors
-          : DEFAULT_LYRICS_STYLE.textGradientColors,
-      textGradientDirection:
-        raw.style?.textGradientDirection === "vertical" ? "vertical" : "horizontal",
-      shadowColor:
-        typeof raw.style?.shadowColor === "string" && raw.style.shadowColor.trim()
-          ? raw.style.shadowColor
-          : DEFAULT_LYRICS_STYLE.shadowColor,
-    },
-    visualizer: { ...DEFAULT_VISUALIZER_CONFIG, ...(raw.visualizer ?? {}) },
-    exportConfig: (() => {
-      const rawExport: Partial<ExportConfig> = raw.exportConfig ?? {};
-      const outputName = rawExport.outputName || DEFAULT_EXPORT_CONFIG.outputName;
-      return {
-        ...DEFAULT_EXPORT_CONFIG,
-        ...rawExport,
-        outputName,
-        artist: typeof rawExport.artist === "string" ? rawExport.artist : "",
-        title:
-          typeof rawExport.title === "string"
-            ? rawExport.title
-            : stripMp4Extension(outputName),
-        year:
-          typeof rawExport.year === "string" ? rawExport.year : getCurrentYearString(),
-      };
-    })(),
+    style: normalizeLyricsStyleConfig(raw.style),
+    visualizer: normalizeVisualizerConfig(raw.visualizer),
+    exportConfig: normalizeExportConfig(raw.exportConfig),
     media: raw.media ?? {},
   };
 }
