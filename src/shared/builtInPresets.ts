@@ -2,12 +2,14 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
+  normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
   normalizeTitleCardConfig,
   normalizeVisualizerConfig,
   type AspectRatio,
   type BackgroundConfig,
+  type EndCardConfig,
   type LogoConfig,
   type LyricsStyleConfig,
   type OverlayLayerId,
@@ -36,6 +38,7 @@ function makeSavedView(params: {
   style?: Partial<LyricsStyleConfig>;
   visualizer?: Partial<VisualizerConfig>;
   titleCard?: Partial<TitleCardConfig>;
+  endCard?: Partial<EndCardConfig>;
   layerOrder?: OverlayLayerId[];
 }): SavedPresetView {
   const { imageAssetId: _bgId, ...background } = normalizeBackgroundConfig({
@@ -53,6 +56,7 @@ function makeSavedView(params: {
     style: normalizeLyricsStyleConfig(params.style),
     visualizer: normalizeVisualizerConfig(params.visualizer),
     titleCard: normalizeTitleCardConfig(params.titleCard),
+    endCard: normalizeEndCardConfig(params.endCard),
     layerOrder: normalizeLayerOrder(params.layerOrder ?? DEFAULT_LAYER_ORDER),
   };
 }

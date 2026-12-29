@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_END_CARD_CONFIG,
   DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
@@ -366,22 +367,37 @@ describe("presets shared module", () => {
     expect(next.views["16:9"].visualizer.style).toBe("wave");
   });
 
-  it("applies Title Card styling and layerOrder when enabled in preset while honoring applyTitleCard toggle", () => {
+  it("applies Title Card, End Card styling + reusable End Card text, and layerOrder while honoring toggles", () => {
     const loaded = makeCustomLoadedPreset();
+    loaded.preset.endCardText = { title: "Thanks for watching!", subtext: "@MyChannel" };
     loaded.preset.views["16:9"].titleCard = {
       ...DEFAULT_TITLE_CARD_CONFIG,
       enabled: true,
       transitionEffect: "zoom",
       titleFontSizePx: 76,
     };
-    loaded.preset.views["16:9"].layerOrder = ["visualizer", "lyrics", "titleCard", "logo"];
+    loaded.preset.views["16:9"].endCard = {
+      ...DEFAULT_END_CARD_CONFIG,
+      enabled: true,
+      transitionEffect: "slide-up",
+      manualDurationSec: 5,
+    };
+    loaded.preset.views["16:9"].layerOrder = [
+      "visualizer",
+      "lyrics",
+      "titleCard",
+      "endCard",
+      "logo",
+    ];
 
     const summary = buildPresetSummary(loaded.preset, null);
     expect(summary.titleCardEnabled).toBe(false); // active ratio is 9:16 where titleCard is default off
+    expect(summary.endCardEnabled).toBe(false);
 
     const current = {
       exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "16:9" as const },
       views: createInitialAspectViewsSnapshot(),
+      endCardText: { title: "Existing Outro", subtext: "" },
     };
 
     const applied = applyPresetToState(current, loaded, {
@@ -391,14 +407,25 @@ describe("presets shared module", () => {
     expect(applied.views["16:9"].titleCard.enabled).toBe(true);
     expect(applied.views["16:9"].titleCard.transitionEffect).toBe("zoom");
     expect(applied.views["16:9"].titleCard.titleFontSizePx).toBe(76);
-    expect(applied.views["16:9"].layerOrder).toEqual(["visualizer", "lyrics", "titleCard", "logo"]);
+    expect(applied.views["16:9"].endCard.enabled).toBe(true);
+    expect(applied.views["16:9"].endCard.transitionEffect).toBe("slide-up");
+    expect(applied.endCardText).toEqual({ title: "Thanks for watching!", subtext: "@MyChannel" });
+    expect(applied.views["16:9"].layerOrder).toEqual([
+      "visualizer",
+      "lyrics",
+      "titleCard",
+      "endCard",
+      "logo",
+    ]);
 
-    const skippedTitle = applyPresetToState(current, loaded, {
+    const skippedCards = applyPresetToState(current, loaded, {
       ...DEFAULT_PRESET_APPLY_OPTIONS,
       scope: "current",
       applyTitleCard: false,
+      applyEndCard: false,
     });
-    expect(skippedTitle.views["16:9"].titleCard.enabled).toBe(false);
-    expect(skippedTitle.views["16:9"].titleCard.transitionEffect).toBe("fade");
+    expect(skippedCards.views["16:9"].titleCard.enabled).toBe(false);
+    expect(skippedCards.views["16:9"].endCard.enabled).toBe(false);
+    expect(skippedCards.endCardText).toEqual({ title: "Existing Outro", subtext: "" });
   });
 });

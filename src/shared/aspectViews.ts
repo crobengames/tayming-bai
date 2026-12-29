@@ -1,5 +1,6 @@
 import {
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_END_CARD_CONFIG,
   DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
@@ -8,6 +9,7 @@ import {
   stripMp4Extension,
   type AspectRatio,
   type BackgroundConfig,
+  type EndCardConfig,
   type LogoConfig,
   type LyricsStyleConfig,
   type MediaAsset,
@@ -40,6 +42,7 @@ export interface AspectViewBase {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   titleCard: TitleCardConfig;
+  endCard: EndCardConfig;
   layerOrder: OverlayLayerId[];
 }
 
@@ -69,6 +72,10 @@ export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "c
       ...view.titleCard,
       titleGradientColors: [...view.titleCard.titleGradientColors],
     },
+    endCard: {
+      ...view.endCard,
+      titleGradientColors: [...view.endCard.titleGradientColors],
+    },
     layerOrder: [...view.layerOrder],
   };
 }
@@ -89,6 +96,10 @@ export function createDefaultAspectViewBase(customized = false): AspectViewBase 
     titleCard: {
       ...DEFAULT_TITLE_CARD_CONFIG,
       titleGradientColors: [...DEFAULT_TITLE_CARD_CONFIG.titleGradientColors],
+    },
+    endCard: {
+      ...DEFAULT_END_CARD_CONFIG,
+      titleGradientColors: [...DEFAULT_END_CARD_CONFIG.titleGradientColors],
     },
     layerOrder: [...DEFAULT_LAYER_ORDER],
   };

@@ -4,7 +4,14 @@ import {
   computeMaxCharsPerLine,
   wrapLyricText,
 } from "./lyricLayout.js";
-import type { LyricCue, TitleCardConfig, TitleCardText } from "./types.js";
+import type {
+  CardVisualStyleConfig,
+  EndCardConfig,
+  LyricCue,
+  TitleCardConfig,
+  TitleCardText,
+  TitleCardTransition,
+} from "./types.js";
 
 /** Breathing room between Title Card finishing its exit and the first lyric appearing. */
 export const TITLE_CARD_LEAD_GAP_SEC = 0.35;
@@ -18,19 +25,30 @@ export const TITLE_CARD_SLIDE_OFFSET_MULT = 0.8;
 /** Scale factor at start/end of Zoom transition, shared by Preview CSS & ASS export. */
 export const TITLE_CARD_ZOOM_MIN_SCALE = 0.86;
 
-export interface ResolvedTitleCardTiming {
+export interface ResolvedCardTimingBase {
   shouldRender: boolean;
   hasContent: boolean;
   skipped: boolean;
-  skipReason?: "intro-too-short";
-  availableIntroSec: number | null;
-  firstCueRelSec: number | null;
   startSec: number;
   endSec: number;
   durationSec: number;
   enterSec: number;
   exitSec: number;
   overlapsLyrics: boolean;
+  /** When true, keeps card visible at exact endSec (e.g., End Card holding on final frame). */
+  holdAtEndBoundary?: boolean;
+}
+
+export interface ResolvedTitleCardTiming extends ResolvedCardTimingBase {
+  skipReason?: "intro-too-short";
+  availableIntroSec: number | null;
+  firstCueRelSec: number | null;
+}
+
+export interface ResolvedEndCardTiming extends ResolvedCardTimingBase {
+  skipReason?: "outro-too-short";
+  availableOutroSec: number | null;
+  lastCueRelEndSec: number | null;
 }
 
 export interface EvaluatedTitleCardFrame {
@@ -170,12 +188,113 @@ export function resolveTitleCardTiming(params: {
 }
 
 /**
- * Evaluates instantaneous Title Card opacity, Y translation, and scale at a given playback time.
- * Uses linear ramp matching libass `\move`, `\fad`, and `\t` for 1:1 preview/export parity.
+ * Resolves exact End Card start/end window, transition durations, skip state, and
+ * lyrics overlap warnings identically for both PreviewCanvas and FFmpeg/ASS export.
+ */
+export function resolveEndCardTiming(params: {
+  config: EndCardConfig;
+  text: TitleCardText;
+  shiftedCues: readonly LyricCue[];
+  clipStartSec: number;
+  clipDurationSec: number;
+  lyricsEnabled: boolean;
+}): ResolvedEndCardTiming {
+  const { config, text, shiftedCues, clipStartSec, clipDurationSec, lyricsEnabled } = params;
+
+  const safeStart = Math.max(0, Number.isFinite(clipStartSec) ? clipStartSec : 0);
+  const safeClipDur =
+    Number.isFinite(clipDurationSec) && clipDurationSec > 0
+      ? round3(clipDurationSec)
+      : Math.max(TITLE_CARD_FALLBACK_DURATION_SEC, config.manualDurationSec, config.minDurationSec);
+  const clipEnd = safeStart + safeClipDur;
+
+  const hasContent = Boolean(text.title.trim() || text.subtext.trim());
+
+  let lastCueRelEndSec: number | null = null;
+  if (lyricsEnabled) {
+    for (const cue of shiftedCues) {
+      if (cue.endSec <= safeStart + 0.05 || cue.startSec >= clipEnd - 0.05) continue;
+      const relEnd = round3(Math.min(safeClipDur, Math.max(0, cue.endSec - safeStart)));
+      if (lastCueRelEndSec === null || relEnd > lastCueRelEndSec) {
+        lastCueRelEndSec = relEnd;
+      }
+    }
+  }
+
+  const availableOutroSec =
+    lastCueRelEndSec !== null
+      ? round3(Math.max(0, safeClipDur - lastCueRelEndSec - TITLE_CARD_LEAD_GAP_SEC))
+      : null;
+
+  let skipped = false;
+  let skipReason: "outro-too-short" | undefined;
+  let startRelSec = safeClipDur;
+  let durationSec = 0;
+  let overlapsLyrics = false;
+
+  if (config.behavior === "manual") {
+    durationSec = round3(Math.min(safeClipDur, Math.max(0.5, config.manualDurationSec)));
+    startRelSec = round3(Math.max(0, safeClipDur - durationSec));
+    overlapsLyrics = lastCueRelEndSec !== null && startRelSec < lastCueRelEndSec + 0.05;
+  } else {
+    // behavior === "auto" ("After Lyrics")
+    if (lastCueRelEndSec === null) {
+      durationSec = round3(
+        Math.min(safeClipDur, Math.max(config.minDurationSec, TITLE_CARD_FALLBACK_DURATION_SEC))
+      );
+      startRelSec = round3(Math.max(0, safeClipDur - durationSec));
+    } else if (availableOutroSec !== null && availableOutroSec < config.minDurationSec) {
+      if (config.skipIfOutroTooShort) {
+        skipped = true;
+        skipReason = "outro-too-short";
+        durationSec = 0;
+        startRelSec = safeClipDur;
+      } else {
+        durationSec = round3(Math.min(safeClipDur, Math.max(0.5, config.minDurationSec)));
+        startRelSec = round3(Math.max(0, safeClipDur - durationSec));
+        overlapsLyrics = startRelSec < lastCueRelEndSec + 0.05;
+      }
+    } else {
+      startRelSec = round3(Math.min(safeClipDur, lastCueRelEndSec + TITLE_CARD_LEAD_GAP_SEC));
+      durationSec = round3(Math.max(0, safeClipDur - startRelSec));
+    }
+  }
+
+  const transSec =
+    config.transitionEffect === "none" ? 0 : Math.max(0, config.transitionMs) / 1000;
+  const enterSec =
+    durationSec > 0
+      ? round3(Math.min(transSec, durationSec * (config.animateOut ? 0.45 : 0.85)))
+      : 0;
+  const exitSec =
+    config.animateOut && durationSec > 0 ? round3(Math.min(transSec, durationSec * 0.45)) : 0;
+
+  const shouldRender = Boolean(config.enabled && hasContent && !skipped && durationSec >= 0.05);
+
+  return {
+    shouldRender,
+    hasContent,
+    skipped,
+    skipReason,
+    availableOutroSec,
+    lastCueRelEndSec,
+    startSec: round3(safeStart + startRelSec),
+    endSec: round3(safeStart + startRelSec + durationSec),
+    durationSec,
+    enterSec,
+    exitSec,
+    overlapsLyrics,
+    holdAtEndBoundary: !config.animateOut,
+  };
+}
+
+/**
+ * Evaluates instantaneous card opacity, Y translation, and scale at a given playback time.
+ * Shared identically by Title Card and End Card for 1:1 preview/export parity.
  */
 export function evaluateTitleCardAtTime(params: {
-  timing: ResolvedTitleCardTiming;
-  config: TitleCardConfig;
+  timing: ResolvedCardTimingBase;
+  config: { transitionEffect: TitleCardTransition };
   playbackSec: number;
   titleFontSizePx: number;
 }): EvaluatedTitleCardFrame {
@@ -183,7 +302,10 @@ export function evaluateTitleCardAtTime(params: {
   if (!timing.shouldRender) {
     return { visible: false, opacity: 0, translateYPx: 0, scale: 1 };
   }
-  if (playbackSec < timing.startSec - 0.001 || playbackSec >= timing.endSec) {
+  const pastEnd = timing.holdAtEndBoundary
+    ? playbackSec > timing.endSec + 0.001
+    : playbackSec >= timing.endSec;
+  if (playbackSec < timing.startSec - 0.001 || pastEnd) {
     return { visible: false, opacity: 0, translateYPx: 0, scale: 1 };
   }
 
@@ -243,7 +365,7 @@ export function evaluateTitleCardAtTime(params: {
  */
 export function computeTitleCardLayout(params: {
   text: TitleCardText;
-  config: TitleCardConfig;
+  config: CardVisualStyleConfig;
   width: number;
   height: number;
 }): TitleCardLayoutMetrics {

@@ -1,10 +1,13 @@
 import {
+  normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
   normalizeTitleCardConfig,
+  normalizeTitleCardText,
   normalizeVisualizerConfig,
   type AspectRatio,
   type BackgroundConfig,
+  type EndCardConfig,
   type ExportConfig,
   type LoadedPresetResponse,
   type LoadedPresetViewAssets,
@@ -16,6 +19,7 @@ import {
   type PresetSummary,
   type SavedPresetView,
   type TitleCardConfig,
+  type TitleCardText,
   type VideoResolution,
   type VisualizerConfig,
 } from "./types.js";
@@ -39,6 +43,7 @@ export const DEFAULT_PRESET_APPLY_OPTIONS: PresetApplyOptions = {
   applyResolution: true,
   applyLyrics: true,
   applyTitleCard: true,
+  applyEndCard: true,
   applyVisualizer: true,
   applyLogo: true,
   applyBackground: true,
@@ -73,6 +78,7 @@ export function buildPresetSummary(
     lyricsEnabled: activeView.style.enabled !== false,
     visualizerEnabled: Boolean(activeView.visualizer.enabled),
     titleCardEnabled: Boolean(activeView.titleCard?.enabled),
+    endCardEnabled: Boolean(activeView.endCard?.enabled),
   };
 }
 
@@ -98,6 +104,10 @@ function mergePresetViewIntoSnapshot(
     ...currentView.titleCard,
     titleGradientColors: [...currentView.titleCard.titleGradientColors],
   };
+  let nextEndCard: EndCardConfig = {
+    ...currentView.endCard,
+    titleGradientColors: [...currentView.endCard.titleGradientColors],
+  };
   let nextLayerOrder: OverlayLayerId[] = [...currentView.layerOrder];
 
   if (options.applyLyrics) {
@@ -111,6 +121,14 @@ function mergePresetViewIntoSnapshot(
   if (options.applyTitleCard) {
     const normalized = normalizeTitleCardConfig(presetView.titleCard);
     nextTitleCard = {
+      ...normalized,
+      titleGradientColors: [...normalized.titleGradientColors],
+    };
+  }
+
+  if (options.applyEndCard) {
+    const normalized = normalizeEndCardConfig(presetView.endCard);
+    nextEndCard = {
       ...normalized,
       titleGradientColors: [...normalized.titleGradientColors],
     };
@@ -177,6 +195,7 @@ function mergePresetViewIntoSnapshot(
   const isFullOverlayApply =
     Boolean(options.applyLyrics) &&
     Boolean(options.applyTitleCard) &&
+    Boolean(options.applyEndCard) &&
     Boolean(options.applyVisualizer) &&
     Boolean(options.applyLogo);
   if (isFullOverlayApply && presetView.layerOrder) {
@@ -192,6 +211,7 @@ function mergePresetViewIntoSnapshot(
     style: nextStyle,
     visualizer: nextVisualizer,
     titleCard: nextTitleCard,
+    endCard: nextEndCard,
     layerOrder: nextLayerOrder,
   };
 }
@@ -199,11 +219,12 @@ function mergePresetViewIntoSnapshot(
 export interface PresetTargetState {
   exportConfig: ExportConfig;
   views: AspectViewsSnapshotMap;
+  endCardText?: TitleCardText;
 }
 
 /**
- * Pure helper applying a loaded preset onto the studio's exportConfig & aspect views.
- * Strictly preserves song-specific data (outputName, trim, offsetMs, metadata, audio, cues).
+ * Pure helper applying a loaded preset onto the studio's exportConfig, aspect views, and reusable endCardText.
+ * Strictly preserves song-specific data (outputName, trim, offsetMs, metadata, audio, cues, titleCardText).
  */
 export function applyPresetToState(
   current: PresetTargetState,
@@ -218,10 +239,20 @@ export function applyPresetToState(
   const { preset, viewAssets } = loaded;
   const isFullVisualApply =
     options.applyLyrics &&
-    (options.applyTitleCard !== false) &&
+    options.applyTitleCard !== false &&
+    options.applyEndCard !== false &&
     options.applyVisualizer &&
     options.applyLogo &&
     options.applyBackground;
+
+  const presetEndCardText = preset.endCardText ? normalizeTitleCardText(preset.endCardText) : null;
+  const hasPresetEndCardText = Boolean(
+    presetEndCardText && (presetEndCardText.title.trim() || presetEndCardText.subtext.trim())
+  );
+  const nextEndCardText: TitleCardText | undefined =
+    options.applyEndCard && hasPresetEndCardText
+      ? presetEndCardText!
+      : current.endCardText;
 
   const resolution: VideoResolution = options.applyResolution
     ? preset.resolution
@@ -242,6 +273,7 @@ export function applyPresetToState(
         resolution,
       },
       views: nextViews,
+      ...(nextEndCardText !== undefined ? { endCardText: nextEndCardText } : {}),
     };
   }
 
@@ -271,5 +303,6 @@ export function applyPresetToState(
       aspectRatio: nextAspectRatio,
     },
     views: nextViews,
+    ...(nextEndCardText !== undefined ? { endCardText: nextEndCardText } : {}),
   };
 }

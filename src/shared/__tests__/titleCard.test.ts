@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_END_CARD_CONFIG,
   DEFAULT_LAYER_ORDER,
   DEFAULT_TITLE_CARD_CONFIG,
+  normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
@@ -10,6 +12,7 @@ import {
 import {
   computeTitleCardLayout,
   evaluateTitleCardAtTime,
+  resolveEndCardTiming,
   resolveTitleCardTiming,
   TITLE_CARD_FALLBACK_DURATION_SEC,
   TITLE_CARD_LEAD_GAP_SEC,
@@ -51,19 +54,31 @@ describe("titleCard & layerOrder normalization", () => {
 
   it("normalizes layerOrder with logo on top by default and deduplicates custom arrays", () => {
     expect(normalizeLayerOrder(undefined)).toEqual([...DEFAULT_LAYER_ORDER]);
-    expect(DEFAULT_LAYER_ORDER[DEFAULT_LAYER_ORDER.length - 1]).toBe("logo");
+    expect(DEFAULT_LAYER_ORDER).toEqual(["visualizer", "lyrics", "titleCard", "endCard", "logo"]);
     expect(normalizeLayerOrder(["lyrics", "logo", "lyrics", "bogus"])).toEqual([
       "lyrics",
       "logo",
       "visualizer",
       "titleCard",
+      "endCard",
     ]);
-    expect(normalizeLayerOrder(["titleCard", "lyrics", "visualizer", "logo"])).toEqual([
+    expect(normalizeLayerOrder(["titleCard", "endCard", "lyrics", "visualizer", "logo"])).toEqual([
       "titleCard",
+      "endCard",
       "lyrics",
       "visualizer",
       "logo",
     ]);
+  });
+
+  it("normalizes default end card config (disabled by default, auto + fade in, hold at end)", () => {
+    const cfg = normalizeEndCardConfig();
+    expect(cfg.enabled).toBe(false);
+    expect(cfg.behavior).toBe("auto");
+    expect(cfg.minDurationSec).toBe(2.0);
+    expect(cfg.skipIfOutroTooShort).toBe(true);
+    expect(cfg.transitionEffect).toBe("fade");
+    expect(cfg.animateOut).toBe(false);
   });
 
   it("normalizes titleCardText safely", () => {
@@ -312,5 +327,118 @@ describe("evaluateTitleCardAtTime & layout", () => {
     });
     expect(presets916.some((p) => p.id === "safe-top")).toBe(true);
     expect(presets916.some((p) => p.id === "safe-bottom")).toBe(true);
+  });
+});
+
+describe("resolveEndCardTiming", () => {
+  const enabledEnd = { ...DEFAULT_END_CARD_CONFIG, enabled: true };
+  const outroText = { title: "Thanks for watching!", subtext: "Like & Subscribe" };
+
+  it("auto-syncs after the last lyric cue with lead gap and holds through clip end", () => {
+    const timing = resolveEndCardTiming({
+      config: enabledEnd,
+      text: outroText,
+      shiftedCues: [
+        { id: "c1", startSec: 4.0, endSec: 8.0, text: "Line 1" },
+        { id: "c2", startSec: 10.0, endSec: 20.0, text: "Final line" },
+      ],
+      clipStartSec: 0,
+      clipDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(timing.shouldRender).toBe(true);
+    expect(timing.skipped).toBe(false);
+    expect(timing.overlapsLyrics).toBe(false);
+    expect(timing.startSec).toBeCloseTo(20 + TITLE_CARD_LEAD_GAP_SEC, 2);
+    expect(timing.endSec).toBe(30);
+    expect(timing.enterSec).toBeCloseTo(0.5, 2);
+    expect(timing.exitSec).toBe(0);
+    expect(timing.holdAtEndBoundary).toBe(true);
+
+    // Strictly hidden before startSec, visible and held at exact endSec
+    const before = evaluateTitleCardAtTime({
+      timing,
+      config: enabledEnd,
+      playbackSec: 15,
+      titleFontSizePx: 64,
+    });
+    expect(before.visible).toBe(false);
+
+    const atExactEnd = evaluateTitleCardAtTime({
+      timing,
+      config: enabledEnd,
+      playbackSec: 30,
+      titleFontSizePx: 64,
+    });
+    expect(atExactEnd.visible).toBe(true);
+    expect(atExactEnd.opacity).toBe(1);
+  });
+
+  it("skips when outro is shorter than minDurationSec and warns on overlap when skip is disabled", () => {
+    const skipped = resolveEndCardTiming({
+      config: { ...enabledEnd, minDurationSec: 2.0, skipIfOutroTooShort: true },
+      text: outroText,
+      shiftedCues: [{ id: "c1", startSec: 20.0, endSec: 28.5, text: "Late final lyric" }],
+      clipStartSec: 0,
+      clipDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(skipped.shouldRender).toBe(false);
+    expect(skipped.skipped).toBe(true);
+    expect(skipped.skipReason).toBe("outro-too-short");
+
+    const forced = resolveEndCardTiming({
+      config: { ...enabledEnd, minDurationSec: 2.5, skipIfOutroTooShort: false },
+      text: outroText,
+      shiftedCues: [{ id: "c1", startSec: 20.0, endSec: 28.5, text: "Late final lyric" }],
+      clipStartSec: 0,
+      clipDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(forced.shouldRender).toBe(true);
+    expect(forced.startSec).toBe(27.5);
+    expect(forced.endSec).toBe(30);
+    expect(forced.overlapsLyrics).toBe(true);
+  });
+
+  it("supports no-lyrics 4s fallback, trimmed clips, and Manual last-N-seconds mode", () => {
+    const fallback = resolveEndCardTiming({
+      config: enabledEnd,
+      text: outroText,
+      shiftedCues: [],
+      clipStartSec: 0,
+      clipDurationSec: 25,
+      lyricsEnabled: true,
+    });
+    expect(fallback.startSec).toBe(21);
+    expect(fallback.endSec).toBe(25);
+
+    const trimmed = resolveEndCardTiming({
+      config: enabledEnd,
+      text: outroText,
+      shiftedCues: [
+        { id: "c1", startSec: 12, endSec: 24, text: "In trim" },
+        { id: "c2", startSec: 35, endSec: 40, text: "Outside trim" },
+      ],
+      clipStartSec: 10,
+      clipDurationSec: 20,
+      lyricsEnabled: true,
+    });
+    expect(trimmed.startSec).toBeCloseTo(24.35, 2);
+    expect(trimmed.endSec).toBe(30);
+
+    const manual = resolveEndCardTiming({
+      config: { ...enabledEnd, behavior: "manual", manualDurationSec: 6.0, animateOut: true },
+      text: outroText,
+      shiftedCues: [{ id: "c1", startSec: 10, endSec: 26, text: "Last cue" }],
+      clipStartSec: 0,
+      clipDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(manual.startSec).toBe(24);
+    expect(manual.endSec).toBe(30);
+    expect(manual.overlapsLyrics).toBe(true);
+    expect(manual.exitSec).toBeCloseTo(0.5, 2);
+    expect(manual.holdAtEndBoundary).toBe(false);
   });
 });

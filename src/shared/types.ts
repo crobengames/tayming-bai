@@ -26,14 +26,16 @@ export type AlignmentSpeed = "fast" | "balanced" | "accurate";
 export type VisualizerStyle = "bars" | "wave" | "line";
 export type GradientDirection = "horizontal" | "vertical";
 export type ExportFadeMode = "audio" | "audio-video";
-export type OverlayLayerId = "logo" | "visualizer" | "lyrics" | "titleCard";
+export type OverlayLayerId = "logo" | "visualizer" | "lyrics" | "titleCard" | "endCard";
 export type TitleCardBehavior = "auto" | "manual" | "always";
+export type EndCardBehavior = "auto" | "manual";
 export type TitleCardTransition = "fade" | "slide-up" | "slide-down" | "zoom" | "none";
 
 export const DEFAULT_LAYER_ORDER: readonly OverlayLayerId[] = [
   "visualizer",
   "lyrics",
   "titleCard",
+  "endCard",
   "logo",
 ] as const;
 
@@ -45,6 +47,7 @@ export const OVERLAY_LAYER_META: Record<
   visualizer: { label: "Audio Visualizer", shortLabel: "Visualizer" },
   lyrics: { label: "Lyrics", shortLabel: "Lyrics" },
   titleCard: { label: "Title Card", shortLabel: "Title" },
+  endCard: { label: "End Card", shortLabel: "End" },
 };
 
 export const DEFAULT_FADE_DURATION_SEC = 1.5;
@@ -209,15 +212,7 @@ export interface TitleCardText {
   subtext: string;
 }
 
-export interface TitleCardConfig {
-  enabled: boolean;
-  behavior: TitleCardBehavior;
-  minDurationSec: number; // 0.5..15 (default 2.0)
-  skipIfIntroTooShort: boolean; // default true
-  manualDurationSec: number; // 0.5..60 (default 4.0)
-  transitionEffect: TitleCardTransition; // default "fade"
-  transitionMs: number; // 100..2000 (default 500)
-  animateIn: boolean; // default false (starts visible at clip start, fades out by default)
+export interface CardVisualStyleConfig {
   x: number; // normalized 0..1 (center anchor)
   y: number; // normalized 0..1 (center anchor)
   maxWidthPct: number; // 0.3..0.95
@@ -241,6 +236,28 @@ export interface TitleCardConfig {
   boxEnabled: boolean;
   boxColor: string;
   boxOpacity: number; // 0..1
+}
+
+export interface TitleCardConfig extends CardVisualStyleConfig {
+  enabled: boolean;
+  behavior: TitleCardBehavior;
+  minDurationSec: number; // 0.5..15 (default 2.0)
+  skipIfIntroTooShort: boolean; // default true
+  manualDurationSec: number; // 0.5..60 (default 4.0)
+  transitionEffect: TitleCardTransition; // default "fade"
+  transitionMs: number; // 100..2000 (default 500)
+  animateIn: boolean; // default false (starts visible at clip start, fades out by default)
+}
+
+export interface EndCardConfig extends CardVisualStyleConfig {
+  enabled: boolean;
+  behavior: EndCardBehavior;
+  minDurationSec: number; // 0.5..15 (default 2.0)
+  skipIfOutroTooShort: boolean; // default true
+  manualDurationSec: number; // 0.5..60 (default 4.0)
+  transitionEffect: TitleCardTransition; // default "fade"
+  transitionMs: number; // 100..2000 (default 500)
+  animateOut: boolean; // default false (fades in after last lyric, holds through final frame)
 }
 
 export interface ExportConfig {
@@ -290,6 +307,7 @@ export interface SavedProjectView {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   titleCard?: TitleCardConfig;
+  endCard?: EndCardConfig;
   layerOrder?: OverlayLayerId[];
   media?: {
     backgroundImage?: SavedMediaMeta;
@@ -304,6 +322,7 @@ export interface SaveProjectViewPayload {
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   titleCard?: TitleCardConfig;
+  endCard?: EndCardConfig;
   layerOrder?: OverlayLayerId[];
 }
 
@@ -322,11 +341,13 @@ export interface ProjectData {
   pastedLyrics: string;
   cues: LyricCue[];
   titleCardText?: TitleCardText;
+  endCardText?: TitleCardText;
   background: Omit<BackgroundConfig, "imageAssetId">;
   logo: Omit<LogoConfig, "assetId">;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   titleCard?: TitleCardConfig;
+  endCard?: EndCardConfig;
   layerOrder?: OverlayLayerId[];
   exportConfig: ExportConfig;
   views?: Record<AspectRatio, SavedProjectView>;
@@ -355,11 +376,13 @@ export interface SaveProjectPayload {
   pastedLyrics: string;
   cues: LyricCue[];
   titleCardText?: TitleCardText;
+  endCardText?: TitleCardText;
   background: BackgroundConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
   titleCard?: TitleCardConfig;
+  endCard?: EndCardConfig;
   layerOrder?: OverlayLayerId[];
   exportConfig: ExportConfig;
   views?: Record<AspectRatio, SaveProjectViewPayload>;
@@ -407,6 +430,7 @@ export interface PresetData {
   updatedAt: string;
   resolution: VideoResolution;
   aspectRatio: AspectRatio;
+  endCardText?: TitleCardText;
   views: Record<AspectRatio, SavedPresetView>;
 }
 
@@ -425,6 +449,7 @@ export interface PresetSummary {
   lyricsEnabled: boolean;
   visualizerEnabled: boolean;
   titleCardEnabled?: boolean;
+  endCardEnabled?: boolean;
 }
 
 export interface SavePresetPayload {
@@ -432,6 +457,7 @@ export interface SavePresetPayload {
   description?: string;
   resolution: VideoResolution;
   aspectRatio: AspectRatio;
+  endCardText?: TitleCardText;
   views: Record<AspectRatio, SavePresetViewPayload>;
   includeBackgroundImage?: boolean;
   includeLogoImage?: boolean;
@@ -460,6 +486,7 @@ export interface PresetApplyOptions {
   applyResolution: boolean;
   applyLyrics: boolean;
   applyTitleCard?: boolean;
+  applyEndCard?: boolean;
   applyVisualizer: boolean;
   applyLogo: boolean;
   applyBackground: boolean;
@@ -578,15 +605,17 @@ export const DEFAULT_TITLE_CARD_TEXT: TitleCardText = {
   subtext: "",
 };
 
-export const DEFAULT_TITLE_CARD_CONFIG: TitleCardConfig = {
-  enabled: false,
-  behavior: "auto",
-  minDurationSec: 2.0,
-  skipIfIntroTooShort: true,
-  manualDurationSec: 4.0,
-  transitionEffect: "fade",
-  transitionMs: 500,
-  animateIn: false,
+export const DEFAULT_END_CARD_TEXT: TitleCardText = {
+  title: "",
+  subtext: "",
+};
+
+export const DEFAULT_END_CARD_SEED_TEXT: TitleCardText = {
+  title: "Thanks for watching!",
+  subtext: "Like & Subscribe",
+};
+
+const DEFAULT_CARD_VISUAL_STYLE: CardVisualStyleConfig = {
   x: 0.5,
   y: 0.5,
   maxWidthPct: 0.82,
@@ -610,6 +639,32 @@ export const DEFAULT_TITLE_CARD_CONFIG: TitleCardConfig = {
   boxEnabled: false,
   boxColor: "#000000",
   boxOpacity: 0.55,
+};
+
+export const DEFAULT_TITLE_CARD_CONFIG: TitleCardConfig = {
+  ...DEFAULT_CARD_VISUAL_STYLE,
+  titleGradientColors: [...DEFAULT_CARD_VISUAL_STYLE.titleGradientColors],
+  enabled: false,
+  behavior: "auto",
+  minDurationSec: 2.0,
+  skipIfIntroTooShort: true,
+  manualDurationSec: 4.0,
+  transitionEffect: "fade",
+  transitionMs: 500,
+  animateIn: false,
+};
+
+export const DEFAULT_END_CARD_CONFIG: EndCardConfig = {
+  ...DEFAULT_CARD_VISUAL_STYLE,
+  titleGradientColors: [...DEFAULT_CARD_VISUAL_STYLE.titleGradientColors],
+  enabled: false,
+  behavior: "auto",
+  minDurationSec: 2.0,
+  skipIfOutroTooShort: true,
+  manualDurationSec: 4.0,
+  transitionEffect: "fade",
+  transitionMs: 500,
+  animateOut: false,
 };
 
 export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
@@ -793,6 +848,109 @@ export function normalizeTitleCardText(
   };
 }
 
+function normalizeCardVisualFields(
+  raw?: Partial<CardVisualStyleConfig> | null
+): CardVisualStyleConfig {
+  const src = raw ?? {};
+  const align: TextAlign =
+    src.align === "left" || src.align === "right" || src.align === "center"
+      ? src.align
+      : DEFAULT_CARD_VISUAL_STYLE.align;
+
+  return {
+    x: clampNumber(src.x ?? DEFAULT_CARD_VISUAL_STYLE.x, 0, 1, DEFAULT_CARD_VISUAL_STYLE.x),
+    y: clampNumber(src.y ?? DEFAULT_CARD_VISUAL_STYLE.y, 0, 1, DEFAULT_CARD_VISUAL_STYLE.y),
+    maxWidthPct: clampNumber(
+      src.maxWidthPct ?? DEFAULT_CARD_VISUAL_STYLE.maxWidthPct,
+      0.2,
+      1,
+      DEFAULT_CARD_VISUAL_STYLE.maxWidthPct
+    ),
+    align,
+    fontFamily:
+      typeof src.fontFamily === "string" && src.fontFamily.trim()
+        ? src.fontFamily.trim()
+        : DEFAULT_CARD_VISUAL_STYLE.fontFamily,
+    titleFontSizePx: Math.round(
+      clampNumber(
+        src.titleFontSizePx ?? DEFAULT_CARD_VISUAL_STYLE.titleFontSizePx,
+        20,
+        200,
+        DEFAULT_CARD_VISUAL_STYLE.titleFontSizePx
+      )
+    ),
+    titleBold:
+      typeof src.titleBold === "boolean" ? src.titleBold : DEFAULT_CARD_VISUAL_STYLE.titleBold,
+    titleColor: normalizeHexColor(src.titleColor, DEFAULT_CARD_VISUAL_STYLE.titleColor),
+    titleColorMode: src.titleColorMode === "gradient" ? "gradient" : "solid",
+    titleGradientColors: cloneGradientColors(
+      src.titleGradientColors,
+      DEFAULT_CARD_VISUAL_STYLE.titleGradientColors
+    ),
+    titleGradientDirection:
+      src.titleGradientDirection === "vertical" ? "vertical" : "horizontal",
+    subtextFontSizePx: Math.round(
+      clampNumber(
+        src.subtextFontSizePx ?? DEFAULT_CARD_VISUAL_STYLE.subtextFontSizePx,
+        14,
+        140,
+        DEFAULT_CARD_VISUAL_STYLE.subtextFontSizePx
+      )
+    ),
+    subtextBold:
+      typeof src.subtextBold === "boolean"
+        ? src.subtextBold
+        : DEFAULT_CARD_VISUAL_STYLE.subtextBold,
+    subtextColor: normalizeHexColor(src.subtextColor, DEFAULT_CARD_VISUAL_STYLE.subtextColor),
+    subtextOpacity: clampNumber(
+      src.subtextOpacity ?? DEFAULT_CARD_VISUAL_STYLE.subtextOpacity,
+      0.2,
+      1,
+      DEFAULT_CARD_VISUAL_STYLE.subtextOpacity
+    ),
+    subtextGapPx: Math.round(
+      clampNumber(
+        src.subtextGapPx ?? DEFAULT_CARD_VISUAL_STYLE.subtextGapPx,
+        0,
+        64,
+        DEFAULT_CARD_VISUAL_STYLE.subtextGapPx
+      )
+    ),
+    outlineColor: normalizeHexColor(src.outlineColor, DEFAULT_CARD_VISUAL_STYLE.outlineColor),
+    outlineWidth: clampNumber(
+      src.outlineWidth ?? DEFAULT_CARD_VISUAL_STYLE.outlineWidth,
+      0,
+      12,
+      DEFAULT_CARD_VISUAL_STYLE.outlineWidth
+    ),
+    shadowColor: normalizeHexColor(src.shadowColor, DEFAULT_CARD_VISUAL_STYLE.shadowColor),
+    shadowDepth: clampNumber(
+      src.shadowDepth ?? DEFAULT_CARD_VISUAL_STYLE.shadowDepth,
+      0,
+      12,
+      DEFAULT_CARD_VISUAL_STYLE.shadowDepth
+    ),
+    boxEnabled: Boolean(src.boxEnabled),
+    boxColor: normalizeHexColor(src.boxColor, DEFAULT_CARD_VISUAL_STYLE.boxColor),
+    boxOpacity: clampNumber(
+      src.boxOpacity ?? DEFAULT_CARD_VISUAL_STYLE.boxOpacity,
+      0,
+      1,
+      DEFAULT_CARD_VISUAL_STYLE.boxOpacity
+    ),
+  };
+}
+
+function normalizeCardTransition(raw: unknown): TitleCardTransition {
+  return raw === "fade" ||
+    raw === "slide-up" ||
+    raw === "slide-down" ||
+    raw === "zoom" ||
+    raw === "none"
+    ? raw
+    : "fade";
+}
+
 export function normalizeTitleCardConfig(
   raw?: Partial<TitleCardConfig> | null
 ): TitleCardConfig {
@@ -801,22 +959,9 @@ export function normalizeTitleCardConfig(
     src.behavior === "manual" || src.behavior === "always" || src.behavior === "auto"
       ? src.behavior
       : DEFAULT_TITLE_CARD_CONFIG.behavior;
-  const transitionEffect: TitleCardTransition =
-    src.transitionEffect === "fade" ||
-    src.transitionEffect === "slide-up" ||
-    src.transitionEffect === "slide-down" ||
-    src.transitionEffect === "zoom" ||
-    src.transitionEffect === "none"
-      ? src.transitionEffect
-      : DEFAULT_TITLE_CARD_CONFIG.transitionEffect;
-  const align: TextAlign =
-    src.align === "left" || src.align === "right" || src.align === "center"
-      ? src.align
-      : DEFAULT_TITLE_CARD_CONFIG.align;
 
   return {
-    ...DEFAULT_TITLE_CARD_CONFIG,
-    ...src,
+    ...normalizeCardVisualFields(src),
     enabled: Boolean(src.enabled ?? DEFAULT_TITLE_CARD_CONFIG.enabled),
     behavior,
     minDurationSec: Number(
@@ -839,7 +984,7 @@ export function normalizeTitleCardConfig(
         DEFAULT_TITLE_CARD_CONFIG.manualDurationSec
       ).toFixed(2)
     ),
-    transitionEffect,
+    transitionEffect: normalizeCardTransition(src.transitionEffect),
     transitionMs: Math.round(
       clampNumber(
         src.transitionMs ?? DEFAULT_TITLE_CARD_CONFIG.transitionMs,
@@ -852,86 +997,55 @@ export function normalizeTitleCardConfig(
       typeof src.animateIn === "boolean"
         ? src.animateIn
         : DEFAULT_TITLE_CARD_CONFIG.animateIn,
-    x: clampNumber(src.x ?? DEFAULT_TITLE_CARD_CONFIG.x, 0, 1, DEFAULT_TITLE_CARD_CONFIG.x),
-    y: clampNumber(src.y ?? DEFAULT_TITLE_CARD_CONFIG.y, 0, 1, DEFAULT_TITLE_CARD_CONFIG.y),
-    maxWidthPct: clampNumber(
-      src.maxWidthPct ?? DEFAULT_TITLE_CARD_CONFIG.maxWidthPct,
-      0.2,
-      1,
-      DEFAULT_TITLE_CARD_CONFIG.maxWidthPct
-    ),
-    align,
-    fontFamily:
-      typeof src.fontFamily === "string" && src.fontFamily.trim()
-        ? src.fontFamily.trim()
-        : DEFAULT_TITLE_CARD_CONFIG.fontFamily,
-    titleFontSizePx: Math.round(
+  };
+}
+
+export function normalizeEndCardConfig(
+  raw?: Partial<EndCardConfig> | null
+): EndCardConfig {
+  const src = raw ?? {};
+  const behavior: EndCardBehavior =
+    src.behavior === "manual" || src.behavior === "auto"
+      ? src.behavior
+      : DEFAULT_END_CARD_CONFIG.behavior;
+
+  return {
+    ...normalizeCardVisualFields(src),
+    enabled: Boolean(src.enabled ?? DEFAULT_END_CARD_CONFIG.enabled),
+    behavior,
+    minDurationSec: Number(
       clampNumber(
-        src.titleFontSizePx ?? DEFAULT_TITLE_CARD_CONFIG.titleFontSizePx,
-        20,
-        200,
-        DEFAULT_TITLE_CARD_CONFIG.titleFontSizePx
+        src.minDurationSec ?? DEFAULT_END_CARD_CONFIG.minDurationSec,
+        0.5,
+        15,
+        DEFAULT_END_CARD_CONFIG.minDurationSec
+      ).toFixed(2)
+    ),
+    skipIfOutroTooShort:
+      typeof src.skipIfOutroTooShort === "boolean"
+        ? src.skipIfOutroTooShort
+        : DEFAULT_END_CARD_CONFIG.skipIfOutroTooShort,
+    manualDurationSec: Number(
+      clampNumber(
+        src.manualDurationSec ?? DEFAULT_END_CARD_CONFIG.manualDurationSec,
+        0.5,
+        60,
+        DEFAULT_END_CARD_CONFIG.manualDurationSec
+      ).toFixed(2)
+    ),
+    transitionEffect: normalizeCardTransition(src.transitionEffect),
+    transitionMs: Math.round(
+      clampNumber(
+        src.transitionMs ?? DEFAULT_END_CARD_CONFIG.transitionMs,
+        100,
+        2000,
+        DEFAULT_END_CARD_CONFIG.transitionMs
       )
     ),
-    titleBold:
-      typeof src.titleBold === "boolean" ? src.titleBold : DEFAULT_TITLE_CARD_CONFIG.titleBold,
-    titleColor: normalizeHexColor(src.titleColor, DEFAULT_TITLE_CARD_CONFIG.titleColor),
-    titleColorMode: src.titleColorMode === "gradient" ? "gradient" : "solid",
-    titleGradientColors: cloneGradientColors(
-      src.titleGradientColors,
-      DEFAULT_TITLE_CARD_CONFIG.titleGradientColors
-    ),
-    titleGradientDirection:
-      src.titleGradientDirection === "vertical" ? "vertical" : "horizontal",
-    subtextFontSizePx: Math.round(
-      clampNumber(
-        src.subtextFontSizePx ?? DEFAULT_TITLE_CARD_CONFIG.subtextFontSizePx,
-        14,
-        140,
-        DEFAULT_TITLE_CARD_CONFIG.subtextFontSizePx
-      )
-    ),
-    subtextBold:
-      typeof src.subtextBold === "boolean"
-        ? src.subtextBold
-        : DEFAULT_TITLE_CARD_CONFIG.subtextBold,
-    subtextColor: normalizeHexColor(src.subtextColor, DEFAULT_TITLE_CARD_CONFIG.subtextColor),
-    subtextOpacity: clampNumber(
-      src.subtextOpacity ?? DEFAULT_TITLE_CARD_CONFIG.subtextOpacity,
-      0.2,
-      1,
-      DEFAULT_TITLE_CARD_CONFIG.subtextOpacity
-    ),
-    subtextGapPx: Math.round(
-      clampNumber(
-        src.subtextGapPx ?? DEFAULT_TITLE_CARD_CONFIG.subtextGapPx,
-        0,
-        64,
-        DEFAULT_TITLE_CARD_CONFIG.subtextGapPx
-      )
-    ),
-    outlineColor: normalizeHexColor(src.outlineColor, DEFAULT_TITLE_CARD_CONFIG.outlineColor),
-    outlineWidth: clampNumber(
-      src.outlineWidth ?? DEFAULT_TITLE_CARD_CONFIG.outlineWidth,
-      0,
-      12,
-      DEFAULT_TITLE_CARD_CONFIG.outlineWidth
-    ),
-    shadowColor: normalizeHexColor(src.shadowColor, DEFAULT_TITLE_CARD_CONFIG.shadowColor),
-    shadowDepth: clampNumber(
-      src.shadowDepth ?? DEFAULT_TITLE_CARD_CONFIG.shadowDepth,
-      0,
-      12,
-      DEFAULT_TITLE_CARD_CONFIG.shadowDepth
-    ),
-    boxEnabled: Boolean(src.boxEnabled),
-    boxColor: normalizeHexColor(src.boxColor, DEFAULT_TITLE_CARD_CONFIG.boxColor),
-    boxOpacity: clampNumber(
-      src.boxOpacity ?? DEFAULT_TITLE_CARD_CONFIG.boxOpacity,
-      0,
-      1,
-      DEFAULT_TITLE_CARD_CONFIG.boxOpacity
-    ),
+    animateOut:
+      typeof src.animateOut === "boolean"
+        ? src.animateOut
+        : DEFAULT_END_CARD_CONFIG.animateOut,
   };
 }
 
