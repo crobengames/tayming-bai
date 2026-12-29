@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   FileAudio,
@@ -11,6 +11,7 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  DEFAULT_GEMINI_MODEL,
   LANGUAGE_OPTIONS,
   type AspectRatio,
   type BackgroundConfig,
@@ -59,7 +60,7 @@ interface MediaPanelProps {
   onOpenSettings: () => void;
 }
 
-export function MediaPanel({
+export const MediaPanel = memo(function MediaPanel({
   audioAsset,
   bgAsset,
   logoAsset,
@@ -118,7 +119,10 @@ export function MediaPanel({
     return `${m}:${String(s).padStart(2, "0")}`;
   };
 
-  const cleanedLineCount = stripSectionHeaders(pastedLyrics).length;
+  const cleanedLineCount = useMemo(
+    () => stripSectionHeaders(pastedLyrics).length,
+    [pastedLyrics]
+  );
 
   return (
     <aside className="flex h-full flex-col gap-3 overflow-y-auto border-r border-[#434343] bg-[#202020] p-3">
@@ -410,7 +414,7 @@ export function MediaPanel({
 
             <div className="flex items-center justify-between text-[10px] text-neutral-400">
               <span className="truncate font-mono">
-                {lyricsJob.activeModel || "gemini-helium"}
+                {lyricsJob.activeModel || DEFAULT_GEMINI_MODEL}
                 {lyricsJob.attemptIndex && lyricsJob.totalAttempts && lyricsJob.totalAttempts > 1
                   ? ` (${lyricsJob.attemptIndex}/${lyricsJob.totalAttempts})`
                   : ""}
@@ -444,4 +448,4 @@ export function MediaPanel({
       </section>
     </aside>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_CONFIG,
@@ -216,28 +216,40 @@ function saveDraft(draft: ProjectDraft): void {
 }
 
 export function useDebouncedDraftSave(draft: ProjectDraft): void {
+  const latestDraftRef = useRef(draft);
+  const hasMountedRef = useRef(false);
+  latestDraftRef.current = draft;
+
   useEffect(() => {
-    const timer = window.setTimeout(() => saveDraft(draft), 300);
-    const flush = () => saveDraft(draft);
+    const flush = () => saveDraft(latestDraftRef.current);
     window.addEventListener("beforeunload", flush);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("beforeunload", flush);
-    };
+    return () => window.removeEventListener("beforeunload", flush);
+  }, []);
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => saveDraft(draft), 300);
+    return () => window.clearTimeout(timer);
   }, [draft]);
 }
 
 export function useClientSettings(defaultModel: string) {
-  const [settings, setSettings] = useState<ClientSettings>(() => {
+  const hasExplicitSavedModelRef = useRef(false);
+  const [settings, setSettingsState] = useState<ClientSettings>(() => {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<ClientSettings>;
         const speed: AlignmentSpeed =
           parsed.speed === "balanced" || parsed.speed === "accurate" ? parsed.speed : "fast";
+        const savedModel = typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : "";
+        if (savedModel) hasExplicitSavedModelRef.current = true;
         return {
           apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
-          model: typeof parsed.model === "string" && parsed.model ? parsed.model : defaultModel,
+          model: savedModel || defaultModel,
           speed,
           enableFallback: parsed.enableFallback !== false,
           defaultArtist: typeof parsed.defaultArtist === "string" ? parsed.defaultArtist : "",
@@ -246,16 +258,31 @@ export function useClientSettings(defaultModel: string) {
     } catch {
       // Ignore parse errors
     }
-    return { apiKey: "", model: defaultModel, speed: "fast", enableFallback: true, defaultArtist: "" };
+    return {
+      apiKey: "",
+      model: defaultModel,
+      speed: "fast",
+      enableFallback: true,
+      defaultArtist: "",
+    };
   });
 
+  // Sync server-configured defaultModel if user has never saved a custom model override
   useEffect(() => {
+    if (!hasExplicitSavedModelRef.current && defaultModel) {
+      setSettingsState((prev) => (prev.model === defaultModel ? prev : { ...prev, model: defaultModel }));
+    }
+  }, [defaultModel]);
+
+  const setSettings = (next: ClientSettings) => {
+    hasExplicitSavedModelRef.current = Boolean(next.model.trim());
+    setSettingsState(next);
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
     } catch {
       // Ignore storage errors
     }
-  }, [settings]);
+  };
 
   return { settings, setSettings };
 }

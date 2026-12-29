@@ -22,9 +22,11 @@ import {
   BG_SCALE_MIN,
   BG_TILE_MAX,
   BG_TILE_MIN,
+  isBackgroundImageVisible,
   stepBackgroundRotation,
 } from "../shared/backgroundConfig";
 import { SliderInput } from "./SliderInput";
+import { ColorHexInput } from "./ui/ColorHexInput";
 
 interface BackgroundControlsProps {
   bgAsset: MediaAsset | null;
@@ -86,9 +88,7 @@ export function BackgroundControls({
     });
   };
 
-  const isImageVisible = Boolean(
-    bgAsset && background.mode === "image" && background.imageVisible !== false
-  );
+  const isImageVisible = isBackgroundImageVisible(background, Boolean(bgAsset));
 
   const handleToggleImageVisible = () => {
     if (!bgAsset) return;
@@ -161,22 +161,14 @@ export function BackgroundControls({
         }}
       />
 
-      <div className="flex items-center gap-2">
-        <input
-          type="color"
-          value={background.color}
-          onChange={(e) => onChangeBackground({ color: e.target.value })}
-          className="h-8 w-10 shrink-0 rounded"
-          title="Background fallback color"
-        />
-        <input
-          type="text"
-          value={background.color}
-          onChange={(e) => onChangeBackground({ color: e.target.value })}
-          className="w-full rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1 font-mono text-xs text-neutral-200 focus:border-[#3771C8] focus:outline-none"
-          placeholder="#000000"
-        />
-      </div>
+      <ColorHexInput
+        value={background.color}
+        fallback="#000000"
+        onChange={(color) => onChangeBackground({ color })}
+        title="Background fallback color"
+        swatchClassName="h-8 w-10 shrink-0 rounded"
+        inputClassName="w-full rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1 font-mono text-xs text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+      />
 
       {background.mode === "image" && (
         <div className="mt-2.5 space-y-3">
@@ -401,21 +393,12 @@ export function BackgroundControls({
 
             {background.effect === "color-tint" && (
               <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    value={background.effectColor}
-                    onChange={(e) => onChangeBackground({ effectColor: e.target.value })}
-                    className="h-7 w-9 shrink-0 rounded"
-                    title="Tint color"
-                  />
-                  <input
-                    type="text"
-                    value={background.effectColor}
-                    onChange={(e) => onChangeBackground({ effectColor: e.target.value })}
-                    className="w-full rounded border border-[#434343] bg-[#161616] px-2 py-1 font-mono text-[11px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
-                  />
-                </div>
+                <ColorHexInput
+                  value={background.effectColor}
+                  fallback="#3771c8"
+                  onChange={(effectColor) => onChangeBackground({ effectColor })}
+                  title="Tint color"
+                />
                 <SliderInput
                   label="Strength"
                   value={background.effectIntensity}
@@ -579,22 +562,12 @@ export function BackgroundControls({
 
             {background.overlayMode !== "none" && (
               <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    value={background.overlayColor}
-                    onChange={(e) => onChangeBackground({ overlayColor: e.target.value })}
-                    className="h-7 w-9 shrink-0 rounded"
-                    title="Overlay color (default #000000)"
-                  />
-                  <input
-                    type="text"
-                    value={background.overlayColor}
-                    onChange={(e) => onChangeBackground({ overlayColor: e.target.value })}
-                    className="w-full rounded border border-[#434343] bg-[#161616] px-2 py-1 font-mono text-[11px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
-                    placeholder="#000000"
-                  />
-                </div>
+                <ColorHexInput
+                  value={background.overlayColor}
+                  fallback="#000000"
+                  onChange={(overlayColor) => onChangeBackground({ overlayColor })}
+                  title="Overlay color (default #000000)"
+                />
 
                 <SliderInput
                   label={background.overlayMode === "vignette" ? "Vignette Strength" : "Dim Strength"}

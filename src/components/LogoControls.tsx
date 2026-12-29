@@ -4,6 +4,7 @@ import type { AspectRatio, LogoConfig, MediaAsset } from "../shared/types";
 import { LOGO_POS_MAX, LOGO_POS_MIN } from "../shared/backgroundConfig";
 import { computeLogoCornerPresets } from "../shared/positionPresets";
 import { SliderInput } from "./SliderInput";
+import { PositionControls } from "./ui/PositionControls";
 
 interface LogoControlsProps {
   logoAsset: MediaAsset | null;
@@ -38,8 +39,6 @@ export function LogoControls({
   );
 
   const defaultTopRight = cornerPresets[1];
-  const standardPresets = cornerPresets.filter((p) => !p.isSafeArea);
-  const safePresets = cornerPresets.filter((p) => p.isSafeArea);
 
   return (
     <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
@@ -144,7 +143,6 @@ export function LogoControls({
             />
           </div>
 
-          {/* Position sliders (supports negative & >100% for padded logos) */}
           <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#202020] p-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
@@ -152,9 +150,7 @@ export function LogoControls({
               </span>
               <button
                 type="button"
-                onClick={() =>
-                  onChangeLogo({ x: defaultTopRight.x, y: defaultTopRight.y })
-                }
+                onClick={() => onChangeLogo({ x: defaultTopRight.x, y: defaultTopRight.y })}
                 className="flex items-center gap-1 text-[10px] text-neutral-400 hover:text-white"
                 title="Reset logo position to Top Right"
               >
@@ -163,61 +159,18 @@ export function LogoControls({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <SliderInput
-                label="Horiz (X)"
-                value={logo.x}
-                min={LOGO_POS_MIN}
-                max={LOGO_POS_MAX}
-                step={0.01}
-                displayScale={100}
-                suffix="%"
-                inputWidthClass="w-11"
-                onChange={(x) => onChangeLogo({ x })}
-              />
-
-              <SliderInput
-                label="Vert (Y)"
-                value={logo.y}
-                min={LOGO_POS_MIN}
-                max={LOGO_POS_MAX}
-                step={0.01}
-                displayScale={100}
-                suffix="%"
-                inputWidthClass="w-11"
-                onChange={(y) => onChangeLogo({ y })}
-              />
-            </div>
-
-            <div className="flex gap-1 text-[10px]">
-              {standardPresets.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => onChangeLogo({ x: preset.x, y: preset.y })}
-                  title={`${preset.label} (X: ${Math.round(preset.x * 100)}%, Y: ${Math.round(preset.y * 100)}%)`}
-                  className="flex-1 rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#00AA00] hover:text-white"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
-            {safePresets.length > 0 && (
-              <div className="grid grid-cols-3 gap-1 text-[10px]">
-                {safePresets.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onChangeLogo({ x: preset.x, y: preset.y })}
-                    title={`${preset.title || preset.label} (X: ${Math.round(preset.x * 100)}%, Y: ${Math.round(preset.y * 100)}%)`}
-                    className="rounded border border-[#FF6600]/45 bg-[#FF6600]/10 py-1 font-medium text-amber-200 hover:border-[#FF6600] hover:bg-[#FF6600]/20 hover:text-white"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <PositionControls
+              x={logo.x}
+              y={logo.y}
+              min={LOGO_POS_MIN}
+              max={LOGO_POS_MAX}
+              presets={cornerPresets}
+              slidersFirst
+              standardLayout="flex"
+              safeGridCols={3}
+              presetHoverBorderClass="hover:border-[#00AA00]"
+              onChange={(pos) => onChangeLogo(pos)}
+            />
           </div>
         </div>
       ) : (

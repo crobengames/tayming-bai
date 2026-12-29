@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { MediaAsset } from "../shared/types";
 import { WAVEFORM_BUCKET_COUNT, computeWaveformPeaksFromPcm } from "../shared/waveform";
+import { fetchMediaWaveform } from "../api/mediaApi";
+import { getAudioContextCtor } from "../utils/formatters";
 
 const MAX_CLIENT_CACHE = 16;
 const clientWaveformCache = new Map<string, number[]>();
@@ -15,10 +17,7 @@ function cacheClientPeaks(assetId: string, peaks: number[]): void {
   clientWaveformCache.set(assetId, peaks);
 }
 
-async function decodePeaksInBrowser(
-  url: string,
-  signal: AbortSignal
-): Promise<number[]> {
+async function decodePeaksInBrowser(url: string, signal: AbortSignal): Promise<number[]> {
   const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Failed to fetch audio (${res.status})`);
@@ -28,12 +27,11 @@ async function decodePeaksInBrowser(
     throw new DOMException("Aborted", "AbortError");
   }
 
-  const Ctx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const Ctx = getAudioContextCtor();
   const ctx = new Ctx();
   try {
-    const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+    // Pass arrayBuf directly without .slice(0) to avoid doubling peak RAM on large WAV/FLAC files
+    const audioBuf = await ctx.decodeAudioData(arrayBuf);
     const channels = audioBuf.numberOfChannels;
     const length = audioBuf.length;
 
@@ -73,37 +71,41 @@ export function useAudioWaveform(audioAsset: MediaAsset | null): AudioWaveformSt
 
   useEffect(() => {
     if (!assetId || !assetUrl) {
-      setState({ peaks: null, isLoading: false });
+      setState((prev) =>
+        prev.peaks === null && !prev.isLoading ? prev : { peaks: null, isLoading: false }
+      );
       return;
     }
 
     const cached = clientWaveformCache.get(assetId);
     if (cached) {
-      setState({ peaks: cached, isLoading: false });
+      setState((prev) =>
+        prev.peaks === cached && !prev.isLoading ? prev : { peaks: cached, isLoading: false }
+      );
       return;
     }
 
     const controller = new AbortController();
-    setState({ peaks: null, isLoading: true });
+    setState((prev) =>
+      prev.peaks === null && prev.isLoading ? prev : { peaks: null, isLoading: true }
+    );
 
     const load = async () => {
       try {
-        const res = await fetch(
-          `/api/media/${encodeURIComponent(assetId)}/waveform?buckets=${WAVEFORM_BUCKET_COUNT}`,
-          { signal: controller.signal }
+        const serverPeaks = await fetchMediaWaveform(
+          assetId,
+          WAVEFORM_BUCKET_COUNT,
+          controller.signal
         );
-        if (res.ok) {
-          const data = (await res.json()) as { peaks?: number[] };
-          if (Array.isArray(data.peaks) && data.peaks.length > 0) {
-            cacheClientPeaks(assetId, data.peaks);
-            if (!controller.signal.aborted) {
-              setState({ peaks: data.peaks, isLoading: false });
-            }
-            return;
+        if (serverPeaks) {
+          cacheClientPeaks(assetId, serverPeaks);
+          if (!controller.signal.aborted) {
+            setState({ peaks: serverPeaks, isLoading: false });
           }
+          return;
         }
       } catch (err) {
-        if ((err as Error).name === "AbortError") return;
+        if (err instanceof Error && err.name === "AbortError") return;
         // Fall through to browser Web Audio decode fallback
       }
 
@@ -114,7 +116,7 @@ export function useAudioWaveform(audioAsset: MediaAsset | null): AudioWaveformSt
           setState({ peaks: fallbackPeaks, isLoading: false });
         }
       } catch (err) {
-        if ((err as Error).name === "AbortError") return;
+        if (err instanceof Error && err.name === "AbortError") return;
         if (!controller.signal.aborted) {
           setState({ peaks: null, isLoading: false });
         }

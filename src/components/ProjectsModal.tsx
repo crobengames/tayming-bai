@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import type { ProjectSummary } from "../shared/types";
+import { formatUpdatedAt } from "../utils/formatters";
 import { FolderLocationBar } from "./FolderLocationBar";
 
 interface ProjectsModalProps {
@@ -32,20 +33,6 @@ interface ProjectsModalProps {
   onDeleteProject: (id: string) => void;
   onNewProject: () => void;
   onClose: () => void;
-}
-
-function formatUpdatedAt(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
 }
 
 export function ProjectsModal({
@@ -79,6 +66,15 @@ export function ProjectsModal({
       setConfirmDeleteId(null);
     }
   }, [open, suggestedSaveName]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 

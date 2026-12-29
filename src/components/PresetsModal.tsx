@@ -1,29 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Bookmark,
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
-  Image as ImageIcon,
   Loader2,
-  Pencil,
-  RefreshCw,
   RotateCcw,
   Save,
   SlidersHorizontal,
-  Sparkles,
-  Star,
-  Trash2,
   X,
 } from "lucide-react";
-import type {
-  AspectRatio,
-  PresetApplyOptions,
-  PresetSummary,
-} from "../shared/types";
+import type { AspectRatio, PresetApplyOptions, PresetSummary } from "../shared/types";
 import { DEFAULT_PRESET_APPLY_OPTIONS } from "../shared/presets";
 import { FolderLocationBar } from "./FolderLocationBar";
+import { PresetCard } from "./PresetCard";
 
 interface PresetsModalProps {
   open: boolean;
@@ -60,20 +49,6 @@ interface PresetsModalProps {
   onSetDefaultPreset: (id: string | null) => void;
   onResetToFactoryDefaults: () => void;
   onClose: () => void;
-}
-
-function formatUpdatedAt(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
 }
 
 export function PresetsModal({
@@ -116,19 +91,22 @@ export function PresetsModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const saveInputRef = useRef<HTMLInputElement>(null);
+  const latestImageFlagsRef = useRef({ hasAnyBgImage, hasAnyLogoImage });
+  latestImageFlagsRef.current = { hasAnyBgImage, hasAnyLogoImage };
 
+  // Reset form/confirmation state ONLY when the modal opens (not when applying a preset changes image flags)
   useEffect(() => {
     if (!open) return;
     setNewName("");
-    setIncludeBgImage(hasAnyBgImage);
-    setIncludeLogoImage(hasAnyLogoImage);
+    setIncludeBgImage(latestImageFlagsRef.current.hasAnyBgImage);
+    setIncludeLogoImage(latestImageFlagsRef.current.hasAnyLogoImage);
     setRenamingId(null);
     setConfirmOverwriteId(null);
     setConfirmDeleteId(null);
-    if (focusSaveOnOpen) {
-      window.setTimeout(() => saveInputRef.current?.focus(), 40);
-    }
-  }, [open, focusSaveOnOpen, hasAnyBgImage, hasAnyLogoImage]);
+    if (!focusSaveOnOpen) return;
+    const focusTimer = window.setTimeout(() => saveInputRef.current?.focus(), 40);
+    return () => window.clearTimeout(focusTimer);
+  }, [open, focusSaveOnOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -180,256 +158,57 @@ export function PresetsModal({
         !applyOptions.applyBundledImages ? " • Keep Images" : ""
       }`;
 
-  const renderPresetCard = (preset: PresetSummary) => {
-    const isRenaming = renamingId === preset.id;
-    const isConfirmingDelete = confirmDeleteId === preset.id;
-    const isConfirmingOverwrite = confirmOverwriteId === preset.id;
-    const isApplying = isApplyingId === preset.id;
-
-    return (
-      <div
-        key={preset.id}
-        className={`rounded-lg border p-3 transition ${
-          preset.isDefault
-            ? "border-[#FF6600]/65 bg-[#FF6600]/8"
-            : "border-[#434343] bg-[#2a2a2a] hover:border-[#5a5a5a]"
-        }`}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            {isRenaming ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const clean = renameValue.trim();
-                  if (!clean) return;
-                  onRenamePreset(preset.id, clean);
-                  setRenamingId(null);
-                }}
-                className="flex items-center gap-1.5"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  value={renameValue}
-                  onChange={(e) => setRenameValue(e.target.value)}
-                  className="min-w-0 flex-1 rounded border border-[#3771C8] bg-[#161616] px-2 py-0.5 text-xs text-white focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="rounded bg-[#00AA00] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#009200]"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRenamingId(null)}
-                  className="rounded border border-[#434343] bg-[#1e1e1e] px-2 py-0.5 text-[11px] text-neutral-300"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </form>
-            ) : (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="truncate font-semibold text-white">{preset.name}</span>
-                {preset.isDefault && (
-                  <span className="flex items-center gap-0.5 rounded bg-[#FF6600]/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200">
-                    <Star className="h-2.5 w-2.5 fill-[#FF6600] text-[#FF6600]" />
-                    Default
-                  </span>
-                )}
-                {preset.builtIn && (
-                  <span className="rounded bg-[#383838] px-1.5 py-0.5 text-[9px] font-semibold uppercase text-neutral-300">
-                    Built-in
-                  </span>
-                )}
-              </div>
-            )}
-
-            {preset.description && (
-              <p className="mt-0.5 text-[11px] text-neutral-400">{preset.description}</p>
-            )}
-
-            {/* Metadata pills */}
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-              <span className="rounded border border-[#434343] bg-[#1c1c1c] px-1.5 py-0.5 font-mono text-neutral-200">
-                {preset.resolution} •{" "}
-                {preset.customizedRatios.length > 1
-                  ? preset.customizedRatios.join(" + ")
-                  : preset.aspectRatio}
-              </span>
-              <span
-                className={`rounded border px-1.5 py-0.5 ${
-                  preset.lyricsEnabled
-                    ? "border-[#3771C8]/40 bg-[#3771C8]/15 text-blue-200"
-                    : "border-[#434343] bg-[#1c1c1c] text-neutral-500"
-                }`}
-              >
-                {preset.lyricsEnabled ? "Lyrics On" : "Lyrics Hidden"}
-              </span>
-              <span
-                className={`rounded border px-1.5 py-0.5 ${
-                  preset.visualizerEnabled
-                    ? "border-[#00AA00]/40 bg-[#00AA00]/15 text-emerald-200"
-                    : "border-[#434343] bg-[#1c1c1c] text-neutral-500"
-                }`}
-              >
-                {preset.visualizerEnabled ? "Visualizer On" : "Visualizer Off"}
-              </span>
-              {preset.hasLogoImage && (
-                <span className="flex items-center gap-1 rounded border border-[#00AA00]/40 bg-[#00AA00]/10 px-1.5 py-0.5 text-emerald-200">
-                  <Sparkles className="h-2.5 w-2.5" />
-                  Logo img
-                </span>
-              )}
-              {preset.hasBackgroundImage && (
-                <span className="flex items-center gap-1 rounded border border-[#3771C8]/40 bg-[#3771C8]/10 px-1.5 py-0.5 text-blue-200">
-                  <ImageIcon className="h-2.5 w-2.5" />
-                  BG img
-                </span>
-              )}
-              {!preset.builtIn && (
-                <span className="text-neutral-500">• {formatUpdatedAt(preset.updatedAt)}</span>
-              )}
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="flex shrink-0 items-center gap-1">
-            {isConfirmingDelete ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDeletePreset(preset.id);
-                    setConfirmDeleteId(null);
-                  }}
-                  className="rounded bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
-                >
-                  Delete
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteId(null)}
-                  className="rounded border border-[#434343] bg-[#1e1e1e] px-2 py-1 text-[11px] text-neutral-300"
-                >
-                  Cancel
-                </button>
-              </>
-            ) : isConfirmingOverwrite ? (
-              <>
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => {
-                    onOverwritePreset({
-                      id: preset.id,
-                      name: preset.name,
-                      includeBackgroundImage: hasAnyBgImage && includeBgImage,
-                      includeLogoImage: hasAnyLogoImage && includeLogoImage,
-                    });
-                    setConfirmOverwriteId(null);
-                  }}
-                  className="rounded bg-[#FF6600] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#e55b00] disabled:opacity-50"
-                >
-                  Overwrite
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmOverwriteId(null)}
-                  className="rounded border border-[#434343] bg-[#1e1e1e] px-2 py-1 text-[11px] text-neutral-300"
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={!anySectionSelected || isApplying}
-                  onClick={() => onApplyPreset(preset.id, applyOptions)}
-                  className="flex items-center gap-1 rounded bg-[#3771C8] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#2f62b0] disabled:cursor-not-allowed disabled:opacity-45"
-                  title="Apply preset (undoable with Ctrl+Z)"
-                >
-                  {isApplying && <Loader2 className="h-3 w-3 animate-spin" />}
-                  <span>Apply</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onSetDefaultPreset(preset.isDefault ? null : preset.id)}
-                  className={`rounded border p-1.5 transition ${
-                    preset.isDefault
-                      ? "border-[#FF6600]/60 bg-[#FF6600]/20 text-[#FF6600] hover:bg-[#FF6600]/30"
-                      : "border-[#434343] bg-[#1e1e1e] text-neutral-400 hover:border-[#FF6600]/60 hover:text-amber-200"
-                  }`}
-                  title={
-                    preset.isDefault
-                      ? "Unset Default Preset (New Blank will use factory defaults)"
-                      : "Set as Default Preset for New Blank projects"
-                  }
-                >
-                  <Star className={`h-3.5 w-3.5 ${preset.isDefault ? "fill-[#FF6600]" : ""}`} />
-                </button>
-
-                {!preset.builtIn && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmDeleteId(null);
-                        setConfirmOverwriteId(preset.id);
-                      }}
-                      className="rounded border border-[#434343] bg-[#1e1e1e] p-1.5 text-neutral-300 hover:border-[#FF6600] hover:text-amber-200"
-                      title="Update preset with current studio settings"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmDeleteId(null);
-                        setConfirmOverwriteId(null);
-                        setRenamingId(preset.id);
-                        setRenameValue(preset.name);
-                      }}
-                      className="rounded border border-[#434343] bg-[#1e1e1e] p-1.5 text-neutral-300 hover:border-[#3771C8] hover:text-white"
-                      title="Rename preset"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onDuplicatePreset(preset.id)}
-                  className="rounded border border-[#434343] bg-[#1e1e1e] p-1.5 text-neutral-300 hover:border-[#3771C8] hover:text-white"
-                  title={preset.builtIn ? "Save editable copy to My Presets" : "Duplicate preset"}
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </button>
-
-                {!preset.builtIn && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmOverwriteId(null);
-                      setConfirmDeleteId(preset.id);
-                    }}
-                    className="rounded border border-[#434343] bg-[#1e1e1e] p-1.5 text-neutral-400 hover:border-red-500/60 hover:text-red-400"
-                    title="Delete preset"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const renderCard = (preset: PresetSummary) => (
+    <PresetCard
+      key={preset.id}
+      preset={preset}
+      isRenaming={renamingId === preset.id}
+      renameValue={renameValue}
+      isConfirmingDelete={confirmDeleteId === preset.id}
+      isConfirmingOverwrite={confirmOverwriteId === preset.id}
+      isApplying={isApplyingId === preset.id}
+      isSaving={isSaving}
+      canApply={anySectionSelected}
+      onChangeRenameValue={setRenameValue}
+      onSubmitRename={(id, clean) => {
+        onRenamePreset(id, clean);
+        setRenamingId(null);
+      }}
+      onCancelRename={() => setRenamingId(null)}
+      onStartRename={(p) => {
+        setConfirmDeleteId(null);
+        setConfirmOverwriteId(null);
+        setRenamingId(p.id);
+        setRenameValue(p.name);
+      }}
+      onRequestDelete={(id) => {
+        setConfirmOverwriteId(null);
+        setConfirmDeleteId(id);
+      }}
+      onCancelDelete={() => setConfirmDeleteId(null)}
+      onConfirmDelete={(id) => {
+        onDeletePreset(id);
+        setConfirmDeleteId(null);
+      }}
+      onRequestOverwrite={(id) => {
+        setConfirmDeleteId(null);
+        setConfirmOverwriteId(id);
+      }}
+      onCancelOverwrite={() => setConfirmOverwriteId(null)}
+      onConfirmOverwrite={(p) => {
+        onOverwritePreset({
+          id: p.id,
+          name: p.name,
+          includeBackgroundImage: hasAnyBgImage && includeBgImage,
+          includeLogoImage: hasAnyLogoImage && includeLogoImage,
+        });
+        setConfirmOverwriteId(null);
+      }}
+      onApply={(id) => onApplyPreset(id, applyOptions)}
+      onToggleDefault={(p) => onSetDefaultPreset(p.isDefault ? null : p.id)}
+      onDuplicate={onDuplicatePreset}
+    />
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
@@ -598,7 +377,6 @@ export function PresetsModal({
 
           {applyOptionsOpen && (
             <div className="mt-2.5 space-y-2.5 border-t border-[#303030] pt-2.5">
-              {/* Scope */}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
                   Target:
@@ -629,7 +407,6 @@ export function PresetsModal({
                 </div>
               </div>
 
-              {/* Section Checkboxes */}
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] text-neutral-200">
                 {(
                   [
@@ -654,7 +431,6 @@ export function PresetsModal({
                 ))}
               </div>
 
-              {/* Image replacement option */}
               {(applyOptions.applyLogo || applyOptions.applyBackground) && (
                 <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-300 select-none">
                   <input
@@ -693,7 +469,6 @@ export function PresetsModal({
             </div>
           ) : (
             <>
-              {/* My Presets */}
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
@@ -712,16 +487,15 @@ export function PresetsModal({
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-2">{userPresets.map(renderPresetCard)}</div>
+                  <div className="space-y-2">{userPresets.map(renderCard)}</div>
                 )}
               </section>
 
-              {/* Built-in Starters */}
               <section className="space-y-2">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
                   Built-in Starters ({builtInPresets.length})
                 </h3>
-                <div className="space-y-2">{builtInPresets.map(renderPresetCard)}</div>
+                <div className="space-y-2">{builtInPresets.map(renderCard)}</div>
               </section>
             </>
           )}

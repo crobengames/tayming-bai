@@ -1,6 +1,11 @@
-import { CheckCircle2, Eye, EyeOff, KeyRound, X } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, KeyRound, X, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { AlignmentSpeed, AppServerConfig } from "../shared/types";
+import {
+  FALLBACK_MODEL_CHAIN,
+  GEMINI_MODEL_OPTIONS,
+  type AlignmentSpeed,
+  type AppServerConfig,
+} from "../shared/types";
 import type { ClientSettings } from "../hooks/useProjectDraft";
 
 interface SettingsModalProps {
@@ -35,6 +40,15 @@ export function SettingsModal({
     }
   }, [open, settings, serverConfig.defaultModel]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -64,7 +78,11 @@ export function SettingsModal({
                   serverConfig.ffmpegAvailable ? "text-[#00AA00]" : "text-red-400"
                 }`}
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
+                {serverConfig.ffmpegAvailable ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5" />
+                )}
                 {serverConfig.ffmpegAvailable ? "Ready" : "Missing"}
               </div>
             </div>
@@ -117,13 +135,11 @@ export function SettingsModal({
               onChange={(e) => setModel(e.target.value)}
               className="w-full rounded border border-[#434343] bg-[#181818] px-2.5 py-2 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
             >
-              <option value="gemini-helium">gemini-helium (Default — fast & accurate)</option>
-              <option value="gemini-4-hydrogen">gemini-4-hydrogen (Fast general multimodal)</option>
-              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest / lowest cost)</option>
-              <option value="gemini-4-neon">gemini-4-neon (Higher accuracy for tricky songs)</option>
-              <option value="gemini-transcribe-1">
-                gemini-transcribe-1 (Dedicated speech-to-text, auto-gen only)
-              </option>
+              {GEMINI_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </label>
 
@@ -168,7 +184,7 @@ export function SettingsModal({
               <p className="mt-0.5 text-[10px] text-neutral-400">
                 If the primary model errors or times out, automatically retry with{" "}
                 <span className="font-mono text-neutral-300">
-                  gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite
+                  {FALLBACK_MODEL_CHAIN.join(" → ")}
                 </span>{" "}
                 reusing the same uploaded audio.
               </p>

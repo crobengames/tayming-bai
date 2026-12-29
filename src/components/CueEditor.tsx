@@ -1,20 +1,22 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { Download, Eye, EyeOff, Plus, Scissors, Trash2 } from "lucide-react";
 import { stripMp4Extension, type LyricCue } from "../shared/types";
+import { round3 } from "../shared/colorUtils";
 import {
   applyOffset,
   createCueId,
-  findActiveCueIndex,
   formatLrc,
   formatSrt,
   formatTimestamp,
   parseTimestamp,
 } from "../shared/subtitles";
+import { useEditableDraft } from "../hooks/useEditableDraft";
+import { useActiveCueIndex, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 
 interface CueEditorProps {
   cues: LyricCue[];
   offsetMs: number;
-  currentTime: number;
+  playbackStore: PlaybackTimeStore;
   duration: number;
   outputName: string;
   lyricsVisible: boolean;
@@ -33,10 +35,56 @@ function triggerDownload(content: string, filename: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
-export function CueEditor({
+interface CueTimestampInputProps {
+  valueSec: number;
+  title: string;
+  onCommit: (sec: number) => void;
+}
+
+function CueTimestampInput({ valueSec, title, onCommit }: CueTimestampInputProps) {
+  const draft = useEditableDraft<number>({
+    value: valueSec,
+    format: formatTimestamp,
+    parse: (text) => {
+      const parsed = parseTimestamp(text);
+      return parsed !== null ? round3(parsed) : null;
+    },
+    onCommit,
+  });
+
+  return (
+    <input
+      type="text"
+      value={draft.text}
+      onFocus={(e) => {
+        draft.startEditing();
+        e.currentTarget.select();
+      }}
+      onChange={(e) => draft.setDraft(e.target.value)}
+      onBlur={draft.commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          draft.commit();
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          draft.cancel();
+          e.currentTarget.blur();
+        }
+      }}
+      className={`w-16 rounded border bg-[#191919] px-1 py-0.5 text-center font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none ${
+        draft.hasError ? "border-red-500/80" : "border-[#434343]"
+      }`}
+      title={title}
+    />
+  );
+}
+
+export const CueEditor = memo(function CueEditor({
   cues,
   offsetMs,
-  currentTime,
+  playbackStore,
   duration,
   outputName,
   lyricsVisible,
@@ -44,16 +92,28 @@ export function CueEditor({
   onChangeCues,
   onSeek,
 }: CueEditorProps) {
-  const shifted = applyOffset(cues, offsetMs, duration > 0 ? duration : undefined);
-  const activeIdx = findActiveCueIndex(shifted, currentTime);
+  const shifted = useMemo(
+    () => applyOffset(cues, offsetMs, duration > 0 ? duration : undefined),
+    [cues, offsetMs, duration]
+  );
+  const activeIdx = useActiveCueIndex(playbackStore, shifted);
+  const activeCueId = activeIdx !== -1 ? shifted[activeIdx]?.id ?? null : null;
   const activeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [activeIdx]);
+    if (activeCueId && activeRef.current) {
+      activeRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [activeCueId]);
+
+  const getRawAtPlayhead = () =>
+    Math.max(0, round3(playbackStore.getTime() - offsetMs / 1000));
 
   const updateCue = (id: string, patch: Partial<LyricCue>) => {
-    onChangeCues(cues.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    const next = cues
+      .map((c) => (c.id === id ? { ...c, ...patch } : c))
+      .sort((a, b) => a.startSec - b.startSec);
+    onChangeCues(next);
   };
 
   const deleteCue = (id: string) => {
@@ -61,32 +121,24 @@ export function CueEditor({
   };
 
   const addCueAtPlayhead = () => {
-    const startSec = Math.max(0, Number((currentTime - offsetMs / 1000).toFixed(3)));
-    const endSec = Math.max(startSec + 0.5, Number((startSec + 3).toFixed(3)));
-    const next: LyricCue = { id: createCueId(), startSec, endSec, text: "New lyric line" };
-    onChangeCues([...cues, next].sort((a, b) => a.startSec - b.startSec));
+    const startSec = getRawAtPlayhead();
+    const endSec = round3(startSec + 3);
+    const newCue: LyricCue = {
+      id: createCueId(),
+      startSec,
+      endSec,
+      text: "New lyric line",
+    };
+    const next = [...cues, newCue].sort((a, b) => a.startSec - b.startSec);
+    onChangeCues(next);
   };
 
   const splitCue = (cue: LyricCue) => {
-    const midTime = Number(((cue.startSec + cue.endSec) / 2).toFixed(3));
-    const explicitLines = cue.text
-      .replace(/\r\n/g, "\n")
-      .replace(/\r/g, "\n")
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    let firstText: string;
-    let secondText: string;
-    if (explicitLines.length >= 2) {
-      firstText = explicitLines[0];
-      secondText = explicitLines.slice(1).join("\n");
-    } else {
-      const words = cue.text.trim().split(/\s+/);
-      const mid = Math.max(1, Math.floor(words.length / 2));
-      firstText = words.slice(0, mid).join(" ");
-      secondText = words.slice(mid).join(" ") || "...";
-    }
+    const midTime = round3((cue.startSec + cue.endSec) / 2);
+    const words = cue.text.trim().split(/\s+/);
+    const midWord = Math.max(1, Math.floor(words.length / 2));
+    const firstText = words.slice(0, midWord).join(" ") || cue.text;
+    const secondText = words.slice(midWord).join(" ") || cue.text;
 
     const first: LyricCue = {
       ...cue,
@@ -190,8 +242,7 @@ export function CueEditor({
       ) : (
         <div className="flex-1 space-y-2 overflow-y-auto pr-1">
           {cues.map((cue, index) => {
-            const isActive = shifted[activeIdx]?.id === cue.id;
-            const rawAtPlayhead = Math.max(0, Number((currentTime - offsetMs / 1000).toFixed(3)));
+            const isActive = activeCueId === cue.id;
 
             return (
               <div
@@ -218,58 +269,48 @@ export function CueEditor({
                   </button>
 
                   <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      defaultValue={formatTimestamp(cue.startSec)}
-                      key={`start-${cue.id}-${cue.startSec}`}
-                      onBlur={(e) => {
-                        const parsed = parseTimestamp(e.target.value);
-                        if (parsed !== null) {
-                          updateCue(cue.id, {
-                            startSec: Number(parsed.toFixed(3)),
-                            endSec: Math.max(parsed + 0.2, cue.endSec),
-                          });
-                        }
-                      }}
-                      className="w-16 rounded border border-[#434343] bg-[#191919] px-1 py-0.5 text-center font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+                    <CueTimestampInput
+                      valueSec={cue.startSec}
                       title="Start time (MM:SS.xx or seconds)"
+                      onCommit={(sec) =>
+                        updateCue(cue.id, {
+                          startSec: sec,
+                          endSec: Math.max(sec + 0.2, cue.endSec),
+                        })
+                      }
                     />
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const rawAtPlayhead = getRawAtPlayhead();
                         updateCue(cue.id, {
                           startSec: rawAtPlayhead,
                           endSec: Math.max(rawAtPlayhead + 0.3, cue.endSec),
-                        })
-                      }
+                        });
+                      }}
                       className="rounded border border-[#434343] bg-[#1e1e1e] px-1 py-0.5 text-[9px] text-neutral-400 hover:border-[#FF6600] hover:text-white"
                       title="Set start time to current playhead"
                     >
                       In
                     </button>
                     <span className="text-[10px] text-neutral-600">→</span>
-                    <input
-                      type="text"
-                      defaultValue={formatTimestamp(cue.endSec)}
-                      key={`end-${cue.id}-${cue.endSec}`}
-                      onBlur={(e) => {
-                        const parsed = parseTimestamp(e.target.value);
-                        if (parsed !== null) {
-                          updateCue(cue.id, {
-                            endSec: Math.max(cue.startSec + 0.15, Number(parsed.toFixed(3))),
-                          });
-                        }
-                      }}
-                      className="w-16 rounded border border-[#434343] bg-[#191919] px-1 py-0.5 text-center font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+                    <CueTimestampInput
+                      valueSec={cue.endSec}
                       title="End time (MM:SS.xx or seconds)"
+                      onCommit={(sec) =>
+                        updateCue(cue.id, {
+                          endSec: Math.max(cue.startSec + 0.15, sec),
+                        })
+                      }
                     />
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const rawAtPlayhead = getRawAtPlayhead();
                         updateCue(cue.id, {
                           endSec: Math.max(cue.startSec + 0.2, rawAtPlayhead),
-                        })
-                      }
+                        });
+                      }}
                       className="rounded border border-[#434343] bg-[#1e1e1e] px-1 py-0.5 text-[9px] text-neutral-400 hover:border-[#FF6600] hover:text-white"
                       title="Set end time to current playhead"
                     >
@@ -312,4 +353,4 @@ export function CueEditor({
       )}
     </div>
   );
-}
+});

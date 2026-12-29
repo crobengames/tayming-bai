@@ -3,7 +3,6 @@ import { Maximize2, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide
 import {
   DEFAULT_FADE_DURATION_SEC,
   MAX_FADE_DURATION_SEC,
-  MIN_FADE_DURATION_SEC,
   type ExportFadeMode,
   type LyricCue,
   type MediaAsset,
@@ -11,26 +10,31 @@ import {
 import { findActiveCueIndex, formatTimestamp } from "../shared/subtitles";
 import {
   MIN_EXPORT_CLIP_SEC,
+  computeWindowRangeFromStart,
   resolveExportFadeConfig,
   resolveExportTrimRange,
 } from "../shared/exportTiming";
 import {
+  HANDLE_SNAP_PX,
   WAVEFORM_MAX_ZOOM,
   WAVEFORM_MIN_ZOOM,
   clampViewport,
   computeAutoFollowViewStart,
+  computeSnappedFadeDrag,
+  normalizeTrimRangePatch,
+  resolveFadeControlProps,
   snapTimeToTarget,
   stepZoomLevel,
   timeToViewportRatio,
   viewportRatioToTime,
   zoomAroundAnchor,
+  type FadeConfigPatch,
+  type TrimRangePatch,
   type WaveformViewport,
 } from "../shared/waveform";
+import { FadeControls } from "./FadeControls";
 import { WaveformCanvas } from "./WaveformCanvas";
 import { WaveformFadeOverlay } from "./WaveformFadeOverlay";
-import { FadeControls, type FadeConfigPatch } from "./FadeControls";
-
-const HANDLE_SNAP_PX = 8;
 
 interface WaveformSeekBarProps {
   audioAsset: MediaAsset | null;
@@ -49,11 +53,14 @@ interface WaveformSeekBarProps {
   fadeOutEnabled?: boolean;
   fadeOutSec?: number;
   fadeMode?: ExportFadeMode;
+  isLengthLocked?: boolean;
+  lockedLengthSec?: number;
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
   onScrubEnd?: (sec: number) => void;
-  onChangeTrimRange?: (patch: { trimStartSec?: number; trimEndSec?: number }) => void;
+  onChangeTrimRange?: (patch: TrimRangePatch) => void;
   onChangeFade?: (patch: FadeConfigPatch) => void;
+  onChangeLengthLock?: (locked: boolean, lengthSec?: number) => void;
   onEditDragStart?: () => void;
   onEditDragEnd?: () => void;
 }
@@ -70,14 +77,6 @@ interface HoverInfo {
 function formatZoomLabel(zoom: number): string {
   const rounded = Math.round(zoom * 10) / 10;
   return Number.isInteger(rounded) ? `${rounded}x` : `${rounded.toFixed(1)}x`;
-}
-
-function round2(val: number): number {
-  return Math.round(val * 100) / 100;
-}
-
-function round1(val: number): number {
-  return Math.round(val * 10) / 10;
 }
 
 export function WaveformSeekBar({
@@ -97,11 +96,14 @@ export function WaveformSeekBar({
   fadeOutEnabled = false,
   fadeOutSec = DEFAULT_FADE_DURATION_SEC,
   fadeMode = "audio",
+  isLengthLocked = false,
+  lockedLengthSec = 60,
   onSeek,
   onScrubStart,
   onScrubEnd,
   onChangeTrimRange,
   onChangeFade,
+  onChangeLengthLock,
   onEditDragStart,
   onEditDragEnd,
 }: WaveformSeekBarProps) {
@@ -110,6 +112,9 @@ export function WaveformSeekBar({
   const fadePopoverRef = useRef<HTMLDivElement>(null);
 
   const [viewport, setViewport] = useState<WaveformViewport>(() => clampViewport(1, 0));
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+
   const [dragMode, setDragMode] = useState<TrackDragMode>(null);
   const [scrubTime, setScrubTime] = useState(0);
   const [snappedToPlayhead, setSnappedToPlayhead] = useState(false);
@@ -122,14 +127,12 @@ export function WaveformSeekBar({
   const isZoomed = viewport.zoom > WAVEFORM_MIN_ZOOM + 1e-4;
   const isScrubbing = dragMode === "scrub";
 
-  // Reset zoom & popover whenever the loaded audio track changes
   useEffect(() => {
     setViewport(clampViewport(1, 0));
     setHoverInfo(null);
     setFadePopoverOpen(false);
   }, [audioAsset?.id]);
 
-  // Close Fade popover on outside click
   useEffect(() => {
     if (!fadePopoverOpen) return;
     const onPointerDownOutside = (e: PointerEvent) => {
@@ -152,7 +155,7 @@ export function WaveformSeekBar({
     });
   }, [currentTime, duration, hasAudio, isPlaying, isZoomed, dragMode, isPanning]);
 
-  // Native non-passive wheel listener: Ctrl+Wheel zooms anchored at cursor; Shift+Wheel / deltaX pans
+  // Native non-passive wheel listener registered stably via viewportRef (no listener thrashing)
   useEffect(() => {
     const el = trackRef.current;
     if (!el || !hasAudio) return;
@@ -168,10 +171,11 @@ export function WaveformSeekBar({
         return;
       }
 
-      if (viewport.zoom > WAVEFORM_MIN_ZOOM + 1e-4 && (e.shiftKey || Math.abs(e.deltaX) > 0)) {
+      const vp = viewportRef.current;
+      if (vp.zoom > WAVEFORM_MIN_ZOOM + 1e-4 && (e.shiftKey || Math.abs(e.deltaX) > 0)) {
         e.preventDefault();
         const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-        const span = viewport.viewEnd - viewport.viewStart;
+        const span = vp.viewEnd - vp.viewStart;
         const panShift = (rawDelta / 600) * span;
         setViewport((prev) => clampViewport(prev.zoom, prev.viewStart + panShift));
       }
@@ -179,7 +183,7 @@ export function WaveformSeekBar({
 
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [hasAudio, viewport.zoom, viewport.viewStart, viewport.viewEnd]);
+  }, [hasAudio]);
 
   const displayTime = isScrubbing ? scrubTime : currentTime;
   const playheadTrackRatio = hasAudio ? Math.max(0, Math.min(1, displayTime / duration)) : 0;
@@ -204,11 +208,21 @@ export function WaveformSeekBar({
     },
     trimRange: exportTrimRange,
   });
+  const fadeProps = resolveFadeControlProps({
+    fadeInEnabled: fadeConfig.fadeInSec > 0 && (fadeInEnabled || Boolean(trimFadeEdges)),
+    fadeInSec: fadeConfig.fadeInSec > 0 ? fadeConfig.fadeInSec : fadeInSec,
+    fadeOutEnabled: fadeConfig.fadeOutSec > 0 && (fadeOutEnabled || Boolean(trimFadeEdges)),
+    fadeOutSec: fadeConfig.fadeOutSec > 0 ? fadeConfig.fadeOutSec : fadeOutSec,
+    fadeMode,
+    resolvedFade: fadeConfig,
+  });
 
-  const trimStartTrackRatio =
-    hasAudio ? exportTrimRange.startSec / exportTrimRange.fullDurationSec : 0;
-  const trimEndTrackRatio =
-    hasAudio ? exportTrimRange.endSec / exportTrimRange.fullDurationSec : 1;
+  const trimStartTrackRatio = hasAudio
+    ? exportTrimRange.startSec / exportTrimRange.fullDurationSec
+    : 0;
+  const trimEndTrackRatio = hasAudio
+    ? exportTrimRange.endSec / exportTrimRange.fullDurationSec
+    : 1;
 
   const trimStartViewportRatio = hasAudio
     ? timeToViewportRatio(exportTrimRange.startSec, viewport, duration)
@@ -253,40 +267,36 @@ export function WaveformSeekBar({
     return items;
   }, [hasAudio, shiftedCues, viewport.viewStart, viewport.viewEnd, duration]);
 
-  const computeLocalRatio = (clientX: number): number => {
+  /** Reads track rect ONCE per pointer event and derives ratio, time, and snap threshold together. */
+  const readPointerPosition = (clientX: number, bypassSnap: boolean) => {
     const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return 0;
-    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  };
-
-  const getSnapThresholdSec = (bypassSnap: boolean): number => {
-    if (bypassSnap || !hasAudio) return 0;
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return 0;
+    if (!rect || rect.width <= 0 || !hasAudio) {
+      return { localRatio: 0, timeSec: 0, thresholdSec: 0 };
+    }
+    const localRatio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const timeSec = viewportRatioToTime(localRatio, viewport, duration);
     const visibleDurationSec = (viewport.viewEnd - viewport.viewStart) * duration;
-    return (HANDLE_SNAP_PX / rect.width) * visibleDurationSec;
+    const thresholdSec = bypassSnap ? 0 : (HANDLE_SNAP_PX / rect.width) * visibleDurationSec;
+    return { localRatio, timeSec, thresholdSec };
   };
 
   const emitTrimRange = (nextStart: number, nextEnd: number) => {
     if (!onChangeTrimRange || !hasAudio) return;
-    const clampedStart = round2(
-      Math.max(0, Math.min(exportTrimRange.fullDurationSec - minClip, nextStart))
-    );
-    const clampedEnd = round2(
-      Math.max(clampedStart + minClip, Math.min(exportTrimRange.fullDurationSec, nextEnd))
-    );
-    const isFullStart = clampedStart <= 0.01;
-    const isFullEnd = clampedEnd >= exportTrimRange.fullDurationSec - 0.01;
-    onChangeTrimRange({
-      trimStartSec: isFullStart ? undefined : clampedStart,
-      trimEndSec: isFullEnd ? undefined : clampedEnd,
-    });
+    onChangeTrimRange(normalizeTrimRangePatch(nextStart, nextEnd, exportTrimRange.fullDurationSec));
   };
 
-  const buildHoverInfo = (clientX: number): HoverInfo | null => {
+  const emitWindowFromStart = (desiredStart: number) => {
+    if (!onChangeTrimRange || !hasAudio) return;
+    const win = computeWindowRangeFromStart({
+      startSec: desiredStart,
+      maxLengthSec: lockedLengthSec,
+      totalDurationSec: exportTrimRange.fullDurationSec,
+    });
+    emitTrimRange(win.startSec, win.endSec);
+  };
+
+  const buildHoverFromPos = (localRatio: number, timeSec: number): HoverInfo | null => {
     if (!hasAudio) return null;
-    const localRatio = computeLocalRatio(clientX);
-    const timeSec = viewportRatioToTime(localRatio, viewport, duration);
     const cueIdx = findActiveCueIndex(shiftedCues, timeSec);
     const cueText = cueIdx !== -1 ? shiftedCues[cueIdx].text.replace(/\s+/g, " ").trim() : null;
     return { localRatio, timeSec, cueIdx, cueText };
@@ -313,13 +323,9 @@ export function WaveformSeekBar({
 
   const applyActiveDrag = (
     mode: Exclude<TrackDragMode, null>,
-    clientX: number,
-    shiftKey: boolean
+    sec: number,
+    thresholdSec: number
   ) => {
-    const localRatio = computeLocalRatio(clientX);
-    const sec = viewportRatioToTime(localRatio, viewport, duration);
-    const thresholdSec = getSnapThresholdSec(shiftKey);
-
     if (mode === "scrub") {
       setScrubTime(sec);
       onSeek(sec);
@@ -328,14 +334,22 @@ export function WaveformSeekBar({
 
     if (mode === "trim-start") {
       const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
-      const maxStart = exportTrimRange.endSec - minClip;
+      const maxStart = isLengthLocked
+        ? exportTrimRange.fullDurationSec - minClip
+        : exportTrimRange.endSec - minClip;
       const canSnap = snapped.snapped && snapped.value <= maxStart;
       setSnappedToPlayhead(canSnap);
-      emitTrimRange(Math.min(canSnap ? snapped.value : sec, maxStart), exportTrimRange.endSec);
+      const targetStart = Math.min(canSnap ? snapped.value : sec, maxStart);
+      if (isLengthLocked) {
+        emitWindowFromStart(targetStart);
+      } else {
+        emitTrimRange(targetStart, exportTrimRange.endSec);
+      }
       return;
     }
 
     if (mode === "trim-end") {
+      if (isLengthLocked) onChangeLengthLock?.(false);
       const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
       const minEnd = exportTrimRange.startSec + minClip;
       const canSnap = snapped.snapped && snapped.value >= minEnd;
@@ -344,92 +358,32 @@ export function WaveformSeekBar({
       return;
     }
 
-    if (mode === "fade-in" && onChangeFade) {
-      const maxFade = Math.min(
-        MAX_FADE_DURATION_SEC,
-        Math.max(0, exportTrimRange.clipDurationSec - fadeConfig.fadeOutSec)
-      );
-      const snappedPlayhead = snapTimeToTarget(sec, currentTime, thresholdSec);
-      let targetSec = sec;
-      let didSnapPlayhead = false;
-      if (
-        snappedPlayhead.snapped &&
-        snappedPlayhead.value >= exportTrimRange.startSec &&
-        snappedPlayhead.value <= exportTrimRange.startSec + maxFade
-      ) {
-        targetSec = snappedPlayhead.value;
-        didSnapPlayhead = true;
-      }
-      setSnappedToPlayhead(didSnapPlayhead);
-
-      let dur = Math.max(0, Math.min(maxFade, targetSec - exportTrimRange.startSec));
-      if (!didSnapPlayhead && !shiftKey && dur > 0) {
-        const halfSec = Math.round(dur * 2) / 2;
-        if (Math.abs(dur - halfSec) <= Math.min(0.12, thresholdSec * 0.6)) {
-          dur = halfSec;
-        }
-      }
-
-      if (dur < MIN_FADE_DURATION_SEC) {
-        onChangeFade({ fadeInEnabled: false, trimFadeEdges: false });
-      } else {
-        onChangeFade({
-          fadeInEnabled: true,
-          fadeInSec: Math.max(MIN_FADE_DURATION_SEC, round1(dur)),
-          trimFadeEdges: false,
-        });
-      }
-      return;
-    }
-
-    if (mode === "fade-out" && onChangeFade) {
-      const maxFade = Math.min(
-        MAX_FADE_DURATION_SEC,
-        Math.max(0, exportTrimRange.clipDurationSec - fadeConfig.fadeInSec)
-      );
-      const snappedPlayhead = snapTimeToTarget(sec, currentTime, thresholdSec);
-      let targetSec = sec;
-      let didSnapPlayhead = false;
-      if (
-        snappedPlayhead.snapped &&
-        snappedPlayhead.value <= exportTrimRange.endSec &&
-        snappedPlayhead.value >= exportTrimRange.endSec - maxFade
-      ) {
-        targetSec = snappedPlayhead.value;
-        didSnapPlayhead = true;
-      }
-      setSnappedToPlayhead(didSnapPlayhead);
-
-      let dur = Math.max(0, Math.min(maxFade, exportTrimRange.endSec - targetSec));
-      if (!didSnapPlayhead && !shiftKey && dur > 0) {
-        const halfSec = Math.round(dur * 2) / 2;
-        if (Math.abs(dur - halfSec) <= Math.min(0.12, thresholdSec * 0.6)) {
-          dur = halfSec;
-        }
-      }
-
-      if (dur < MIN_FADE_DURATION_SEC) {
-        onChangeFade({ fadeOutEnabled: false, trimFadeEdges: false });
-      } else {
-        onChangeFade({
-          fadeOutEnabled: true,
-          fadeOutSec: Math.max(MIN_FADE_DURATION_SEC, round1(dur)),
-          trimFadeEdges: false,
-        });
-      }
+    if ((mode === "fade-in" || mode === "fade-out") && onChangeFade) {
+      const side = mode === "fade-in" ? "in" : "out";
+      const result = computeSnappedFadeDrag({
+        side,
+        rawTimeSec: sec,
+        trimStartSec: exportTrimRange.startSec,
+        trimEndSec: exportTrimRange.endSec,
+        clipDurationSec: exportTrimRange.clipDurationSec,
+        playheadSec: currentTime,
+        snapThresholdSec: thresholdSec,
+        otherFadeSec: side === "in" ? fadeConfig.fadeOutSec : fadeConfig.fadeInSec,
+      });
+      setSnappedToPlayhead(result.snapped);
+      onChangeFade(result.patch);
     }
   };
 
   const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!hasAudio) return;
     e.preventDefault();
-    const localRatio = computeLocalRatio(e.clientX);
-    const targetSec = viewportRatioToTime(localRatio, viewport, duration);
+    const { localRatio, timeSec } = readPointerPosition(e.clientX, true);
     setDragMode("scrub");
-    setScrubTime(targetSec);
-    setHoverInfo(buildHoverInfo(e.clientX));
+    setScrubTime(timeSec);
+    setHoverInfo(buildHoverFromPos(localRatio, timeSec));
     onScrubStart?.();
-    onSeek(targetSec);
+    onSeek(timeSec);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -440,6 +394,9 @@ export function WaveformSeekBar({
     if (!hasAudio) return;
     e.preventDefault();
     e.stopPropagation();
+    if (mode === "trim-end" && isLengthLocked) {
+      onChangeLengthLock?.(false);
+    }
     setDragMode(mode);
     onEditDragStart?.();
     trackRef.current?.setPointerCapture(e.pointerId);
@@ -447,9 +404,10 @@ export function WaveformSeekBar({
 
   const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!hasAudio) return;
-    setHoverInfo(buildHoverInfo(e.clientX));
+    const { localRatio, timeSec, thresholdSec } = readPointerPosition(e.clientX, e.shiftKey);
+    setHoverInfo(buildHoverFromPos(localRatio, timeSec));
     if (!dragMode) return;
-    applyActiveDrag(dragMode, e.clientX, e.shiftKey);
+    applyActiveDrag(dragMode, timeSec, thresholdSec);
   };
 
   const handleTrackPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -459,13 +417,12 @@ export function WaveformSeekBar({
     setSnappedToPlayhead(false);
 
     if (finishedMode === "scrub") {
-      const localRatio = computeLocalRatio(e.clientX);
-      const targetSec = viewportRatioToTime(localRatio, viewport, duration);
-      setScrubTime(targetSec);
+      const { timeSec } = readPointerPosition(e.clientX, true);
+      setScrubTime(timeSec);
       if (onScrubEnd) {
-        onScrubEnd(targetSec);
+        onScrubEnd(timeSec);
       } else {
-        onSeek(targetSec);
+        onSeek(timeSec);
       }
     } else {
       onEditDragEnd?.();
@@ -491,7 +448,6 @@ export function WaveformSeekBar({
     }
   };
 
-  // Slim horizontal scrollbar handlers (active when zoom > 1)
   const handleScrollbarTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isZoomed) return;
     e.preventDefault();
@@ -540,13 +496,25 @@ export function WaveformSeekBar({
   const fadeOutStartPct = fadeOutStartViewportRatio * 100;
 
   const showTrimStartHandle =
-    hasAudio && Boolean(onChangeTrimRange) && trimStartViewportRatio >= -0.02 && trimStartViewportRatio <= 1.02;
+    hasAudio &&
+    Boolean(onChangeTrimRange) &&
+    trimStartViewportRatio >= -0.02 &&
+    trimStartViewportRatio <= 1.02;
   const showTrimEndHandle =
-    hasAudio && Boolean(onChangeTrimRange) && trimEndViewportRatio >= -0.02 && trimEndViewportRatio <= 1.02;
+    hasAudio &&
+    Boolean(onChangeTrimRange) &&
+    trimEndViewportRatio >= -0.02 &&
+    trimEndViewportRatio <= 1.02;
   const showFadeInHandle =
-    hasAudio && Boolean(onChangeFade) && fadeInEndViewportRatio >= -0.02 && fadeInEndViewportRatio <= 1.02;
+    hasAudio &&
+    Boolean(onChangeFade) &&
+    fadeInEndViewportRatio >= -0.02 &&
+    fadeInEndViewportRatio <= 1.02;
   const showFadeOutHandle =
-    hasAudio && Boolean(onChangeFade) && fadeOutStartViewportRatio >= -0.02 && fadeOutStartViewportRatio <= 1.02;
+    hasAudio &&
+    Boolean(onChangeFade) &&
+    fadeOutStartViewportRatio >= -0.02 &&
+    fadeOutStartViewportRatio <= 1.02;
 
   const fadeSummaryLabel = (() => {
     if (!fadeConfig.hasAnyFade) return "Fade";
@@ -556,7 +524,6 @@ export function WaveformSeekBar({
     return parts.join(" • ");
   })();
 
-  // Floating tooltip content (context-aware for dragging trim/fade handles vs scrubbing/hovering)
   const activeTooltip = (() => {
     if (!hasAudio) return null;
     if (dragMode === "trim-start") {
@@ -606,20 +573,22 @@ export function WaveformSeekBar({
       {/* Compact timestamp, Trim/Fade quick controls, & Zoom controls header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs text-neutral-200">
-            {formatTimestamp(displayTime)}
-          </span>
+          <span className="font-mono text-xs text-neutral-200">{formatTimestamp(displayTime)}</span>
 
           {hasAudio && onChangeTrimRange && (
             <div className="flex items-center gap-1 rounded border border-[#383838] bg-[#181818] px-1 py-0.5">
               <button
                 type="button"
-                onClick={() =>
-                  emitTrimRange(
-                    Math.min(currentTime, exportTrimRange.endSec - minClip),
-                    exportTrimRange.endSec
-                  )
-                }
+                onClick={() => {
+                  if (isLengthLocked) {
+                    emitWindowFromStart(currentTime);
+                  } else {
+                    emitTrimRange(
+                      Math.min(currentTime, exportTrimRange.endSec - minClip),
+                      exportTrimRange.endSec
+                    );
+                  }
+                }}
                 className="rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 transition hover:bg-[#2a2a2a] hover:text-white"
                 title="Set Trim Start (In) to current playhead"
               >
@@ -627,23 +596,25 @@ export function WaveformSeekBar({
               </button>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  if (isLengthLocked) onChangeLengthLock?.(false);
                   emitTrimRange(
                     exportTrimRange.startSec,
                     Math.max(currentTime, exportTrimRange.startSec + minClip)
-                  )
-                }
+                  );
+                }}
                 className="rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 transition hover:bg-[#2a2a2a] hover:text-white"
                 title="Set Trim End (Out) to current playhead"
               >
                 Out
               </button>
-              {exportTrimRange.isTrimmed && (
+              {(exportTrimRange.isTrimmed || isLengthLocked) && (
                 <button
                   type="button"
-                  onClick={() =>
-                    onChangeTrimRange({ trimStartSec: undefined, trimEndSec: undefined })
-                  }
+                  onClick={() => {
+                    onChangeLengthLock?.(false);
+                    onChangeTrimRange({ trimStartSec: undefined, trimEndSec: undefined });
+                  }}
                   className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-emerald-300 transition hover:bg-[#00AA00]/20 hover:text-emerald-100"
                   title="Reset Start & End trim to full song"
                 >
@@ -681,18 +652,10 @@ export function WaveformSeekBar({
                     <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-300">
                       Fade In &amp; Fade Out
                     </span>
-                    <span className="text-[9px] text-neutral-500">
-                      Or drag waveform corners
-                    </span>
+                    <span className="text-[9px] text-neutral-500">Or drag waveform corners</span>
                   </div>
                   <FadeControls
-                    fadeInEnabled={fadeConfig.fadeInSec > 0 && (fadeInEnabled || Boolean(trimFadeEdges))}
-                    fadeInSec={fadeConfig.fadeInSec > 0 ? fadeConfig.fadeInSec : fadeInSec}
-                    fadeOutEnabled={
-                      fadeConfig.fadeOutSec > 0 && (fadeOutEnabled || Boolean(trimFadeEdges))
-                    }
-                    fadeOutSec={fadeConfig.fadeOutSec > 0 ? fadeConfig.fadeOutSec : fadeOutSec}
-                    fadeMode={fadeMode}
+                    {...fadeProps}
                     maxFadeSec={exportTrimRange.clipDurationSec}
                     onChangeFade={onChangeFade}
                   />
@@ -750,15 +713,12 @@ export function WaveformSeekBar({
             </div>
           )}
 
-          <span className="font-mono text-xs text-neutral-400">
-            {formatTimestamp(duration)}
-          </span>
+          <span className="font-mono text-xs text-neutral-400">{formatTimestamp(duration)}</span>
         </div>
       </div>
 
-      {/* Main ~44px mirrored waveform seek bar */}
+      {/* Main ~44px mirrored waveform seek bar (role="group" avoids invalid nested ARIA sliders) */}
       <div className="relative">
-        {/* Hover / Scrub / Drag Floating Tooltip */}
         {activeTooltip && (
           <div
             style={{ left: `${activeTooltip.anchorPct}%` }}
@@ -780,11 +740,8 @@ export function WaveformSeekBar({
 
         <div
           ref={trackRef}
-          role="slider"
-          aria-label="Audio seek position"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(duration)}
-          aria-valuenow={Math.round(displayTime)}
+          role="group"
+          aria-label="Audio waveform timeline"
           tabIndex={hasAudio ? 0 : -1}
           onPointerDown={handleTrackPointerDown}
           onPointerMove={handleTrackPointerMove}
@@ -800,7 +757,6 @@ export function WaveformSeekBar({
               : "cursor-not-allowed border-[#2c2c2c] opacity-55"
           }`}
         >
-          {/* Mirrored Vertical-Bar Waveform Canvas */}
           <WaveformCanvas
             peaks={peaks}
             isLoading={isWaveformLoading}
@@ -814,7 +770,6 @@ export function WaveformSeekBar({
             bottomPaddingPx={hasCueLane ? 6 : 0}
           />
 
-          {/* Diagonal Fade In & Fade Out Ramp Overlay */}
           {hasAudio && fadeConfig.hasAnyFade && (
             <WaveformFadeOverlay
               trimStartPct={trimStartPct}
@@ -827,7 +782,6 @@ export function WaveformSeekBar({
             />
           )}
 
-          {/* Export Trim Outside Shading */}
           {hasAudio && exportTrimRange.isTrimmed && (
             <>
               {trimStartViewportRatio > 0 && (
@@ -845,7 +799,6 @@ export function WaveformSeekBar({
             </>
           )}
 
-          {/* Subtle Lyric Cue Regions Lane (Bottom Edge) */}
           {hasAudio && hasCueLane && (
             <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-1.5 border-t border-white/5 bg-black/25">
               {visibleCues.map((cue) => {
@@ -859,11 +812,7 @@ export function WaveformSeekBar({
                       width: `${cue.widthPct}%`,
                     }}
                     className={`absolute top-px bottom-px rounded-[1px] transition-colors ${
-                      isActive
-                        ? "bg-[#FF6600]/90"
-                        : isHovered
-                          ? "bg-white/55"
-                          : "bg-white/22"
+                      isActive ? "bg-[#FF6600]/90" : isHovered ? "bg-white/55" : "bg-white/22"
                     }`}
                   />
                 );
@@ -871,7 +820,6 @@ export function WaveformSeekBar({
             </div>
           )}
 
-          {/* Hover Ghost Hairline */}
           {hoverInfo && hasAudio && !dragMode && (
             <div
               className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-white/45"
@@ -883,15 +831,14 @@ export function WaveformSeekBar({
           {showTrimStartHandle && (
             <div
               role="slider"
+              tabIndex={0}
               aria-label="Trim start handle"
               aria-valuemin={0}
               aria-valuemax={Math.round(exportTrimRange.endSec - minClip)}
               aria-valuenow={Math.round(exportTrimRange.startSec)}
               onPointerDown={(e) => startHandleDrag("trim-start", e)}
-              style={{
-                left: `${Math.max(0, Math.min(100, trimStartPct))}%`,
-              }}
-              className={`group/trimstart absolute top-0 bottom-0 z-20 w-3 cursor-ew-resize ${
+              style={{ left: `${Math.max(0, Math.min(100, trimStartPct))}%` }}
+              className={`group/trimstart absolute top-0 bottom-0 z-20 w-3 cursor-ew-resize focus:outline-none ${
                 trimStartPct <= 1 ? "translate-x-0" : "-translate-x-1/2"
               }`}
               title={`Drag to trim Start (${formatTimestamp(exportTrimRange.startSec)}) • Snaps to playhead (hold Shift to bypass)`}
@@ -917,15 +864,14 @@ export function WaveformSeekBar({
           {showTrimEndHandle && (
             <div
               role="slider"
+              tabIndex={0}
               aria-label="Trim end handle"
               aria-valuemin={Math.round(exportTrimRange.startSec + minClip)}
               aria-valuemax={Math.round(exportTrimRange.fullDurationSec)}
               aria-valuenow={Math.round(exportTrimRange.endSec)}
               onPointerDown={(e) => startHandleDrag("trim-end", e)}
-              style={{
-                left: `${Math.max(0, Math.min(100, trimEndPct))}%`,
-              }}
-              className={`group/trimend absolute top-0 bottom-0 z-20 w-3 cursor-ew-resize ${
+              style={{ left: `${Math.max(0, Math.min(100, trimEndPct))}%` }}
+              className={`group/trimend absolute top-0 bottom-0 z-20 w-3 cursor-ew-resize focus:outline-none ${
                 trimEndPct >= 99 ? "-translate-x-full" : "-translate-x-1/2"
               }`}
               title={`Drag to trim End (${formatTimestamp(exportTrimRange.endSec)}) • Snaps to playhead (hold Shift to bypass)`}
@@ -947,10 +893,11 @@ export function WaveformSeekBar({
             </div>
           )}
 
-          {/* Draggable Top-Corner Fade In Handle (inboard of Start bracket) */}
+          {/* Draggable Top-Corner Fade In Handle */}
           {showFadeInHandle && (
             <div
               role="slider"
+              tabIndex={0}
               aria-label="Fade in duration handle"
               aria-valuemin={0}
               aria-valuemax={Math.round(MAX_FADE_DURATION_SEC * 10)}
@@ -962,7 +909,7 @@ export function WaveformSeekBar({
                     ? `${Math.max(0.8, Math.min(99.2, fadeInEndPct))}%`
                     : `calc(${Math.max(0, Math.min(96, trimStartPct))}% + 10px)`,
               }}
-              className={`absolute top-0 z-25 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize items-start justify-center transition-opacity ${
+              className={`absolute top-0 z-25 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize items-start justify-center transition-opacity focus:opacity-100 focus:outline-none ${
                 fadeConfig.fadeInSec > 0 || dragMode === "fade-in"
                   ? "opacity-100"
                   : "opacity-0 group-hover:opacity-85 hover:!opacity-100"
@@ -985,10 +932,11 @@ export function WaveformSeekBar({
             </div>
           )}
 
-          {/* Draggable Top-Corner Fade Out Handle (inboard of End bracket) */}
+          {/* Draggable Top-Corner Fade Out Handle */}
           {showFadeOutHandle && (
             <div
               role="slider"
+              tabIndex={0}
               aria-label="Fade out duration handle"
               aria-valuemin={0}
               aria-valuemax={Math.round(MAX_FADE_DURATION_SEC * 10)}
@@ -1000,7 +948,7 @@ export function WaveformSeekBar({
                     ? `${Math.max(0.8, Math.min(99.2, fadeOutStartPct))}%`
                     : `calc(${Math.max(4, Math.min(100, trimEndPct))}% - 10px)`,
               }}
-              className={`absolute top-0 z-25 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize items-start justify-center transition-opacity ${
+              className={`absolute top-0 z-25 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize items-start justify-center transition-opacity focus:opacity-100 focus:outline-none ${
                 fadeConfig.fadeOutSec > 0 || dragMode === "fade-out"
                   ? "opacity-100"
                   : "opacity-0 group-hover:opacity-85 hover:!opacity-100"
@@ -1062,7 +1010,6 @@ export function WaveformSeekBar({
                 : "cursor-grab bg-[#4d5364] hover:bg-[#3771C8]/90"
             }`}
           />
-          {/* Mini playhead reference pip on scrollbar */}
           <div
             className="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-[#FF6600]"
             style={{ left: `${playheadTrackRatio * 100}%` }}

@@ -1,17 +1,5 @@
-import { useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Download,
-  ExternalLink,
-  Film,
-  Folder,
-  FolderOpen,
-  Loader2,
-  RotateCcw,
-  Save,
-  XCircle,
-} from "lucide-react";
+import { memo } from "react";
+import { AlertTriangle, Film, Save, XCircle } from "lucide-react";
 import {
   getCurrentYearString,
   stripMp4Extension,
@@ -27,7 +15,10 @@ import {
 } from "../shared/aspectViews";
 import { formatTimestamp } from "../shared/subtitles";
 import { getOutputDimensions, resolveExportTrimRange } from "../shared/exportTiming";
+import type { PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
+import { ExportProgressCard } from "./ExportProgressCard";
 import { ExportRangeSlider } from "./ExportRangeSlider";
+import { FolderLocationBar } from "./FolderLocationBar";
 
 export interface ExportBatchItemState {
   aspectRatio: AspectRatio;
@@ -78,13 +69,18 @@ interface ExportPanelProps {
   lyricsVisible: boolean;
   hasAudio: boolean;
   duration: number;
-  currentTime: number;
+  playbackStore: PlaybackTimeStore;
   waveformPeaks: readonly number[] | null;
   isWaveformLoading?: boolean;
   isPreviewingClip: boolean;
+  isLengthLocked: boolean;
+  lockedLengthSec: number;
   ffmpegAvailable: boolean;
   exportState: ExportState;
   onChangeExport: (patch: Partial<ExportConfig>) => void;
+  onChangeLengthLock: (locked: boolean, lengthSec?: number) => void;
+  onEditDragStart?: () => void;
+  onEditDragEnd?: () => void;
   onSelectAspectRatio: (ratio: AspectRatio) => void;
   onToggleMultiExport: (enabled: boolean) => void;
   onToggleMultiExportRatio: (ratio: AspectRatio) => void;
@@ -100,7 +96,7 @@ interface ExportPanelProps {
   onRevealExport: (filePath: string) => void;
 }
 
-export function ExportPanel({
+export const ExportPanel = memo(function ExportPanel({
   exportConfig,
   customizedByRatio,
   multiExportEnabled,
@@ -115,13 +111,18 @@ export function ExportPanel({
   lyricsVisible,
   hasAudio,
   duration,
-  currentTime,
+  playbackStore,
   waveformPeaks,
   isWaveformLoading = false,
   isPreviewingClip,
+  isLengthLocked,
+  lockedLengthSec,
   ffmpegAvailable,
   exportState,
   onChangeExport,
+  onChangeLengthLock,
+  onEditDragStart,
+  onEditDragEnd,
   onSelectAspectRatio,
   onToggleMultiExport,
   onToggleMultiExportRatio,
@@ -136,12 +137,6 @@ export function ExportPanel({
   onCancelExport,
   onRevealExport,
 }: ExportPanelProps) {
-  const [dirInput, setDirInput] = useState(exportDir);
-
-  useEffect(() => {
-    setDirInput(exportDir);
-  }, [exportDir]);
-
   const { width, height } = getOutputDimensions(exportConfig.resolution, exportConfig.aspectRatio);
   const trimRange = resolveExportTrimRange({
     trimStartSec: exportConfig.trimStartSec,
@@ -149,10 +144,6 @@ export function ExportPanel({
     totalDurationSec: duration,
   });
   const isRunning = exportState.status === "running";
-  const isCustomDir =
-    Boolean(exportDir && defaultExportDir) &&
-    exportDir.toLowerCase() !== defaultExportDir.toLowerCase();
-  const dirChanged = dirInput.trim() !== "" && dirInput.trim() !== exportDir;
 
   const selectedRatios = multiExportEnabled
     ? orderAspectRatios(multiExportRatios)
@@ -165,8 +156,6 @@ export function ExportPanel({
     fileName: `${buildAspectRatioOutputName(exportConfig.outputName, ratio, multiExportEnabled)}.mp4`,
   }));
   const cleanFileName = previewFileNames[0]?.fileName ?? "tayming-bai-video.mp4";
-  const batchItems = exportState.items ?? [];
-  const isMultiProgress = batchItems.length > 1;
 
   return (
     <div className="h-full min-h-0 space-y-4 overflow-y-auto pr-1 text-xs">
@@ -249,9 +238,7 @@ export function ExportPanel({
               onChange={(e) => onToggleMultiExport(e.target.checked)}
               className="h-3.5 w-3.5 rounded accent-[#3771C8]"
             />
-            <span className="font-medium text-neutral-100">
-              Export multiple aspect ratios
-            </span>
+            <span className="font-medium text-neutral-100">Export multiple aspect ratios</span>
           </label>
 
           {multiExportEnabled && (
@@ -312,7 +299,7 @@ export function ExportPanel({
       {/* Export Length (Start / End trim slider; defaults to full length) */}
       <ExportRangeSlider
         totalDurationSec={duration}
-        currentTime={currentTime}
+        playbackStore={playbackStore}
         waveformPeaks={waveformPeaks}
         isWaveformLoading={isWaveformLoading}
         trimStartSec={exportConfig.trimStartSec}
@@ -324,9 +311,14 @@ export function ExportPanel({
         fadeOutSec={exportConfig.fadeOutSec}
         fadeMode={exportConfig.fadeMode}
         isPreviewingClip={isPreviewingClip}
+        isLengthLocked={isLengthLocked}
+        lockedLengthSec={lockedLengthSec}
         disabled={isRunning || !hasAudio}
         onChangeRange={(patch) => onChangeExport(patch)}
         onChangeFade={(patch) => onChangeExport(patch)}
+        onChangeLengthLock={onChangeLengthLock}
+        onEditDragStart={onEditDragStart}
+        onEditDragEnd={onEditDragEnd}
         onTogglePreviewClip={onTogglePreviewClip}
       />
 
@@ -384,94 +376,20 @@ export function ExportPanel({
       </section>
 
       {/* Save Folder Location */}
-      <section className="space-y-2 rounded-lg border border-[#434343] bg-[#1d1d1d] p-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-            <Folder className="h-3.5 w-3.5 text-[#FF6600]" />
-            <span>Output Folder</span>
-          </div>
-          {isCustomDir && !isRunning && (
-            <button
-              type="button"
-              onClick={onResetExportDir}
-              className="flex items-center gap-1 text-[10px] text-neutral-400 hover:text-white"
-              title="Reset to default exports folder"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Default
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            disabled={isRunning}
-            value={dirInput}
-            onChange={(e) => setDirInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && dirChanged) {
-                e.preventDefault();
-                onChangeExportDir(dirInput.trim());
-              }
-            }}
-            placeholder="Select output folder..."
-            className="min-w-0 flex-1 rounded border border-[#434343] bg-[#141414] px-2 py-1.5 font-mono text-[11px] text-neutral-200 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
-          />
-          {dirChanged && !isRunning && (
-            <button
-              type="button"
-              onClick={() => onChangeExportDir(dirInput.trim())}
-              className="shrink-0 rounded bg-[#3771C8] px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-[#2f62b0]"
-            >
-              Apply
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={isRunning || isBrowsingExportDir}
-            onClick={onBrowseExportDir}
-            className="flex shrink-0 items-center gap-1 rounded border border-[#434343] bg-[#2a2a2a] px-2 py-1.5 text-[11px] font-medium text-neutral-100 hover:border-[#3771C8] hover:text-white disabled:opacity-50"
-            title="Choose export folder in File Explorer"
-          >
-            {isBrowsingExportDir ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <FolderOpen className="h-3.5 w-3.5" />
-            )}
-            <span>Browse</span>
-          </button>
-        </div>
-
-        {recentExportDirs.length > 1 && !isRunning && (
-          <div className="flex flex-wrap items-center gap-1 pt-0.5">
-            <span className="text-[10px] text-neutral-500">Recent:</span>
-            {recentExportDirs.map((dir) => {
-              const isCurrent = dir.toLowerCase() === exportDir.toLowerCase();
-              const isDef = dir.toLowerCase() === defaultExportDir.toLowerCase();
-              const shortName = isDef
-                ? "Default (exports/)"
-                : dir.split(/[\\/]/).filter(Boolean).slice(-2).join("\\") || dir;
-              return (
-                <button
-                  key={dir}
-                  type="button"
-                  disabled={isCurrent}
-                  onClick={() => onChangeExportDir(dir)}
-                  title={dir}
-                  className={`max-w-[155px] truncate rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                    isCurrent
-                      ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200"
-                      : "border-[#383838] bg-[#222] text-neutral-400 hover:border-[#555] hover:text-neutral-200"
-                  }`}
-                >
-                  {shortName}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      <FolderLocationBar
+        variant="card"
+        label="Output Folder"
+        currentDir={exportDir}
+        defaultDir={defaultExportDir}
+        defaultShortLabel="exports/"
+        recentDirs={recentExportDirs}
+        placeholder="Select output folder..."
+        isBrowsing={isBrowsingExportDir}
+        disabled={isRunning}
+        onChangeDir={onChangeExportDir}
+        onBrowseDir={onBrowseExportDir}
+        onResetDir={onResetExportDir}
+      />
 
       {/* Filename */}
       <div className="space-y-1">
@@ -504,7 +422,11 @@ export function ExportPanel({
               {exportDir}:
             </div>
             {previewFileNames.map((entry) => (
-              <div key={entry.ratio} className="truncate text-neutral-300" title={`${exportDir}\\${entry.fileName}`}>
+              <div
+                key={entry.ratio}
+                className="truncate text-neutral-300"
+                title={`${exportDir}\\${entry.fileName}`}
+              >
                 • {entry.fileName}
               </div>
             ))}
@@ -512,7 +434,7 @@ export function ExportPanel({
         )}
       </div>
 
-      {/* MP4 Metadata (inherited audio tags are stripped by default) */}
+      {/* MP4 Metadata */}
       <section className="space-y-2 rounded-lg border border-[#434343] bg-[#1d1d1d] p-2.5">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
           MP4 Metadata
@@ -650,7 +572,9 @@ export function ExportPanel({
           </button>
           <button
             type="button"
-            disabled={!hasAudio || !ffmpegAvailable || isBrowsingExportDir || effectiveExportCount === 0}
+            disabled={
+              !hasAudio || !ffmpegAvailable || isBrowsingExportDir || effectiveExportCount === 0
+            }
             onClick={onExportSaveAs}
             className="flex items-center justify-center gap-1.5 rounded-md border border-[#434343] bg-[#2a2a2a] px-3 py-2.5 text-xs font-medium text-neutral-100 transition hover:border-[#3771C8] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
             title={
@@ -675,149 +599,7 @@ export function ExportPanel({
       )}
 
       {/* Progress / Status */}
-      {exportState.status !== "idle" && (
-        <div className="rounded-lg border border-[#434343] bg-[#1e1e1e] p-3">
-          <div className="mb-1.5 flex items-center justify-between text-[11px]">
-            <span className="flex items-center gap-1.5 font-medium text-neutral-200">
-              {exportState.status === "running" && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF6600]" />
-              )}
-              {exportState.status === "done" && (
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#00AA00]" />
-              )}
-              {exportState.status === "error" && <XCircle className="h-3.5 w-3.5 text-red-400" />}
-              {exportState.message}
-            </span>
-            <span className="font-mono text-neutral-400">{exportState.progress}%</span>
-          </div>
-
-          <div className="h-2 w-full overflow-hidden rounded-full bg-[#333]">
-            <div
-              className={`h-full transition-[width] duration-200 ${
-                exportState.status === "done"
-                  ? "bg-[#00AA00]"
-                  : exportState.status === "error"
-                    ? "bg-red-500"
-                    : "bg-[#FF6600]"
-              }`}
-              style={{ width: `${exportState.progress}%` }}
-            />
-          </div>
-
-          {!isMultiProgress && exportState.savedPath && exportState.status === "done" && (
-            <div className="mt-2 break-all rounded border border-[#00AA00]/30 bg-[#00AA00]/10 px-2 py-1.5 font-mono text-[10px] text-emerald-200">
-              Saved: {exportState.savedPath}
-            </div>
-          )}
-
-          {!isMultiProgress && exportState.error && (
-            <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-black/40 p-2 font-mono text-[10px] text-red-300">
-              {exportState.error}
-            </pre>
-          )}
-
-          {!isMultiProgress && exportState.status === "done" && exportState.jobId && (
-            <div className="mt-2.5 flex gap-1.5">
-              {exportState.savedPath && (
-                <button
-                  type="button"
-                  onClick={() => onRevealExport(exportState.savedPath!)}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[#3771C8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2f62b0]"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Show in Folder
-                </button>
-              )}
-              <a
-                href={`/api/export/${exportState.jobId}/download`}
-                download={exportState.downloadName || "tayming-bai-video.mp4"}
-                className="flex items-center justify-center gap-1.5 rounded border border-[#434343] bg-[#2a2a2a] px-2.5 py-1.5 text-[11px] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white"
-                title="Download another copy via browser"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Copy
-              </a>
-            </div>
-          )}
-
-          {/* Per-ratio batch progress & results */}
-          {isMultiProgress && (
-            <div className="mt-2.5 space-y-1.5">
-              {batchItems.map((item) => (
-                <div
-                  key={item.aspectRatio}
-                  className="rounded border border-[#363636] bg-[#161616] px-2 py-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      {item.status === "running" && (
-                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#FF6600]" />
-                      )}
-                      {item.status === "done" && (
-                        <CheckCircle2 className="h-3 w-3 shrink-0 text-[#00AA00]" />
-                      )}
-                      {item.status === "error" && (
-                        <XCircle className="h-3 w-3 shrink-0 text-red-400" />
-                      )}
-                      {item.status === "cancelled" && (
-                        <XCircle className="h-3 w-3 shrink-0 text-neutral-500" />
-                      )}
-                      {item.status === "pending" && (
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-neutral-600" />
-                      )}
-                      <span className="rounded bg-[#262626] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-neutral-200">
-                        {item.aspectRatio}
-                      </span>
-                      <span className="truncate text-[10px] text-neutral-400">
-                        {item.status === "done" && item.downloadName
-                          ? item.downloadName
-                          : item.message}
-                      </span>
-                    </div>
-                    <span className="shrink-0 font-mono text-[10px] text-neutral-400">
-                      {item.status === "pending"
-                        ? "Queued"
-                        : item.status === "cancelled"
-                          ? "Cancelled"
-                          : `${item.progress}%`}
-                    </span>
-                  </div>
-
-                  {item.error && (
-                    <pre className="mt-1 max-h-16 overflow-auto whitespace-pre-wrap rounded bg-black/40 p-1.5 font-mono text-[10px] text-red-300">
-                      {item.error}
-                    </pre>
-                  )}
-
-                  {item.status === "done" && item.jobId && (
-                    <div className="mt-1.5 flex gap-1.5">
-                      {item.savedPath && (
-                        <button
-                          type="button"
-                          onClick={() => onRevealExport(item.savedPath!)}
-                          className="flex flex-1 items-center justify-center gap-1 rounded bg-[#3771C8] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#2f62b0]"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          Show in Folder
-                        </button>
-                      )}
-                      <a
-                        href={`/api/export/${item.jobId}/download`}
-                        download={item.downloadName || "tayming-bai-video.mp4"}
-                        className="flex items-center justify-center gap-1 rounded border border-[#434343] bg-[#2a2a2a] px-2 py-1 text-[10px] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white"
-                        title="Download another copy via browser"
-                      >
-                        <Download className="h-3 w-3" />
-                        Copy
-                      </a>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      <ExportProgressCard exportState={exportState} onRevealExport={onRevealExport} />
     </div>
   );
-}
+});

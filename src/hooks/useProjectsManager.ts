@@ -1,0 +1,382 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import type {
+  LoadedPresetResponse,
+  LoadedProjectResponse,
+  LyricCue,
+  ProjectsListResponse,
+  ProjectSummary,
+} from "../shared/types";
+import { ASPECT_RATIOS, createInitialAspectViewsSnapshot } from "../shared/aspectViews";
+import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "../shared/presets";
+import { errorMessage } from "../api/client";
+import {
+  browseProjectsDirRequest,
+  changeProjectsDirRequest,
+  deleteProjectRequest,
+  duplicateProjectRequest,
+  fetchProjectById,
+  fetchProjectsList,
+  saveProjectRequest,
+} from "../api/projectsApi";
+import {
+  buildProjectFingerprint,
+  buildViewsFromLoadedProject,
+  serializeViewsForSave,
+} from "../utils/editorHelpers";
+import type { EditorSnapshot } from "./useEditorHistory";
+import { DEFAULT_DRAFT } from "./useProjectDraft";
+
+interface UseProjectsManagerParams {
+  initialActiveProjectId: string | null;
+  initialActiveProjectName: string | null;
+  editor: EditorSnapshot;
+  resetEditorHistory: (updater: EditorSnapshot | ((prev: EditorSnapshot) => EditorSnapshot)) => void;
+  replaceEditorPresent: (
+    updater: EditorSnapshot | ((prev: EditorSnapshot) => EditorSnapshot)
+  ) => void;
+  defaultPresetId: string | null;
+  loadDefaultPresetCached: (id: string) => Promise<LoadedPresetResponse | null>;
+  onResetPlayback: (durationSec?: number) => void;
+  onSchedulePlaybackRestore: () => void;
+  onClearExportUi: () => void;
+  onLyricsStatus: (msg: string) => void;
+  onNotice: (msg: string) => void;
+  onError: (msg: string) => void;
+}
+
+function fingerprintLoadedProject(loaded: LoadedProjectResponse): string {
+  const loadedViews = buildViewsFromLoadedProject(loaded);
+  return buildProjectFingerprint({
+    cues: loaded.project.cues || [],
+    pastedLyrics: loaded.project.pastedLyrics || "",
+    languageCode: loaded.project.languageCode || DEFAULT_DRAFT.languageCode,
+    customLanguage: loaded.project.customLanguage || "",
+    exportConfig: loaded.project.exportConfig,
+    audioId: loaded.audioAsset?.id ?? null,
+    views: loadedViews,
+  });
+}
+
+export function useProjectsManager(params: UseProjectsManagerParams) {
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(
+    params.initialActiveProjectId
+  );
+  const [activeProjectName, setActiveProjectName] = useState<string | null>(
+    params.initialActiveProjectName
+  );
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [savedProjects, setSavedProjects] = useState<ProjectSummary[]>([]);
+  const [projectsDir, setProjectsDir] = useState("");
+  const [defaultProjectsDir, setDefaultProjectsDir] = useState("");
+  const [recentProjectDirs, setRecentProjectDirs] = useState<string[]>([]);
+  const [isLoadingProjects, setIsLoadingProjects] = useState(false);
+  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [isBrowsingDir, setIsBrowsingDir] = useState(false);
+  const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
+
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  const { editor } = params;
+  const currentFingerprint = useMemo(
+    () =>
+      buildProjectFingerprint({
+        cues: editor.cues,
+        pastedLyrics: editor.pastedLyrics,
+        languageCode: editor.languageCode,
+        customLanguage: editor.customLanguage,
+        exportConfig: editor.exportConfig,
+        audioId: editor.audioAsset?.id ?? null,
+        views: editor.views,
+      }),
+    [
+      editor.cues,
+      editor.pastedLyrics,
+      editor.languageCode,
+      editor.customLanguage,
+      editor.exportConfig,
+      editor.audioAsset?.id,
+      editor.views,
+    ]
+  );
+
+  const isDirty = useMemo(() => {
+    if (!activeProjectId || !lastSavedFingerprint) {
+      return Boolean(
+        editor.audioAsset ||
+          editor.cues.length > 0 ||
+          editor.pastedLyrics.trim() ||
+          ASPECT_RATIOS.some((r) => editor.views[r].customized)
+      );
+    }
+    return currentFingerprint !== lastSavedFingerprint;
+  }, [
+    activeProjectId,
+    lastSavedFingerprint,
+    currentFingerprint,
+    editor.audioAsset,
+    editor.cues.length,
+    editor.pastedLyrics,
+    editor.views,
+  ]);
+
+  const applyProjectsListResponse = useCallback((data: ProjectsListResponse) => {
+    setSavedProjects(data.projects || []);
+    if (data.projectsDir) setProjectsDir(data.projectsDir);
+    if (data.defaultProjectsDir) setDefaultProjectsDir(data.defaultProjectsDir);
+    if (Array.isArray(data.recentDirs)) setRecentProjectDirs(data.recentDirs);
+  }, []);
+
+  const refreshProjectsList = useCallback(async () => {
+    setIsLoadingProjects(true);
+    try {
+      const data = await fetchProjectsList();
+      applyProjectsListResponse(data);
+    } catch (err) {
+      paramsRef.current.onError(errorMessage(err, "Failed to load saved projects."));
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  }, [applyProjectsListResponse]);
+
+  const markProjectHydrated = useCallback((loaded: LoadedProjectResponse) => {
+    setActiveProjectId(loaded.project.id);
+    setActiveProjectName(loaded.project.name);
+    setLastSavedFingerprint(fingerprintLoadedProject(loaded));
+  }, []);
+
+  const clearActiveProject = useCallback(() => {
+    setActiveProjectId(null);
+    setActiveProjectName(null);
+    setLastSavedFingerprint(null);
+  }, []);
+
+  const handleChangeProjectsDir = useCallback(
+    async (dir: string | null) => {
+      setIsLoadingProjects(true);
+      paramsRef.current.onError("");
+      try {
+        const data = await changeProjectsDirRequest(dir);
+        applyProjectsListResponse(data);
+      } catch (err) {
+        paramsRef.current.onError(errorMessage(err, "Failed to update save folder."));
+      } finally {
+        setIsLoadingProjects(false);
+      }
+    },
+    [applyProjectsListResponse]
+  );
+
+  const handleBrowseProjectsDir = useCallback(async () => {
+    setIsBrowsingDir(true);
+    paramsRef.current.onError("");
+    try {
+      const data = await browseProjectsDirRequest();
+      if (data.error) {
+        paramsRef.current.onError(data.error);
+      } else if (!data.cancelled) {
+        applyProjectsListResponse(data as ProjectsListResponse);
+      }
+    } catch (err) {
+      paramsRef.current.onError(errorMessage(err, "Failed to open folder picker."));
+    } finally {
+      setIsBrowsingDir(false);
+    }
+  }, [applyProjectsListResponse]);
+
+  const applyLoadedProject = useCallback((loaded: LoadedProjectResponse) => {
+    const p = paramsRef.current;
+    const { project, audioAsset: a } = loaded;
+    setActiveProjectId(project.id);
+    setActiveProjectName(project.name);
+    p.onClearExportUi();
+
+    const nextViews = buildViewsFromLoadedProject(loaded);
+    p.resetEditorHistory({
+      audioAsset: a,
+      cues: project.cues || [],
+      pastedLyrics: project.pastedLyrics || "",
+      languageCode: project.languageCode || DEFAULT_DRAFT.languageCode,
+      customLanguage: project.customLanguage || "",
+      exportConfig: project.exportConfig,
+      views: nextViews,
+    });
+    p.onResetPlayback(a?.durationSec || 0);
+    p.onLyricsStatus(`Loaded project "${project.name}".`);
+    setLastSavedFingerprint(fingerprintLoadedProject(loaded));
+  }, []);
+
+  const applySavedProject = useCallback((loaded: LoadedProjectResponse) => {
+    const p = paramsRef.current;
+    const { project, audioAsset: a } = loaded;
+    const audioUrlChanged = (a?.url ?? null) !== (p.editor.audioAsset?.url ?? null);
+
+    if (audioUrlChanged && a) {
+      p.onSchedulePlaybackRestore();
+    }
+
+    setActiveProjectId(project.id);
+    setActiveProjectName(project.name);
+
+    const nextViews = buildViewsFromLoadedProject(loaded);
+    p.replaceEditorPresent((prev) => ({
+      ...prev,
+      audioAsset: audioUrlChanged || a?.id !== prev.audioAsset?.id ? a : prev.audioAsset,
+      views: nextViews,
+    }));
+
+    setLastSavedFingerprint(fingerprintLoadedProject(loaded));
+  }, []);
+
+  const persistProjectToServer = useCallback(
+    async (name: string, targetId: string | null) => {
+      const p = paramsRef.current;
+      const e = p.editor;
+      const activeView = e.views[e.exportConfig.aspectRatio];
+      setIsSavingProject(true);
+      p.onError("");
+      try {
+        const loaded = await saveProjectRequest(
+          {
+            name,
+            languageCode: e.languageCode,
+            customLanguage: e.customLanguage,
+            pastedLyrics: e.pastedLyrics,
+            cues: e.cues,
+            background: activeView.background,
+            logo: activeView.logo,
+            style: activeView.style,
+            visualizer: activeView.visualizer,
+            exportConfig: e.exportConfig,
+            views: serializeViewsForSave(e.views),
+            audioAssetId: e.audioAsset?.id,
+          },
+          targetId
+        );
+        applySavedProject(loaded);
+        p.onNotice(`Saved "${loaded.project.name}"`);
+        void refreshProjectsList();
+        setProjectsOpen(false);
+      } catch (err) {
+        p.onError(errorMessage(err, "Failed to save project."));
+      } finally {
+        setIsSavingProject(false);
+      }
+    },
+    [applySavedProject, refreshProjectsList]
+  );
+
+  const handleQuickSave = useCallback(async () => {
+    if (isSavingProject) return;
+    if (activeProjectId && activeProjectName) {
+      await persistProjectToServer(activeProjectName, activeProjectId);
+    } else {
+      void refreshProjectsList();
+      setProjectsOpen(true);
+    }
+  }, [activeProjectId, activeProjectName, isSavingProject, persistProjectToServer, refreshProjectsList]);
+
+  const handleOpenProject = useCallback(
+    async (id: string) => {
+      setIsLoadingProjects(true);
+      paramsRef.current.onError("");
+      try {
+        const loaded = await fetchProjectById(id);
+        applyLoadedProject(loaded);
+        setProjectsOpen(false);
+      } catch (err) {
+        paramsRef.current.onError(errorMessage(err, "Failed to open project."));
+      } finally {
+        setIsLoadingProjects(false);
+      }
+    },
+    [applyLoadedProject]
+  );
+
+  const handleDuplicateProject = useCallback(
+    async (id: string) => {
+      paramsRef.current.onError("");
+      try {
+        const loaded = await duplicateProjectRequest(id);
+        void refreshProjectsList();
+        paramsRef.current.onNotice(`Duplicated "${loaded.project.name}"`);
+      } catch (err) {
+        paramsRef.current.onError(errorMessage(err, "Failed to duplicate project."));
+      }
+    },
+    [refreshProjectsList]
+  );
+
+  const handleDeleteProject = useCallback(
+    async (id: string) => {
+      paramsRef.current.onError("");
+      try {
+        await deleteProjectRequest(id);
+        if (activeProjectId === id) {
+          clearActiveProject();
+        }
+        void refreshProjectsList();
+      } catch (err) {
+        paramsRef.current.onError(errorMessage(err, "Failed to delete project."));
+      }
+    },
+    [activeProjectId, clearActiveProject, refreshProjectsList]
+  );
+
+  const handleNewBlankProject = useCallback(async () => {
+    const p = paramsRef.current;
+    clearActiveProject();
+    p.onClearExportUi();
+
+    const blankBase: EditorSnapshot = {
+      audioAsset: null,
+      cues: [] as LyricCue[],
+      pastedLyrics: "",
+      languageCode: DEFAULT_DRAFT.languageCode,
+      customLanguage: "",
+      exportConfig: { ...DEFAULT_DRAFT.exportConfig },
+      views: createInitialAspectViewsSnapshot(),
+    };
+
+    p.resetEditorHistory(blankBase);
+    p.onResetPlayback(0);
+    p.onLyricsStatus("");
+
+    if (p.defaultPresetId) {
+      const loaded = await p.loadDefaultPresetCached(p.defaultPresetId);
+      if (loaded) {
+        p.resetEditorHistory({
+          ...blankBase,
+          ...applyPresetToState(blankBase, loaded, DEFAULT_PRESET_APPLY_OPTIONS),
+        });
+        p.onNotice(`New project using "${loaded.preset.name}"`);
+      }
+    }
+  }, [clearActiveProject]);
+
+  return {
+    activeProjectId,
+    activeProjectName,
+    projectsOpen,
+    setProjectsOpen,
+    savedProjects,
+    projectsDir,
+    defaultProjectsDir,
+    recentProjectDirs,
+    isLoadingProjects,
+    isSavingProject,
+    isBrowsingDir,
+    isDirty,
+    refreshProjectsList,
+    markProjectHydrated,
+    clearActiveProject,
+    handleChangeProjectsDir,
+    handleBrowseProjectsDir,
+    persistProjectToServer,
+    handleQuickSave,
+    handleOpenProject,
+    handleDuplicateProject,
+    handleDeleteProject,
+    handleNewBlankProject,
+  };
+}
