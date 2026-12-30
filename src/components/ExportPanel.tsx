@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import { AlertTriangle, Film, Save, XCircle } from "lucide-react";
 import {
   getCurrentYearString,
@@ -54,6 +54,11 @@ export interface PendingOverwritePrompt {
   existingItems: PendingOverwriteItem[];
 }
 
+export interface ExportScrollRequest {
+  id: number;
+  target: "progress" | "overwrite";
+}
+
 interface ExportPanelProps {
   exportConfig: ExportConfig;
   customizedByRatio: Record<AspectRatio, boolean>;
@@ -77,6 +82,8 @@ interface ExportPanelProps {
   lockedLengthSec: number;
   ffmpegAvailable: boolean;
   exportState: ExportState;
+  scrollRequest?: ExportScrollRequest | null;
+  onScrollRequestHandled?: () => void;
   onChangeExport: (patch: Partial<ExportConfig>) => void;
   onChangeLengthLock: (locked: boolean, lengthSec?: number) => void;
   onEditDragStart?: () => void;
@@ -119,6 +126,8 @@ export const ExportPanel = memo(function ExportPanel({
   lockedLengthSec,
   ffmpegAvailable,
   exportState,
+  scrollRequest,
+  onScrollRequestHandled,
   onChangeExport,
   onChangeLengthLock,
   onEditDragStart,
@@ -137,6 +146,22 @@ export const ExportPanel = memo(function ExportPanel({
   onCancelExport,
   onRevealExport,
 }: ExportPanelProps) {
+  const overwritePromptRef = useRef<HTMLDivElement | null>(null);
+  const progressCardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!scrollRequest) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const targetEl =
+        scrollRequest.target === "overwrite"
+          ? overwritePromptRef.current ?? progressCardRef.current
+          : progressCardRef.current ?? overwritePromptRef.current;
+      targetEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      onScrollRequestHandled?.();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [scrollRequest, onScrollRequestHandled]);
+
   const { width, height } = getOutputDimensions(exportConfig.resolution, exportConfig.aspectRatio);
   const trimRange = resolveExportTrimRange({
     trimStartSec: exportConfig.trimStartSec,
@@ -504,7 +529,10 @@ export const ExportPanel = memo(function ExportPanel({
 
       {/* Overwrite Confirmation Prompt */}
       {pendingOverwrite && !isRunning && (
-        <div className="space-y-2.5 rounded-lg border border-[#FF6600]/60 bg-[#FF6600]/10 p-3">
+        <div
+          ref={overwritePromptRef}
+          className="space-y-2.5 rounded-lg border border-[#FF6600]/60 bg-[#FF6600]/10 p-3"
+        >
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6600]" />
             <div className="min-w-0">
@@ -599,7 +627,9 @@ export const ExportPanel = memo(function ExportPanel({
       )}
 
       {/* Progress / Status */}
-      <ExportProgressCard exportState={exportState} onRevealExport={onRevealExport} />
+      <div ref={progressCardRef}>
+        <ExportProgressCard exportState={exportState} onRevealExport={onRevealExport} />
+      </div>
     </div>
   );
 });

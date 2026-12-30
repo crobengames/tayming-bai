@@ -76,7 +76,8 @@ import { usePresetsManager } from "./hooks/usePresetsManager";
 import { useProjectsManager } from "./hooks/useProjectsManager";
 import { useStudioShortcuts } from "./hooks/useStudioShortcuts";
 import { CueEditor } from "./components/CueEditor";
-import { ExportPanel } from "./components/ExportPanel";
+import { ExportNotificationToast } from "./components/ExportNotificationToast";
+import { ExportPanel, type ExportScrollRequest } from "./components/ExportPanel";
 import { MediaPanel } from "./components/MediaPanel";
 import { PresetsModal } from "./components/PresetsModal";
 import { PreviewCanvas } from "./components/PreviewCanvas";
@@ -109,6 +110,8 @@ export default function App() {
   const [styleSubTab, setStyleSubTab] = useState<StyleSubTab>("lyrics");
   const [toastError, setToastError] = useState("");
   const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
+  const [exportScrollRequest, setExportScrollRequest] = useState<ExportScrollRequest | null>(null);
+  const exportScrollIdRef = useRef(0);
 
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const [isUploadingBg, setIsUploadingBg] = useState(false);
@@ -259,6 +262,26 @@ export default function App() {
 
   const activateExportTab = useCallback(() => setRightTab("export"), []);
 
+  const requestExportScroll = useCallback((target: "progress" | "overwrite") => {
+    setRightTab("export");
+    exportScrollIdRef.current += 1;
+    setExportScrollRequest({ id: exportScrollIdRef.current, target });
+  }, []);
+
+  const handleExportStartedScroll = useCallback(
+    () => requestExportScroll("progress"),
+    [requestExportScroll]
+  );
+
+  const handleOverwritePromptedScroll = useCallback(
+    () => requestExportScroll("overwrite"),
+    [requestExportScroll]
+  );
+
+  const handleClearExportScrollRequest = useCallback(() => {
+    setExportScrollRequest(null);
+  }, []);
+
   const exportMgr = useExportManager({
     audioAsset,
     cues,
@@ -269,6 +292,8 @@ export default function App() {
     defaultArtist: settings.defaultArtist,
     onUpdateOutputName: handleUpdateOutputName,
     onActivateExportTab: activateExportTab,
+    onExportStarted: handleExportStartedScroll,
+    onOverwritePrompted: handleOverwritePromptedScroll,
     onError: setToastError,
   });
 
@@ -1171,11 +1196,16 @@ export default function App() {
     projectsMgr.setProjectsOpen(true);
   }, [projectsMgr.refreshProjectsList, projectsMgr.setProjectsOpen]);
   const handleHeaderExport = useCallback(() => {
+    if (isExportRunning) {
+      exportMgr.showExportToast();
+      requestExportScroll("progress");
+      return;
+    }
     setRightTab("export");
-    if (editorRef.current.audioAsset && !isExportRunning) {
+    if (editorRef.current.audioAsset) {
       void exportMgr.handleStartExport();
     }
-  }, [exportMgr.handleStartExport, isExportRunning]);
+  }, [exportMgr.handleStartExport, exportMgr.showExportToast, isExportRunning, requestExportScroll]);
   const handleQuickApplyPreset = useCallback(
     (id: string) => void presetsMgr.handleApplyPreset(id),
     [presetsMgr.handleApplyPreset]
@@ -1281,6 +1311,7 @@ export default function App() {
         activeRatio={exportConfig.aspectRatio}
         customizedByRatio={customizedByRatio}
         isExportRunning={isExportRunning}
+        exportProgress={exportMgr.exportState.progress}
         activeProjectName={projectsMgr.activeProjectName}
         isDirty={projectsMgr.isDirty}
         saveSuccessNotice={saveSuccessNotice}
@@ -1301,6 +1332,16 @@ export default function App() {
         onQuickSave={projectsMgr.handleQuickSave}
         onOpenSettings={handleOpenSettings}
         onHeaderExport={handleHeaderExport}
+      />
+
+      {/* Floating Export Progress & Completion Notification */}
+      <ExportNotificationToast
+        visible={exportMgr.exportToastVisible}
+        exportState={exportMgr.exportState}
+        onDismiss={exportMgr.dismissExportToast}
+        onCancelExport={exportMgr.handleCancelExport}
+        onRevealExport={exportMgr.handleRevealExport}
+        onViewInExport={handleExportStartedScroll}
       />
 
       {/* Error Toast */}
@@ -1510,6 +1551,8 @@ export default function App() {
                 lockedLengthSec={lockedLengthSec}
                 ffmpegAvailable={serverConfig.ffmpegAvailable}
                 exportState={exportMgr.exportState}
+                scrollRequest={exportScrollRequest}
+                onScrollRequestHandled={handleClearExportScrollRequest}
                 onChangeExport={handleChangeExport}
                 onChangeLengthLock={handleChangeLengthLock}
                 onEditDragStart={beginHistoryTransaction}

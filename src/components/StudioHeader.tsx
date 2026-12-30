@@ -17,6 +17,7 @@ interface StudioHeaderProps {
   activeRatio: AspectRatio;
   customizedByRatio: Record<AspectRatio, boolean>;
   isExportRunning: boolean;
+  exportProgress: number;
   activeProjectName: string | null;
   isDirty: boolean;
   saveSuccessNotice: string;
@@ -44,6 +45,7 @@ export const StudioHeader = memo(function StudioHeader({
   activeRatio,
   customizedByRatio,
   isExportRunning,
+  exportProgress,
   activeProjectName,
   isDirty,
   saveSuccessNotice,
@@ -174,15 +176,37 @@ export const StudioHeader = memo(function StudioHeader({
         <button
           type="button"
           onClick={onHeaderExport}
-          disabled={!hasAudio}
-          className="flex items-center gap-1.5 rounded-md bg-[#00AA00] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#009200] disabled:cursor-not-allowed disabled:opacity-45"
+          disabled={!isExportRunning && !hasAudio}
+          title={
+            isExportRunning
+              ? "Export in progress — click to view progress"
+              : multiExportEnabled && multiExportCount > 1
+                ? `Export ${multiExportCount} MP4 videos`
+                : "Export MP4 video"
+          }
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-45 ${
+            isExportRunning
+              ? "bg-[#FF6600] hover:bg-[#e55b00]"
+              : "bg-[#00AA00] hover:bg-[#009200]"
+          }`}
         >
-          <Film className="h-3.5 w-3.5" />
-          <span>
-            {multiExportEnabled && multiExportCount > 1
-              ? `Export ${multiExportCount} MP4s`
-              : "Export MP4"}
-          </span>
+          {isExportRunning ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span className="tabular-nums">
+                Exporting {Math.max(0, Math.min(100, Math.round(exportProgress)))}%
+              </span>
+            </>
+          ) : (
+            <>
+              <Film className="h-3.5 w-3.5" />
+              <span>
+                {multiExportEnabled && multiExportCount > 1
+                  ? `Export ${multiExportCount} MP4s`
+                  : "Export MP4"}
+              </span>
+            </>
+          )}
         </button>
       </div>
     </header>

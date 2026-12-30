@@ -36,6 +36,10 @@ import type {
   PendingOverwriteItem,
   PendingOverwritePrompt,
 } from "../components/ExportPanel";
+import {
+  EXPORT_CANCEL_TOAST_AUTO_DISMISS_MS,
+  shouldAutoDismissExportToast,
+} from "../utils/exportNotification";
 
 interface UseExportManagerParams {
   audioAsset: MediaAsset | null;
@@ -47,6 +51,8 @@ interface UseExportManagerParams {
   defaultArtist: string;
   onUpdateOutputName: (name: string) => void;
   onActivateExportTab: () => void;
+  onExportStarted?: () => void;
+  onOverwritePrompted?: () => void;
   onError: (msg: string) => void;
 }
 
@@ -67,11 +73,14 @@ export function useExportManager(params: UseExportManagerParams) {
   const [recentExportDirs, setRecentExportDirs] = useState<string[]>([]);
   const [isBrowsingExportDir, setIsBrowsingExportDir] = useState(false);
   const [pendingOverwrite, setPendingOverwrite] = useState<PendingOverwritePrompt | null>(null);
+  const [exportToastVisible, setExportToastVisible] = useState(false);
 
   const sseSubRef = useRef<SseSubscription | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const batchCancelledRef = useRef(false);
   const activeBatchJobIdRef = useRef<string | null>(null);
+  const prevExportStatusRef = useRef<ExportState["status"]>("idle");
+  const toastDismissTimerRef = useRef<number | null>(null);
 
   const paramsRef = useRef(params);
   paramsRef.current = params;
@@ -98,11 +107,55 @@ export function useExportManager(params: UseExportManagerParams) {
     }
   }, []);
 
+  const clearToastDismissTimer = useCallback(() => {
+    if (toastDismissTimerRef.current !== null) {
+      window.clearTimeout(toastDismissTimerRef.current);
+      toastDismissTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       stopExportWatchers();
+      clearToastDismissTimer();
     };
-  }, [stopExportWatchers]);
+  }, [clearToastDismissTimer, stopExportWatchers]);
+
+  // Show the floating export toast whenever an export starts or reaches a terminal state;
+  // auto-dismiss only on manual cancellation while keeping done/error sticky until dismissed.
+  useEffect(() => {
+    const prevStatus = prevExportStatusRef.current;
+    const nextStatus = exportState.status;
+    prevExportStatusRef.current = nextStatus;
+
+    if (nextStatus === "idle") {
+      clearToastDismissTimer();
+      setExportToastVisible(false);
+      return;
+    }
+
+    if (prevStatus !== nextStatus) {
+      clearToastDismissTimer();
+      setExportToastVisible(true);
+      if (shouldAutoDismissExportToast(nextStatus)) {
+        toastDismissTimerRef.current = window.setTimeout(() => {
+          toastDismissTimerRef.current = null;
+          setExportToastVisible(false);
+        }, EXPORT_CANCEL_TOAST_AUTO_DISMISS_MS);
+      }
+    }
+  }, [clearToastDismissTimer, exportState.status]);
+
+  const dismissExportToast = useCallback(() => {
+    clearToastDismissTimer();
+    setExportToastVisible(false);
+  }, [clearToastDismissTimer]);
+
+  const showExportToast = useCallback(() => {
+    if (stateRef.current.exportState.status === "idle") return;
+    clearToastDismissTimer();
+    setExportToastVisible(true);
+  }, [clearToastDismissTimer]);
 
   const applyExportLocationInfo = useCallback((info: ExportLocationInfo) => {
     if (info.exportDir) setExportDir(info.exportDir);
@@ -113,7 +166,11 @@ export function useExportManager(params: UseExportManagerParams) {
   const clearExportUi = useCallback(() => {
     setMultiExportEnabled(false);
     setPendingOverwrite(null);
-  }, []);
+    if (stateRef.current.exportState.status !== "running") {
+      clearToastDismissTimer();
+      setExportToastVisible(false);
+    }
+  }, [clearToastDismissTimer]);
 
   const handleToggleMultiExport = useCallback((enabled: boolean) => {
     setPendingOverwrite(null);
@@ -386,6 +443,9 @@ export function useExportManager(params: UseExportManagerParams) {
       stopExportWatchers();
       setPendingOverwrite(null);
       p.onActivateExportTab();
+      p.onExportStarted?.();
+      clearToastDismissTimer();
+      setExportToastVisible(true);
       batchCancelledRef.current = false;
       activeBatchJobIdRef.current = null;
 
@@ -557,6 +617,7 @@ export function useExportManager(params: UseExportManagerParams) {
           items: checkedItems,
           existingItems,
         });
+        p.onOverwritePrompted?.();
         return;
       }
 
@@ -686,6 +747,7 @@ export function useExportManager(params: UseExportManagerParams) {
 
   return {
     exportState,
+    exportToastVisible,
     multiExportEnabled,
     multiExportRatios,
     exportDir,
@@ -694,6 +756,8 @@ export function useExportManager(params: UseExportManagerParams) {
     isBrowsingExportDir,
     pendingOverwrite,
     setPendingOverwrite,
+    dismissExportToast,
+    showExportToast,
     applyExportLocationInfo,
     clearExportUi,
     handleToggleMultiExport,
