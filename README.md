@@ -56,7 +56,7 @@ To enable AI lyrics generation & alignment:
 
 ### Prerequisites
 
-- **Node.js** 20+ (22 LTS recommended)
+- **Node.js** 20+ (24 LTS recommended)
 - **FFmpeg** & **FFprobe** installed on your `PATH` (compiled with `libx264`, `libass`, and `aac`)
 - *(Optional)* A **Gemini API Key** in `.env` or in the in-app **Settings** modal
 

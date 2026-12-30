@@ -609,17 +609,20 @@ describe("generateVignettePgmBuffer & resolveExportTargetPath", () => {
   });
 
   it("resolves export destination path cleanly with .mp4 extension", () => {
+    const videosDir = path.resolve("test-videos");
+    const customDir = path.resolve("test-custom");
+
     const fromDir = resolveExportTargetPath({
-      exportDir: "D:\\Videos",
+      exportDir: videosDir,
       outputName: "My Song: Live?",
     });
     expect(fromDir.fileName).toBe("My Song- Live-.mp4");
     expect(fromDir.targetPath.endsWith("My Song- Live-.mp4")).toBe(true);
 
     const fromExplicit = resolveExportTargetPath({
-      exportDir: "D:\\Videos",
+      exportDir: videosDir,
       outputName: "ignored",
-      explicitPath: "D:\\Custom\\final_cut",
+      explicitPath: path.join(customDir, "final_cut"),
     });
     expect(fromExplicit.fileName).toBe("final_cut.mp4");
   });
