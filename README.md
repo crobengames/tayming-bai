@@ -1,29 +1,66 @@
 # Tayming Bai
 
-A simple, open-source (MIT) local web app for turning audio tracks into cleanly timed, styled MP4 lyric and subtitle videos.
+A free, open-source (MIT) lyric & subtitle video studio for turning audio tracks into cleanly timed, styled MP4 videos — available both **instantly in your web browser** and as a **zero-setup Portable Desktop App**.
+
+---
+
+## Use Tayming Bai (No Coding Required)
+
+### Option 1: Use Online in Your Browser (Instant — No Download)
+
+Open **[Tayming Bai Web Studio](https://crobengames.github.io/tayming-bai/)** on GitHub Pages.
+
+- **Works best in**: Chrome, Edge, Brave, Opera, or Safari 16.4+ (required for in-browser hardware H.264/AAC MP4 export via WebCodecs).
+- **Unsupported browser?** In Firefox or older browsers, you can still edit lyrics, use Gemini AI timing, preview, and export `.SRT` / `.LRC` files — Tayming Bai will show a compatibility notice and offer the Portable Desktop App for MP4 export.
+- **Private by default**: Audio, images, and MP4 rendering stay 100% on your device (projects save in browser IndexedDB, and you can export/import `.tayming.json` backups anytime).
+
+### Option 2: Download the Portable Desktop App *(Recommended for Long Songs & Offline Use)*
+
+Download the latest release from **[GitHub Releases](https://github.com/crobengames/tayming-bai/releases/latest)**:
+
+- **Windows**:
+  - `Tayming-Bai-*-Portable.exe` — single portable executable (double-click to run, no installer needed).
+  - `Tayming-Bai-*-win-x64.zip` — unzip anywhere (even a USB drive) and double-click `Tayming Bai.exe`.
+- **macOS & Linux**: `.dmg` / `.zip` and `.AppImage` builds are generated automatically on release tags via GitHub Actions.
+- **Zero setup**: Multi-threaded **FFmpeg** (`libx264` + `libass` + `aac`) is bundled inside — no terminal, no Node.js install, no FFmpeg setup.
+- **Portable data folder**: Your saved projects, exported MP4s, presets, and settings are kept together in a `TaymingBai-Data/` folder right beside the app.
+- **Windows SmartScreen note**: Because this open-source app is unsigned, Windows Defender may show *"Windows protected your PC"* on the first launch. Click **More info → Run anyway** to launch.
+
+### Optional: Get a Free Gemini API Key (For AI Lyrics & Timing)
+
+AI lyric transcription and forced alignment are **optional** — importing `.srt`/`.lrc`, manual cue timing, styling, visualizer, and MP4 export work completely without an API key.
+
+To enable AI lyrics generation & alignment:
+1. Visit [Google AI Studio](https://aistudio.google.com/apikey) and sign in with your Google account.
+2. Click **Create API key** and copy your key (`AIza...`).
+3. Click **Settings** inside Tayming Bai, paste your key, and click **Save Settings**. Your key stays locally on your device.
+
+---
 
 ## Features
 
 - **Audio Input**: Supports `.mp3`, `.wav`, `.m4a`, `.ogg`, `.flac`, and `.aac`.
-- **Custom Background**: Solid color picker (defaults to `#000000` black) or optional background image with **Cover**, **Contain**, and **Blur-Fill** fit modes plus a dim overlay slider.
-- **Optional Logo Overlay**: Drag, resize, and adjust opacity of your logo anywhere on the preview canvas (omitted completely when not added).
+- **Custom Background & Effects**: Solid color or background image with **Cover**, **Contain**, and **Blur-Fill** fit modes, rotation/scale/position, 12 visual effects (duotone, tint, blur, mosaic, mirror, posterize, etc.), and dim/vignette overlays.
+- **Audio Visualizer**: 9 customizable styles (default **Detailed LED Bars**, Bars, Mirror Bars, Wave, Line, Spectrum, Mirror Spectrum, Mirror LED, Radial Ring) with Smooth & Detailed stereo modes and gradient fills.
+- **Title Cards, End Cards & Logo Overlay**: Drag-and-drop positioning with snap guides, transitions, and custom layer ordering.
 - **AI Lyrics Generation & Forced Alignment**: Powered by the Gemini API (`@google/genai` Interactions API) with a language dropdown defaulting to **Cebuano** (plus Auto-detect, English, Tagalog / Filipino, Hiligaynon, Ilokano, Spanish, Japanese, Korean, Chinese, and custom).
   - Generate timed lyrics directly from audio.
-  - Paste lyrics (section headers like `[Verse]`, `[Pre-Chorus]`, `[Chorus]`, `[Bridge]` are automatically stripped) and align them to the audio.
-  - Import existing `.srt` or `.lrc` subtitle files with no API call required.
-- **Synced Cue Editor & Global Offset**: Click any cue to seek, edit text inline to fix typos, tweak start/end times or capture the current playhead, add/split/delete lines, and shift all timing globally in milliseconds (`+/- ms`).
-- **Two Display Modes**: Classic **Single line** subtitle or **3-line focus** (highlighted active line with dimmed previous/next lines) with smooth fade transitions.
-- **WYSIWYG Styling**: Drag-and-drop lyrics block with snap guides, font family, size, bold, color, alignment, outline, shadow, and optional background box.
-- **Local FFmpeg MP4 Export**: Export **720p** or **1080p** in **16:9** or **9:16** (default `1080p 16:9`) as H.264 + AAC `.mp4` with live progress, cancel support, and one-click `.srt` / `.lrc` downloads.
-- **Auto-Saved Draft**: Automatically restores lyrics, timing, offset, layout, and style settings across browser refreshes.
+  - Paste lyrics (section headers like `[Verse]`, `[Chorus]`, `[Bridge]` are automatically stripped) and align them to the audio.
+  - Import/export `.srt` and `.lrc` files with no API call required.
+- **Synced Cue Editor, Trim & Fades**: Waveform scrubber, trim start/end range, audio & video fade-in/out, global millisecond offset (`+/- ms`), and full undo/redo history.
+- **Multi-Aspect-Ratio Views & Batch Export**: Customize independent **16:9**, **9:16**, and **1:1** layouts and export **720p** or **1080p** H.264 + AAC `.mp4` videos with live progress notifications and reusable studio presets.
 
-## Prerequisites
+---
 
-- **Node.js** 20+ (LTS recommended)
-- **FFmpeg** installed and available on your `PATH` (with `libx264`, `libass`, and `aac`)
-- *(Optional)* A **Gemini API Key** for AI lyrics generation and alignment (not required for `.srt`/`.lrc` import, manual editing, styling, or MP4 export)
+## Running from Source (Developers)
 
-## Quick Start
+### Prerequisites
+
+- **Node.js** 20+ (22 LTS recommended)
+- **FFmpeg** & **FFprobe** installed on your `PATH` (compiled with `libx264`, `libass`, and `aac`)
+- *(Optional)* A **Gemini API Key** in `.env` or in the in-app **Settings** modal
+
+### Quick Start
 
 1. **Install dependencies**
 
@@ -33,13 +70,9 @@ A simple, open-source (MIT) local web app for turning audio tracks into cleanly 
 
 2. **Configure environment (optional)**
 
-   Copy `.env.example` to `.env` and add your Gemini API key:
-
    ```bash
    cp .env.example .env
    ```
-
-   You can also enter or override your API key directly inside the app's **Settings** modal (stored locally in your browser's `localStorage`).
 
 3. **Start the local studio**
 
@@ -47,16 +80,25 @@ A simple, open-source (MIT) local web app for turning audio tracks into cleanly 
    npm run dev
    ```
 
-   Open `http://localhost:5173` in your browser. The Vite dev server automatically proxies `/api` requests to the local Express backend on port `3001`.
+   Open `http://localhost:5173` in your browser. Vite proxies `/api` requests to the local Express backend on `127.0.0.1:3001`.
 
-## Scripts
+### Scripts
 
 | Command | Description |
 | :--- | :--- |
 | `npm run dev` | Run Vite frontend and Express backend together |
 | `npm run build` | Type-check and build production frontend + server |
-| `npm start` | Start the built backend server |
+| `npm run build:pages` | Build the static GitHub Pages Web Studio bundle (`dist/client`) |
+| `npm run build:electron` | Compile the Electron desktop main & preload scripts |
+| `npm run desktop:dev` | Build and launch Tayming Bai inside Electron locally |
+| `npm run package:win` | Stage verified FFmpeg, generate icons, and build Windows Portable `.exe` + `.zip` in `release/` |
+| `npm start` | Start the built local Express server |
 | `npm test` | Run automated Vitest unit tests |
+
+### Deploying GitHub Pages & Desktop Releases
+
+- **GitHub Pages**: In your GitHub repo settings (**Settings → Pages → Source**), choose **GitHub Actions**. Every push to `main` runs `.github/workflows/deploy-pages.yml` automatically.
+- **Portable Desktop Releases**: Push a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) or trigger `.github/workflows/release-desktop.yml` manually to build Windows, macOS, and Linux portable artifacts into a draft GitHub Release.
 
 ## Brand Colors
 
@@ -69,4 +111,4 @@ Defined in `assets/color/brand-colors.txt`:
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+Released under the [MIT License](./LICENSE). The Portable Desktop App additionally bundles GPL FFmpeg/FFprobe binaries (see `FFMPEG-LICENSE.txt` inside the packaged app).
