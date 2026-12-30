@@ -13,7 +13,9 @@ import type {
   TitleCardText,
   VisualizerConfig,
 } from "../shared/types";
+import type { ColorEmojiOverlaySprites } from "../shared/colorEmojiSprites";
 import { isStaticWebMode } from "../runtime/environment";
+import { buildColorEmojiOverlaySprites } from "../browser/colorEmojiSpriteRenderer";
 import {
   cancelBrowserExport,
   getBrowserExportDownloadUrl,
@@ -129,15 +131,28 @@ export interface StartExportRequest {
   cues: LyricCue[];
   exportDir?: string;
   destinationPath?: string;
+  colorEmojiSprites?: ColorEmojiOverlaySprites;
 }
 
-export function startExportRequest(
+export async function startExportRequest(
   payload: StartExportRequest
 ): Promise<{ jobId: string; downloadName: string; targetPath?: string }> {
   if (isStaticWebMode()) {
     return startBrowserExport(payload);
   }
-  return apiJson("/api/export", "POST", payload, {
+  const colorEmojiSprites =
+    payload.colorEmojiSprites ??
+    (await buildColorEmojiOverlaySprites({
+      style: payload.style,
+      cues: payload.cues,
+      titleCard: payload.titleCard,
+      titleCardText: payload.titleCardText,
+      endCard: payload.endCard,
+      endCardText: payload.endCardText,
+      exportConfig: payload.exportConfig,
+    }));
+  const body = colorEmojiSprites ? { ...payload, colorEmojiSprites } : payload;
+  return apiJson("/api/export", "POST", body, {
     fallbackError: "Failed to start export.",
   });
 }

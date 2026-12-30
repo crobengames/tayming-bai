@@ -883,4 +883,71 @@ describe("generateGradientPpmBuffer", () => {
     );
     expect(span.end).toBeGreaterThan(span.start);
   });
+
+  it("passes relative fontsdir to ASS filters when bundled fonts are staged", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      fontsDirName: "fonts",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+    expect(res.filterComplex).toContain("[bg]ass=subtitles.ass:fontsdir=fonts[vout]");
+  });
+
+  it("composites color emoji overlay movies for lyrics, title card, and end card", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      lyricsColorOverlay: {
+        fileName: "lyrics_color.mov",
+        x: 200,
+        y: 400,
+        width: 1520,
+        height: 280,
+        startSec: 0,
+        endSec: 30,
+      },
+      titleCardColorOverlay: {
+        fileName: "title_card_color.mov",
+        x: 300,
+        y: 360,
+        width: 1320,
+        height: 240,
+        startSec: 0,
+        endSec: 3.5,
+      },
+      endCardColorOverlay: {
+        fileName: "end_card_color.mov",
+        x: 300,
+        y: 360,
+        width: 1320,
+        height: 240,
+        startSec: 25.0,
+        endSec: 30,
+      },
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    expect(res.args).toContain("lyrics_color.mov");
+    expect(res.args).toContain("title_card_color.mov");
+    expect(res.args).toContain("-itsoffset");
+    expect(res.args).toContain("25.000");
+    expect(res.args).toContain("end_card_color.mov");
+    expect(res.filterComplex).toContain("overlay=x=200:y=400:eof_action=pass[withlyrics]");
+    expect(res.filterComplex).toContain(
+      "overlay=x=300:y=360:eof_action=pass:enable='between(t,0.000,3.500)'[withtitle]"
+    );
+    expect(res.filterComplex).toContain(
+      "overlay=x=300:y=360:eof_action=pass:enable='between(t,25.000,30.000)'[vout]"
+    );
+  });
 });

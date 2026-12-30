@@ -33,6 +33,7 @@ import { detectBrowserCapabilities } from "../runtime/environment";
 import { getAudioContextCtor } from "../utils/formatters";
 import { getBrowserMediaRecord } from "./browserMediaStore";
 import { createCanvasFrameRenderer } from "./canvasFrameRenderer";
+import { ensureMonochromeEmojiFontLoaded } from "./styledTextCanvas";
 
 interface BrowserExportJob {
   id: string;
@@ -247,6 +248,8 @@ async function runBrowserMp4Export(
 
     const shiftedCues = applyOffset(payload.cues, payload.exportConfig.offsetMs || 0);
     const clippedCues = clipCuesToRange(shiftedCues, trimRange.startSec, trimRange.endSec);
+
+    await ensureMonochromeEmojiFontLoaded();
 
     const canvas = document.createElement("canvas");
     const renderer = createCanvasFrameRenderer({

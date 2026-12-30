@@ -7,6 +7,7 @@ import {
 } from "../../../src/shared/types.js";
 import {
   escapeAssText,
+  formatAssTextWithEmoji,
   formatAssTime,
   generateAssSubtitle,
   generateEndCardAss,
@@ -470,5 +471,34 @@ describe("generateEndCardAss", () => {
     expect(slideOut!.match(/^Dialogue:/gm)).toHaveLength(2);
     expect(slideOut).toContain("\\fad(400,0)");
     expect(slideOut).toContain("\\fad(0,400)");
+  });
+
+  it("wraps emojis with monochrome Noto Emoji font tags when monochromeEmoji is enabled", () => {
+    expect(formatAssTextWithEmoji("sa 😉 ❤️", "Segoe UI", true)).toBe(
+      "sa {\\fnNoto Emoji}😉{\\fnSegoe UI} {\\fnNoto Emoji}❤{\\fnSegoe UI}"
+    );
+    expect(formatAssTextWithEmoji("sa 😉", "Segoe UI", false)).toBe("sa 😉");
+
+    const ass = generateAssSubtitle({
+      cues: [{ id: "1", startSec: 1, endSec: 4, text: "Makaingon sa 😉" }],
+      style: { ...DEFAULT_LYRICS_STYLE, fontFamily: "Segoe UI", monochromeEmoji: true },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    expect(ass).toContain("Makaingon sa {\\fnNoto Emoji}😉{\\fnSegoe UI}");
+
+    const titleAss = generateTitleCardAss({
+      config: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true, fontFamily: "Arial", monochromeEmoji: true },
+      text: { title: "Title 🔥", subtext: "Sub ❤️" },
+      cues: [],
+      lyricsEnabled: false,
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      clipDurationSec: 10,
+    });
+    expect(titleAss).toContain("Title {\\fnNoto Emoji}🔥{\\fnArial}");
+    expect(titleAss).toContain("Sub {\\fnNoto Emoji}❤{\\fnArial}");
   });
 });

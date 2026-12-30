@@ -78,7 +78,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     })
   );
 
-  app.use(express.json({ limit: "10mb" }));
+  app.use(express.json({ limit: "32mb" }));
 
   // Domain API routers
   app.use("/api/config", createConfigRouter());

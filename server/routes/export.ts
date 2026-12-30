@@ -12,6 +12,7 @@ import type {
   TitleCardText,
   VisualizerConfig,
 } from "../../src/shared/types.js";
+import type { ColorEmojiOverlaySprites } from "../../src/shared/colorEmojiSprites.js";
 import {
   cancelExportJob,
   cleanupJobDirAsync,
@@ -143,6 +144,7 @@ export function createExportRouter(): Router {
       cues,
       destinationPath,
       exportDir,
+      colorEmojiSprites,
     } = req.body as {
       audioAssetId?: string;
       background?: BackgroundConfig;
@@ -158,6 +160,7 @@ export function createExportRouter(): Router {
       cues?: LyricCue[];
       destinationPath?: string;
       exportDir?: string;
+      colorEmojiSprites?: ColorEmojiOverlaySprites;
     };
 
     const audio = getAsset(audioAssetId);
@@ -196,6 +199,9 @@ export function createExportRouter(): Router {
       exportConfig,
       cues: Array.isArray(cues) ? cues : [],
       destinationPath: resolvedTarget.targetPath,
+      colorEmojiSprites: isPlainObject(colorEmojiSprites)
+        ? (colorEmojiSprites as ColorEmojiOverlaySprites)
+        : undefined,
     });
 
     res.json({

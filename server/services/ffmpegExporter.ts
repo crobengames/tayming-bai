@@ -67,7 +67,15 @@ import {
   buildBackgroundFilterGraph,
   generateVignettePgmBuffer,
 } from "./backgroundFilters.js";
-import { getFfmpegPath, getTmpJobsDir } from "./binaries.js";
+import { getFfmpegPath, getFontsDir, getTmpJobsDir } from "./binaries.js";
+import {
+  renderEndCardColorOverlayMovie,
+  renderLyricsColorOverlayMovie,
+  renderTitleCardColorOverlayMovie,
+  type RenderedColorOverlayMovie,
+} from "./colorTextOverlayService.js";
+import { MONOCHROME_EMOJI_FONT_FILE } from "../../src/shared/emoji.js";
+import type { ColorEmojiOverlaySprites } from "../../src/shared/colorEmojiSprites.js";
 import { removePathSafeAsync, retryFsOp, TRANSIENT_FS_CODES } from "./fsAtomic.js";
 import type { StoredAsset } from "./mediaStore.js";
 import { getOrExtractVisualizerTrack } from "./visualizerService.js";
@@ -90,6 +98,7 @@ export interface ExportJobParams {
   exportConfig: ExportConfig;
   cues: LyricCue[];
   destinationPath?: string;
+  colorEmojiSprites?: ColorEmojiOverlaySprites;
 }
 
 export interface ExportJob {
@@ -411,6 +420,16 @@ class InputRegistry {
     return this.add(filePath);
   }
 
+  addOverlayMovie(movie: RenderedColorOverlayMovie | undefined): number {
+    if (!movie) return -1;
+    const idx = this.nextIndex++;
+    if (movie.startSec > 0.001) {
+      this.args.push("-itsoffset", movie.startSec.toFixed(3));
+    }
+    this.args.push("-i", movie.fileName);
+    return idx;
+  }
+
   addRawGrayPipe(width: number, height: number, fps: number): number {
     const idx = this.nextIndex++;
     this.args.push(
@@ -560,6 +579,7 @@ function appendAssOverlayStage(params: {
   filters: string[];
   currentLabel: string;
   assFileName: string;
+  fontsDirName?: string;
   useGradient: boolean;
   gradientMaskAssFileName?: string;
   gradientInputIdx: number;
@@ -574,6 +594,7 @@ function appendAssOverlayStage(params: {
     filters,
     currentLabel,
     assFileName,
+    fontsDirName,
     useGradient,
     gradientMaskAssFileName,
     gradientInputIdx,
@@ -585,18 +606,39 @@ function appendAssOverlayStage(params: {
     safeDuration,
   } = params;
 
+  const fontsSuffix = fontsDirName ? `:fontsdir=${fontsDirName}` : "";
+
   if (useGradient && gradientMaskAssFileName && gradientInputIdx >= 0) {
     filters.push(
-      `[${currentLabel}]ass=${assFileName}[${prefix}base]`,
-      `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${gradientMaskAssFileName},format=gray[${prefix}mask]`,
+      `[${currentLabel}]ass=${assFileName}${fontsSuffix}[${prefix}base]`,
+      `color=c=0x000000:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,ass=${gradientMaskAssFileName}${fontsSuffix},format=gray[${prefix}mask]`,
       `[${gradientInputIdx}:v]format=rgba,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[${prefix}grad]`,
       `[${prefix}grad][${prefix}mask]alphamerge[${prefix}fill]`,
       `[${prefix}base][${prefix}fill]overlay=0:0:shortest=1[${outLabel}]`
     );
   } else {
-    filters.push(`[${currentLabel}]ass=${assFileName}[${outLabel}]`);
+    filters.push(`[${currentLabel}]ass=${assFileName}${fontsSuffix}[${outLabel}]`);
   }
 
+  return outLabel;
+}
+
+function appendColorOverlayMovieStage(params: {
+  filters: string[];
+  currentLabel: string;
+  movieInputIdx: number;
+  movie: RenderedColorOverlayMovie;
+  outLabel: string;
+  safeDuration: number;
+}): string {
+  const { filters, currentLabel, movieInputIdx, movie, outLabel, safeDuration } = params;
+  const boundedWindow = movie.startSec > 0.001 || movie.endSec < safeDuration - 0.05;
+  const enablePart = boundedWindow
+    ? `:enable='between(t,${movie.startSec.toFixed(3)},${movie.endSec.toFixed(3)})'`
+    : "";
+  filters.push(
+    `[${currentLabel}][${movieInputIdx}:v]overlay=x=${movie.x}:y=${movie.y}:eof_action=pass${enablePart}[${outLabel}]`
+  );
   return outLabel;
 }
 
@@ -653,12 +695,16 @@ export function buildFfmpegArgs(params: {
   lyricsGradientFileName?: string;
   lyricsGradientMaskAssFileName?: string;
   assFileName?: string;
+  lyricsColorOverlay?: RenderedColorOverlayMovie;
   titleCardAssFileName?: string;
+  titleCardColorOverlay?: RenderedColorOverlayMovie;
   titleCardGradientFileName?: string;
   titleCardGradientMaskAssFileName?: string;
   endCardAssFileName?: string;
+  endCardColorOverlay?: RenderedColorOverlayMovie;
   endCardGradientFileName?: string;
   endCardGradientMaskAssFileName?: string;
+  fontsDirName?: string;
   layerOrder?: OverlayLayerId[];
   outputFileName: string;
   durationSec: number;
@@ -679,12 +725,16 @@ export function buildFfmpegArgs(params: {
     lyricsGradientFileName,
     lyricsGradientMaskAssFileName,
     assFileName,
+    lyricsColorOverlay,
     titleCardAssFileName,
+    titleCardColorOverlay,
     titleCardGradientFileName,
     titleCardGradientMaskAssFileName,
     endCardAssFileName,
+    endCardColorOverlay,
     endCardGradientFileName,
     endCardGradientMaskAssFileName,
+    fontsDirName,
     layerOrder,
     outputFileName,
     durationSec,
@@ -733,15 +783,17 @@ export function buildFfmpegArgs(params: {
     visualizer?.colorMode === "gradient" &&
     (visualizer.gradientColors?.length ?? 0) >= 2 &&
     Boolean(visualizerGradientFileName);
-  const hasLyrics = Boolean(assFileName);
+  const hasLyrics = Boolean(assFileName || lyricsColorOverlay);
   const useLyricsGradient =
-    hasLyrics && Boolean(lyricsGradientFileName && lyricsGradientMaskAssFileName);
-  const hasTitleCard = Boolean(titleCardAssFileName);
+    Boolean(assFileName) && Boolean(lyricsGradientFileName && lyricsGradientMaskAssFileName);
+  const hasTitleCard = Boolean(titleCardAssFileName || titleCardColorOverlay);
   const useTitleCardGradient =
-    hasTitleCard && Boolean(titleCardGradientFileName && titleCardGradientMaskAssFileName);
-  const hasEndCard = Boolean(endCardAssFileName);
+    Boolean(titleCardAssFileName) &&
+    Boolean(titleCardGradientFileName && titleCardGradientMaskAssFileName);
+  const hasEndCard = Boolean(endCardAssFileName || endCardColorOverlay);
   const useEndCardGradient =
-    hasEndCard && Boolean(endCardGradientFileName && endCardGradientMaskAssFileName);
+    Boolean(endCardAssFileName) &&
+    Boolean(endCardGradientFileName && endCardGradientMaskAssFileName);
 
   const inputs = new InputRegistry();
   inputs.add(audioPath); // input 0 is always audio
@@ -757,6 +809,9 @@ export function buildFfmpegArgs(params: {
   const lyricGradInputIdx = inputs.addIf(useLyricsGradient, lyricsGradientFileName);
   const titleGradInputIdx = inputs.addIf(useTitleCardGradient, titleCardGradientFileName);
   const endGradInputIdx = inputs.addIf(useEndCardGradient, endCardGradientFileName);
+  const lyricColorMovieInputIdx = inputs.addOverlayMovie(lyricsColorOverlay);
+  const titleColorMovieInputIdx = inputs.addOverlayMovie(titleCardColorOverlay);
+  const endColorMovieInputIdx = inputs.addOverlayMovie(endCardColorOverlay);
 
   const isLayerActive = (id: OverlayLayerId): boolean => {
     if (id === "logo") return hasLogo;
@@ -831,54 +886,90 @@ export function buildFfmpegArgs(params: {
         fps,
         safeDuration,
       });
-    } else if (layerId === "lyrics" && assFileName) {
+    } else if (layerId === "lyrics" && (lyricsColorOverlay || assFileName)) {
       const outLabel = lastActiveLayer === "lyrics" ? "vout" : "withlyrics";
-      currentLabel = appendAssOverlayStage({
-        filters,
-        currentLabel,
-        assFileName,
-        useGradient: useLyricsGradient,
-        gradientMaskAssFileName: lyricsGradientMaskAssFileName,
-        gradientInputIdx: lyricGradInputIdx,
-        prefix: "lyric",
-        outLabel,
-        width,
-        height,
-        fps,
-        safeDuration,
-      });
-    } else if (layerId === "titleCard" && titleCardAssFileName) {
+      if (lyricsColorOverlay && lyricColorMovieInputIdx >= 0) {
+        currentLabel = appendColorOverlayMovieStage({
+          filters,
+          currentLabel,
+          movieInputIdx: lyricColorMovieInputIdx,
+          movie: lyricsColorOverlay,
+          outLabel,
+          safeDuration,
+        });
+      } else if (assFileName) {
+        currentLabel = appendAssOverlayStage({
+          filters,
+          currentLabel,
+          assFileName,
+          fontsDirName,
+          useGradient: useLyricsGradient,
+          gradientMaskAssFileName: lyricsGradientMaskAssFileName,
+          gradientInputIdx: lyricGradInputIdx,
+          prefix: "lyric",
+          outLabel,
+          width,
+          height,
+          fps,
+          safeDuration,
+        });
+      }
+    } else if (layerId === "titleCard" && (titleCardColorOverlay || titleCardAssFileName)) {
       const outLabel = lastActiveLayer === "titleCard" ? "vout" : "withtitle";
-      currentLabel = appendAssOverlayStage({
-        filters,
-        currentLabel,
-        assFileName: titleCardAssFileName,
-        useGradient: useTitleCardGradient,
-        gradientMaskAssFileName: titleCardGradientMaskAssFileName,
-        gradientInputIdx: titleGradInputIdx,
-        prefix: "title",
-        outLabel,
-        width,
-        height,
-        fps,
-        safeDuration,
-      });
-    } else if (layerId === "endCard" && endCardAssFileName) {
+      if (titleCardColorOverlay && titleColorMovieInputIdx >= 0) {
+        currentLabel = appendColorOverlayMovieStage({
+          filters,
+          currentLabel,
+          movieInputIdx: titleColorMovieInputIdx,
+          movie: titleCardColorOverlay,
+          outLabel,
+          safeDuration,
+        });
+      } else if (titleCardAssFileName) {
+        currentLabel = appendAssOverlayStage({
+          filters,
+          currentLabel,
+          assFileName: titleCardAssFileName,
+          fontsDirName,
+          useGradient: useTitleCardGradient,
+          gradientMaskAssFileName: titleCardGradientMaskAssFileName,
+          gradientInputIdx: titleGradInputIdx,
+          prefix: "title",
+          outLabel,
+          width,
+          height,
+          fps,
+          safeDuration,
+        });
+      }
+    } else if (layerId === "endCard" && (endCardColorOverlay || endCardAssFileName)) {
       const outLabel = lastActiveLayer === "endCard" ? "vout" : "withend";
-      currentLabel = appendAssOverlayStage({
-        filters,
-        currentLabel,
-        assFileName: endCardAssFileName,
-        useGradient: useEndCardGradient,
-        gradientMaskAssFileName: endCardGradientMaskAssFileName,
-        gradientInputIdx: endGradInputIdx,
-        prefix: "end",
-        outLabel,
-        width,
-        height,
-        fps,
-        safeDuration,
-      });
+      if (endCardColorOverlay && endColorMovieInputIdx >= 0) {
+        currentLabel = appendColorOverlayMovieStage({
+          filters,
+          currentLabel,
+          movieInputIdx: endColorMovieInputIdx,
+          movie: endCardColorOverlay,
+          outLabel,
+          safeDuration,
+        });
+      } else if (endCardAssFileName) {
+        currentLabel = appendAssOverlayStage({
+          filters,
+          currentLabel,
+          assFileName: endCardAssFileName,
+          fontsDirName,
+          useGradient: useEndCardGradient,
+          gradientMaskAssFileName: endCardGradientMaskAssFileName,
+          gradientInputIdx: endGradInputIdx,
+          prefix: "end",
+          outLabel,
+          width,
+          height,
+          fps,
+          safeDuration,
+        });
+      }
     }
   }
 
@@ -1040,23 +1131,55 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   });
   const progressDurationSec = trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec;
 
+  const fps = params.exportConfig.fps || 30;
   const lyricsEnabled = params.style.enabled !== false;
+  const useColorLyricsOverlay =
+    lyricsEnabled &&
+    params.style.monochromeEmoji === false &&
+    Boolean(params.colorEmojiSprites?.lyrics);
   const useLyricsGradient =
     lyricsEnabled &&
+    !useColorLyricsOverlay &&
     params.style.textColorMode === "gradient" &&
     (params.style.textGradientColors?.length ?? 0) >= 2;
 
-  const assFileName = lyricsEnabled
-    ? useLyricsGradient
-      ? "subtitles_base.ass"
-      : "subtitles.ass"
-    : undefined;
+  const assFileName =
+    lyricsEnabled && !useColorLyricsOverlay
+      ? useLyricsGradient
+        ? "subtitles_base.ass"
+        : "subtitles.ass"
+      : undefined;
   const outputFileName = "output.mp4";
   const outputPath = path.join(jobDir, outputFileName);
 
   const pendingWrites: Promise<void>[] = [];
+  let lyricsColorOverlay: RenderedColorOverlayMovie | undefined;
+  let titleCardColorOverlay: RenderedColorOverlayMovie | undefined;
+  let endCardColorOverlay: RenderedColorOverlayMovie | undefined;
 
-  if (lyricsEnabled && assFileName) {
+  if (useColorLyricsOverlay && params.colorEmojiSprites?.lyrics) {
+    const sprites = params.colorEmojiSprites.lyrics;
+    pendingWrites.push(
+      renderLyricsColorOverlayMovie({
+        jobDir,
+        fileName: "lyrics_color.mov",
+        cues: params.cues,
+        style: params.style,
+        sprites,
+        width,
+        height,
+        fps,
+        offsetMs: params.exportConfig.offsetMs,
+        clipDurationSec: progressDurationSec,
+        maxDurationSec: fullDurationSec,
+        ...(trimRange.isTrimmed
+          ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+          : {}),
+      }).then((movie) => {
+        if (movie) lyricsColorOverlay = movie;
+      })
+    );
+  } else if (lyricsEnabled && assFileName) {
     const assContent = generateAssSubtitle({
       cues: params.cues,
       style: params.style,
@@ -1145,6 +1268,35 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   if (params.titleCard?.enabled) {
     const normalizedTitleCard = normalizeTitleCardConfig(params.titleCard);
     const normalizedTitleText = normalizeTitleCardText(params.titleCardText);
+    const useColorTitleOverlay =
+      normalizedTitleCard.monochromeEmoji === false &&
+      Boolean(params.colorEmojiSprites?.titleCard);
+
+    if (useColorTitleOverlay && params.colorEmojiSprites?.titleCard) {
+      const sprites = params.colorEmojiSprites.titleCard;
+      pendingWrites.push(
+        renderTitleCardColorOverlayMovie({
+          jobDir,
+          fileName: "title_card_color.mov",
+          config: normalizedTitleCard,
+          text: normalizedTitleText,
+          cues: params.cues,
+          lyricsEnabled,
+          sprites,
+          width,
+          height,
+          fps,
+          offsetMs: params.exportConfig.offsetMs,
+          clipDurationSec: progressDurationSec,
+          maxDurationSec: fullDurationSec,
+          ...(trimRange.isTrimmed
+            ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+            : {}),
+        }).then((movie) => {
+          if (movie) titleCardColorOverlay = movie;
+        })
+      );
+    } else {
     const useTitleCardGradient =
       normalizedTitleCard.titleColorMode === "gradient" &&
       normalizedTitleCard.titleGradientColors.length >= 2 &&
@@ -1209,6 +1361,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         }
       }
     }
+    }
   }
 
   let endCardAssFileName: string | undefined;
@@ -1217,6 +1370,35 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   if (params.endCard?.enabled) {
     const normalizedEndCard = normalizeEndCardConfig(params.endCard);
     const normalizedEndText = normalizeTitleCardText(params.endCardText);
+    const useColorEndOverlay =
+      normalizedEndCard.monochromeEmoji === false &&
+      Boolean(params.colorEmojiSprites?.endCard);
+
+    if (useColorEndOverlay && params.colorEmojiSprites?.endCard) {
+      const sprites = params.colorEmojiSprites.endCard;
+      pendingWrites.push(
+        renderEndCardColorOverlayMovie({
+          jobDir,
+          fileName: "end_card_color.mov",
+          config: normalizedEndCard,
+          text: normalizedEndText,
+          cues: params.cues,
+          lyricsEnabled,
+          sprites,
+          width,
+          height,
+          fps,
+          offsetMs: params.exportConfig.offsetMs,
+          clipDurationSec: progressDurationSec,
+          maxDurationSec: fullDurationSec,
+          ...(trimRange.isTrimmed
+            ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+            : {}),
+        }).then((movie) => {
+          if (movie) endCardColorOverlay = movie;
+        })
+      );
+    } else {
     const useEndCardGradient =
       normalizedEndCard.titleColorMode === "gradient" &&
       normalizedEndCard.titleGradientColors.length >= 2 &&
@@ -1281,6 +1463,23 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         }
       }
     }
+    }
+  }
+
+  // Stage bundled monochrome Noto Emoji font inside jobDir/fonts/ when any ASS subtitle is rendered
+  let fontsDirName: string | undefined;
+  const usesAnyAss = Boolean(assFileName || titleCardAssFileName || endCardAssFileName);
+  if (usesAnyAss) {
+    const monoFontSrc = path.join(getFontsDir(), MONOCHROME_EMOJI_FONT_FILE);
+    if (existsSync(monoFontSrc)) {
+      fontsDirName = "fonts";
+      const jobFontsDir = path.join(jobDir, fontsDirName);
+      pendingWrites.push(
+        mkdir(jobFontsDir, { recursive: true }).then(() =>
+          copyFile(monoFontSrc, path.join(jobFontsDir, MONOCHROME_EMOJI_FONT_FILE))
+        )
+      );
+    }
   }
 
   let vignetteMaskFileName: string | undefined;
@@ -1327,7 +1526,6 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       clipDurationSec: safeDuration,
     },
   });
-  const fps = params.exportConfig.fps || 30;
 
   const { args } = buildFfmpegArgs({
     audioPath: params.audio.filePath,
@@ -1340,12 +1538,16 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     lyricsGradientFileName,
     lyricsGradientMaskAssFileName,
     assFileName,
+    lyricsColorOverlay,
     titleCardAssFileName,
+    titleCardColorOverlay,
     titleCardGradientFileName,
     titleCardGradientMaskAssFileName,
     endCardAssFileName,
+    endCardColorOverlay,
     endCardGradientFileName,
     endCardGradientMaskAssFileName,
+    fontsDirName,
     layerOrder: params.layerOrder,
     outputFileName,
     durationSec: fullDurationSec,

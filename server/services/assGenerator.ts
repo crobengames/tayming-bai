@@ -29,6 +29,12 @@ import {
   TITLE_CARD_ZOOM_MIN_SCALE,
   type ResolvedCardTimingBase,
 } from "../../src/shared/titleCard.js";
+import {
+  MONOCHROME_EMOJI_FONT_FAMILY,
+  containsEmoji,
+  splitEmojiRuns,
+  toMonochromeEmojiText,
+} from "../../src/shared/emoji.js";
 
 /**
  * Converts #RRGGBB and alpha opacity (0..1) into ASS hex color &HAABBGGRR.
@@ -78,6 +84,32 @@ export function escapeAssText(text: string): string {
     .replace(/\{/g, "\\{")
     .replace(/\}/g, "\\}")
     .replace(/\n/g, "\\N");
+}
+
+/**
+ * Formats text for ASS subtitles. When monochromeEmoji is enabled and the string contains
+ * emojis, wraps each emoji run in `{\fnNoto Emoji}...{\fn<fontFamily>}` (with VS16 stripped)
+ * while leaving spaces and normal text in the primary font so spacing stays natural and
+ * emojis match the browser preview's monochrome outline font 1:1.
+ */
+export function formatAssTextWithEmoji(
+  text: string,
+  fontFamily: string,
+  monochromeEmoji: boolean
+): string {
+  if (!monochromeEmoji || !containsEmoji(text)) {
+    return escapeAssText(text);
+  }
+  const safeFont = fontFamily.replace(/[{}]/g, "");
+  return splitEmojiRuns(text)
+    .map((seg) => {
+      if (!seg.isEmoji) {
+        return escapeAssText(seg.text);
+      }
+      const mono = escapeAssText(toMonochromeEmojiText(seg.text));
+      return `{\\fn${MONOCHROME_EMOJI_FONT_FAMILY}}${mono}{\\fn${safeFont}}`;
+    })
+    .join("");
 }
 
 function getAlignmentCode(align: TextAlign): number {
@@ -173,6 +205,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const inactiveOp = Math.max(0.15, Math.min(0.85, style.inactiveOpacity ?? 0.42));
   const transitionEffect = style.transitionEffect ?? "scroll";
   const transitionMs = Math.max(0, Math.round(style.transitionMs ?? style.fadeMs ?? 280));
+  const monochromeEmoji = style.monochromeEmoji !== false;
 
   const solidPrimaryColor = hexToAssColor(style.textColor, 1);
   const activePrimaryColor = isGradientMask
@@ -275,7 +308,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
       const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
 
       const layer = isActiveTrack ? 2 : tr.role === "context" ? 1 : 0;
-      const wrapped = escapeAssText(tr.text);
+      const wrapped = formatAssTextWithEmoji(tr.text, style.fontFamily, monochromeEmoji);
 
       const moveTag =
         y1 === y2 ? `\\pos(${anchorX},${y2})` : `\\move(${anchorX},${y1},${anchorX},${y2},0,${animMs})`;
@@ -315,7 +348,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
     const end = formatAssTime(curr.cue.endSec);
 
     if (!isGradientBase || hasBaseActiveDecoration) {
-      const activeWrapped = escapeAssText(curr.cue.text);
+      const activeWrapped = formatAssTextWithEmoji(curr.cue.text, style.fontFamily, monochromeEmoji);
       events.push(
         `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})}${activeWrapped}`
       );
@@ -323,7 +356,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
 
     if (showPrev && i > 0) {
       const prev = wrappedCues[i - 1];
-      const prevText = escapeAssText(prev.cue.text);
+      const prevText = formatAssTextWithEmoji(prev.cue.text, style.fontFamily, monochromeEmoji);
       const prevOffsetY = computePrevCenterOffsetUnits(curr.lineCount, prev.lineCount) * activeFontSize;
       const prevY = Math.max(Math.round(dimFontSize), Math.round(anchorY + prevOffsetY));
       events.push(
@@ -332,7 +365,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
     }
     if (showNext && i < wrappedCues.length - 1) {
       const next = wrappedCues[i + 1];
-      const nextText = escapeAssText(next.cue.text);
+      const nextText = formatAssTextWithEmoji(next.cue.text, style.fontFamily, monochromeEmoji);
       const nextOffsetY = computeNextCenterOffsetUnits(curr.lineCount, next.lineCount) * activeFontSize;
       const nextY = Math.min(height - Math.round(dimFontSize), Math.round(anchorY + nextOffsetY));
       events.push(
@@ -570,6 +603,7 @@ function renderCardAssDocument(params: {
   const anchorX = getAnchorXFromBox(width, config.x, config.maxWidthPct, config.align);
   const anchorY = Math.round(height * config.y);
   const slideDistPx = layout.titleFontSize * TITLE_CARD_SLIDE_OFFSET_MULT;
+  const monochromeEmoji = config.monochromeEmoji !== false;
 
   const header = [
     "[Script Info]",
@@ -601,7 +635,7 @@ function renderCardAssDocument(params: {
       ...buildTitleCardEventsForBlock({
         layer: 2,
         styleName: "TitleMain",
-        escapedText: escapeAssText(layout.titleText),
+        escapedText: formatAssTextWithEmoji(layout.titleText, config.fontFamily, monochromeEmoji),
         anchorX,
         targetY: titleY,
         slideDistPx,
@@ -624,7 +658,7 @@ function renderCardAssDocument(params: {
       ...buildTitleCardEventsForBlock({
         layer: 1,
         styleName: "TitleSub",
-        escapedText: escapeAssText(layout.subtextText),
+        escapedText: formatAssTextWithEmoji(layout.subtextText, config.fontFamily, monochromeEmoji),
         anchorX,
         targetY: subY,
         slideDistPx,

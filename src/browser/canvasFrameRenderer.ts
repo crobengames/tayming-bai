@@ -8,7 +8,6 @@ import {
   type BackgroundConfig,
   type CardVisualStyleConfig,
   type EndCardConfig,
-  type GradientDirection,
   type LogoConfig,
   type LyricCue,
   type LyricsStyleConfig,
@@ -23,14 +22,12 @@ import {
   normalizeBackgroundConfig,
   normalizeLogoConfig,
 } from "../shared/backgroundConfig";
-import { hexToRgba } from "../shared/colorUtils";
 import {
   computeFadeGainAtTime,
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../shared/exportTiming";
 import {
-  ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
   computeNextCenterOffsetUnits,
   computePrevCenterOffsetUnits,
@@ -65,6 +62,7 @@ import {
   ensureVisualizerMaskSurface,
   type VisualizerMaskSurface,
 } from "../utils/visualizerCanvas";
+import { drawStyledMultilineText } from "./styledTextCanvas";
 
 export interface PreparedFrameRenderer {
   width: number;
@@ -80,152 +78,6 @@ interface WrappedCueEntry {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
-}
-
-function buildTextGradient(
-  ctx: CanvasRenderingContext2D,
-  colors: string[],
-  direction: GradientDirection,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number
-): CanvasGradient {
-  const grad =
-    direction === "vertical"
-      ? ctx.createLinearGradient(0, y0, 0, y0 + Math.max(1, h))
-      : ctx.createLinearGradient(x0, 0, x0 + Math.max(1, w), 0);
-  const stops = colors.slice(0, 8);
-  const last = Math.max(1, stops.length - 1);
-  for (let i = 0; i < stops.length; i++) {
-    grad.addColorStop(i / last, stops[i]);
-  }
-  return grad;
-}
-
-function drawStyledMultilineText(params: {
-  ctx: CanvasRenderingContext2D;
-  lines: string[];
-  anchorX: number;
-  centerY: number;
-  align: "left" | "center" | "right";
-  fontFamily: string;
-  fontSizePx: number;
-  bold: boolean;
-  fillColor: string;
-  gradientColors?: string[];
-  gradientDirection?: GradientDirection;
-  opacity: number;
-  outlineWidth: number;
-  outlineColor: string;
-  shadowDepth: number;
-  shadowColor: string;
-  boxEnabled: boolean;
-  boxColor: string;
-  boxOpacity: number;
-  scale?: number;
-}): void {
-  const {
-    ctx,
-    lines,
-    anchorX,
-    centerY,
-    align,
-    fontFamily,
-    fontSizePx,
-    bold,
-    fillColor,
-    gradientColors,
-    gradientDirection = "horizontal",
-    opacity,
-    outlineWidth,
-    outlineColor,
-    shadowDepth,
-    shadowColor,
-    boxEnabled,
-    boxColor,
-    boxOpacity,
-    scale = 1,
-  } = params;
-
-  if (lines.length === 0 || opacity <= 0.001) return;
-
-  const lineHeight = fontSizePx * ACTIVE_LINE_HEIGHT_MULT;
-  const totalHeight = lines.length * lineHeight;
-
-  ctx.save();
-  ctx.globalAlpha *= clamp(opacity, 0, 1);
-  ctx.translate(anchorX, centerY);
-  if (Math.abs(scale - 1) > 0.001) {
-    ctx.scale(scale, scale);
-  }
-  ctx.font = `${bold ? 700 : 400} ${fontSizePx}px "${fontFamily}", sans-serif`;
-  ctx.textAlign = align;
-  ctx.textBaseline = "middle";
-
-  // Measure widest line for box & horizontal gradient bounds
-  let maxLineWidth = 0;
-  for (const line of lines) {
-    const w = ctx.measureText(line).width;
-    if (w > maxLineWidth) maxLineWidth = w;
-  }
-
-  const boxLeft =
-    align === "left" ? 0 : align === "right" ? -maxLineWidth : -maxLineWidth / 2;
-  const boxTop = -totalHeight / 2;
-
-  if (boxEnabled) {
-    const padX = Math.max(5, fontSizePx * 0.34);
-    const padY = Math.max(2, fontSizePx * 0.14);
-    const radius = Math.max(3, fontSizePx * 0.12);
-    const rx = boxLeft - padX;
-    const ry = boxTop - padY;
-    const rw = maxLineWidth + padX * 2;
-    const rh = totalHeight + padY * 2;
-
-    ctx.fillStyle = hexToRgba(boxColor, boxOpacity);
-    ctx.beginPath();
-    if (typeof ctx.roundRect === "function") {
-      ctx.roundRect(rx, ry, rw, rh, radius);
-    } else {
-      ctx.rect(rx, ry, rw, rh);
-    }
-    ctx.fill();
-  }
-
-  const useGradient = Array.isArray(gradientColors) && gradientColors.length >= 2;
-  const textFill: string | CanvasGradient = useGradient
-    ? buildTextGradient(ctx, gradientColors, gradientDirection, boxLeft, boxTop, maxLineWidth, totalHeight)
-    : fillColor;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const ly = -totalHeight / 2 + (i + 0.5) * lineHeight;
-
-    if (!boxEnabled && shadowDepth > 0) {
-      ctx.save();
-      ctx.shadowColor = hexToRgba(shadowColor || "#000000", 0.7);
-      ctx.shadowOffsetX = shadowDepth;
-      ctx.shadowOffsetY = shadowDepth;
-      ctx.shadowBlur = shadowDepth * 1.4;
-      ctx.fillStyle = outlineWidth > 0 ? outlineColor : fillColor;
-      ctx.fillText(line, 0, ly);
-      ctx.restore();
-    }
-
-    if (!boxEnabled && outlineWidth > 0) {
-      ctx.lineJoin = "round";
-      ctx.miterLimit = 2;
-      ctx.lineWidth = outlineWidth * 2;
-      ctx.strokeStyle = outlineColor;
-      ctx.strokeText(line, 0, ly);
-    }
-
-    ctx.fillStyle = textFill;
-    ctx.fillText(line, 0, ly);
-  }
-
-  ctx.restore();
 }
 
 export function createCanvasFrameRenderer(params: {
@@ -438,6 +290,7 @@ export function createCanvasFrameRenderer(params: {
           centerY: centerY + slot.yUnits * activeFontSize,
           align: normalizedStyle.align,
           fontFamily: normalizedStyle.fontFamily,
+          monochromeEmoji: normalizedStyle.monochromeEmoji,
           fontSizePx: activeFontSize,
           bold: Boolean(normalizedStyle.bold && isActive),
           fillColor: normalizedStyle.textColor,
@@ -491,6 +344,7 @@ export function createCanvasFrameRenderer(params: {
         centerY: centerY + prevOffset,
         align: normalizedStyle.align,
         fontFamily: normalizedStyle.fontFamily,
+        monochromeEmoji: normalizedStyle.monochromeEmoji,
         fontSizePx: dimFontSize,
         bold: false,
         fillColor: normalizedStyle.textColor,
@@ -512,6 +366,7 @@ export function createCanvasFrameRenderer(params: {
       centerY,
       align: normalizedStyle.align,
       fontFamily: normalizedStyle.fontFamily,
+      monochromeEmoji: normalizedStyle.monochromeEmoji,
       fontSizePx: activeFontSize,
       bold: normalizedStyle.bold,
       fillColor: normalizedStyle.textColor,
@@ -537,6 +392,7 @@ export function createCanvasFrameRenderer(params: {
         centerY: centerY + nextOffset,
         align: normalizedStyle.align,
         fontFamily: normalizedStyle.fontFamily,
+        monochromeEmoji: normalizedStyle.monochromeEmoji,
         fontSizePx: dimFontSize,
         bold: false,
         fillColor: normalizedStyle.textColor,
@@ -591,6 +447,7 @@ export function createCanvasFrameRenderer(params: {
         centerY: layout.titleCenterOffsetPx,
         align: cardConfig.align,
         fontFamily: cardConfig.fontFamily,
+        monochromeEmoji: cardConfig.monochromeEmoji,
         fontSizePx: layout.titleFontSize,
         bold: cardConfig.titleBold,
         fillColor: cardConfig.titleColor,
@@ -615,6 +472,7 @@ export function createCanvasFrameRenderer(params: {
         centerY: layout.subtextCenterOffsetPx,
         align: cardConfig.align,
         fontFamily: cardConfig.fontFamily,
+        monochromeEmoji: cardConfig.monochromeEmoji,
         fontSizePx: layout.subtextFontSize,
         bold: cardConfig.subtextBold,
         fillColor: cardConfig.subtextColor,
