@@ -615,7 +615,7 @@ export const DEFAULT_LOGO_CONFIG: LogoConfig = {
 export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   enabled: true,
   displayMode: "three-line",
-  transitionEffect: "fade",
+  transitionEffect: "scroll",
   transitionMs: 280,
   inactiveOpacity: 0.42,
   x: 0.5,

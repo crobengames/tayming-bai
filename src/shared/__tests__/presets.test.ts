@@ -196,6 +196,13 @@ describe("presets shared module", () => {
     expect(brandDefault.views["16:9"].visualizer.detailMode).toBe("detailed");
     expect(brandDefault.views["9:16"].visualizer.style).toBe("led-bars");
     expect(brandDefault.views["9:16"].visualizer.detailMode).toBe("detailed");
+
+    expect(DEFAULT_LYRICS_STYLE.transitionEffect).toBe("scroll");
+    for (const preset of BUILTIN_PRESETS) {
+      expect(preset.views["16:9"].style.transitionEffect).toBe("scroll");
+      expect(preset.views["9:16"].style.transitionEffect).toBe("scroll");
+      expect(preset.views["1:1"].style.transitionEffect).toBe("scroll");
+    }
   });
 
   it("applies all views, resolution, aspect ratio, and bundled images while preserving song metadata", () => {

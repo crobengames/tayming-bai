@@ -103,7 +103,7 @@ function createBrandDefaultPreset(): PresetData {
     style: {
       enabled: true,
       displayMode: "three-line",
-      transitionEffect: "fade",
+      transitionEffect: "scroll",
       transitionMs: 280,
       fontFamily: "Segoe UI",
       fontSizePx: 52,
@@ -170,7 +170,7 @@ function createBrandDefaultPreset(): PresetData {
   return {
     id: `${BUILTIN_PRESET_PREFIX}brand-default`,
     name: "Tayming Brand Default",
-    description: "1080p • 3-line fade lyrics + Detailed LED bars, tuned for 16:9 & 9:16",
+    description: "1080p • 3-line scroll lyrics + Detailed LED bars, tuned for 16:9 & 9:16",
     builtIn: true,
     createdAt: BUILTIN_TIMESTAMP,
     updatedAt: BUILTIN_TIMESTAMP,
@@ -407,7 +407,7 @@ function createNeonWavePreset(): PresetData {
     style: {
       enabled: true,
       displayMode: "single",
-      transitionEffect: "fade",
+      transitionEffect: "scroll",
       transitionMs: 220,
       fontFamily: "Impact",
       fontSizePx: 66,

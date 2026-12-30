@@ -171,7 +171,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const boxPadding = Math.max(6, Math.round(activeFontSize * 0.28));
 
   const inactiveOp = Math.max(0.15, Math.min(0.85, style.inactiveOpacity ?? 0.42));
-  const transitionEffect = style.transitionEffect ?? "fade";
+  const transitionEffect = style.transitionEffect ?? "scroll";
   const transitionMs = Math.max(0, Math.round(style.transitionMs ?? style.fadeMs ?? 280));
 
   const solidPrimaryColor = hexToAssColor(style.textColor, 1);
