@@ -128,6 +128,19 @@ describe("visualizerEngine", () => {
 });
 
 describe("visualizerRenderer & config normalization", () => {
+  it("defaults new visualizers to Detailed LED Bars while keeping legacy saved configs smooth", () => {
+    expect(DEFAULT_VISUALIZER_CONFIG.style).toBe("led-bars");
+    expect(DEFAULT_VISUALIZER_CONFIG.detailMode).toBe("detailed");
+
+    const empty = normalizeVisualizerConfig();
+    expect(empty.style).toBe("led-bars");
+    expect(empty.detailMode).toBe("detailed");
+
+    const legacy = normalizeVisualizerConfig({ style: "bars" });
+    expect(legacy.style).toBe("bars");
+    expect(legacy.detailMode).toBe("smooth");
+  });
+
   it("normalizes all 9 styles, both detail modes, legacy ribbon/oscilloscope, and 85% height", () => {
     expect(VISUALIZER_STYLE_OPTIONS).toHaveLength(9);
     expect(VISUALIZER_DETAIL_OPTIONS).toHaveLength(2);

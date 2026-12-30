@@ -190,6 +190,12 @@ describe("presets shared module", () => {
       expect(summary.hasLogoImage).toBe(false);
     }
     expect(isBuiltInPresetId("preset_abc123")).toBe(false);
+
+    const brandDefault = getBuiltInPresetById("builtin:brand-default")!;
+    expect(brandDefault.views["16:9"].visualizer.style).toBe("led-bars");
+    expect(brandDefault.views["16:9"].visualizer.detailMode).toBe("detailed");
+    expect(brandDefault.views["9:16"].visualizer.style).toBe("led-bars");
+    expect(brandDefault.views["9:16"].visualizer.detailMode).toBe("detailed");
   });
 
   it("applies all views, resolution, aspect ratio, and bundled images while preserving song metadata", () => {

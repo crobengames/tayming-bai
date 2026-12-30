@@ -640,8 +640,8 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
 
 export const DEFAULT_VISUALIZER_CONFIG: VisualizerConfig = {
   enabled: true,
-  style: "bars",
-  detailMode: "smooth",
+  style: "led-bars",
+  detailMode: "detailed",
   x: 0.5,
   y: 0.88,
   widthPct: 0.65,
@@ -855,7 +855,13 @@ export function normalizeVisualizerConfig(
   const rawStyle = src.style as string | undefined;
   let style: VisualizerStyle = DEFAULT_VISUALIZER_CONFIG.style;
   let detailMode: VisualizerDetailMode =
-    src.detailMode === "detailed" ? "detailed" : "smooth";
+    src.detailMode === "detailed"
+      ? "detailed"
+      : src.detailMode === "smooth"
+        ? "smooth"
+        : rawStyle === undefined
+          ? (DEFAULT_VISUALIZER_CONFIG.detailMode ?? "detailed")
+          : "smooth";
 
   // Seamless migration for any saved projects/presets using intermediate style IDs
   if (rawStyle === "ribbon") {

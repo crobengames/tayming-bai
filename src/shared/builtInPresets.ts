@@ -120,7 +120,8 @@ function createBrandDefaultPreset(): PresetData {
     },
     visualizer: {
       enabled: true,
-      style: "bars",
+      style: "led-bars",
+      detailMode: "detailed",
       colorMode: "gradient",
       gradientColors: ["#3771c8", "#00aa00", "#ff6600"],
       gradientDirection: "horizontal",
@@ -169,7 +170,7 @@ function createBrandDefaultPreset(): PresetData {
   return {
     id: `${BUILTIN_PRESET_PREFIX}brand-default`,
     name: "Tayming Brand Default",
-    description: "1080p • 3-line fade lyrics + Brand gradient bars, tuned for 16:9 & 9:16",
+    description: "1080p • 3-line fade lyrics + Detailed LED bars, tuned for 16:9 & 9:16",
     builtIn: true,
     createdAt: BUILTIN_TIMESTAMP,
     updatedAt: BUILTIN_TIMESTAMP,
