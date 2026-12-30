@@ -198,7 +198,7 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
 
   return (
     <div
-      className="absolute top-2.5 left-3 z-20 flex flex-wrap items-center gap-1"
+      className="flex flex-wrap items-center gap-1"
       role="toolbar"
       aria-label="Layer visibility and order"
     >

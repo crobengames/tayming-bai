@@ -190,6 +190,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
 
   return (
     <div
+      data-stage-overlay="card"
       onPointerDown={onPointerDown}
       style={{
         left: `${config.x * 100}%`,

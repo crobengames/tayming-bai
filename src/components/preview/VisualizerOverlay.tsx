@@ -5,6 +5,7 @@ import {
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../../shared/exportTiming";
+import { computeZoomedCanvasSize } from "../../shared/previewZoom";
 import {
   createVisualizerFrame,
   fillDemoVisualizerFrame,
@@ -28,6 +29,7 @@ interface VisualizerOverlayProps {
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
   isDragging: boolean;
+  previewZoom?: number;
   zIndex?: number;
   onPointerDown: (e: React.PointerEvent) => void;
 }
@@ -37,8 +39,8 @@ interface FillCache {
   fillStyle: string | CanvasGradient;
 }
 
-const MAX_PREVIEW_CANVAS_WIDTH = 1280;
-const MAX_PREVIEW_CANVAS_HEIGHT = 720;
+const MAX_PREVIEW_CANVAS_WIDTH = 1920;
+const MAX_PREVIEW_CANVAS_HEIGHT = 1080;
 
 export const VisualizerOverlay = memo(function VisualizerOverlay({
   visualizer,
@@ -48,6 +50,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
   trimRange,
   fadeConfig,
   isDragging,
+  previewZoom = 1,
   zIndex,
   onPointerDown,
 }: VisualizerOverlayProps) {
@@ -64,6 +67,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     playbackStore,
     trimRange,
     fadeConfig,
+    previewZoom,
   });
   liveParamsRef.current = {
     visualizer,
@@ -72,6 +76,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     playbackStore,
     trimRange,
     fadeConfig,
+    previewZoom,
   };
 
   const renderOnceRef = useRef<() => void>(() => {});
@@ -89,20 +94,22 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       playbackStore: store,
       trimRange: activeTrim,
       fadeConfig: activeFade,
+      previewZoom: activeZoom,
     } = liveParamsRef.current;
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const cssW = cssSizeRef.current.width || canvas.clientWidth || 160;
     const cssH = cssSizeRef.current.height || canvas.clientHeight || 48;
 
-    let w = Math.max(40, Math.round(cssW * dpr));
-    let h = Math.max(16, Math.round(cssH * dpr));
-    // Cap backing resolution for oversized radial boxes so scrubbing stays 60fps
-    if (w > MAX_PREVIEW_CANVAS_WIDTH || h > MAX_PREVIEW_CANVAS_HEIGHT) {
-      const downscale = Math.min(MAX_PREVIEW_CANVAS_WIDTH / w, MAX_PREVIEW_CANVAS_HEIGHT / h);
-      w = Math.max(40, Math.round(w * downscale));
-      h = Math.max(16, Math.round(h * downscale));
-    }
+    const { width: w, height: h } = computeZoomedCanvasSize({
+      cssWidth: cssW,
+      cssHeight: cssH,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      zoom: activeZoom,
+      minWidth: 40,
+      minHeight: 16,
+      maxWidth: MAX_PREVIEW_CANVAS_WIDTH,
+      maxHeight: MAX_PREVIEW_CANVAS_HEIGHT,
+    });
 
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
@@ -181,6 +188,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     visualizerTrack,
     trimRange,
     fadeConfig,
+    previewZoom,
     visualizer.style,
     visualizer.detailMode,
     visualizer.color,
@@ -193,6 +201,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
 
   return (
     <div
+      data-stage-overlay="visualizer"
       onPointerDown={onPointerDown}
       style={{
         left: `${visualizer.x * 100}%`,

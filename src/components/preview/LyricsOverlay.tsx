@@ -306,6 +306,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   if (style.transitionEffect === "scroll" && !useStaticPreviewInScroll) {
     return (
       <div
+        data-stage-overlay="lyrics"
         onPointerDown={onPointerDown}
         style={{
           left: `${style.x * 100}%`,
@@ -370,6 +371,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
 
   return (
     <div
+      data-stage-overlay="lyrics"
       onPointerDown={onPointerDown}
       style={{
         left: `${style.x * 100}%`,

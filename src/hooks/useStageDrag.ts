@@ -15,6 +15,7 @@ import {
   computeTitleCardPositionPresets,
   computeVisualizerPositionPresets,
 } from "../shared/positionPresets";
+import { computeZoomAdjustedSnapThreshold } from "../shared/previewZoom";
 import { isTextInputElement } from "../utils/editorHelpers";
 
 export type DragTarget = "logo" | "lyrics" | "visualizer" | "titleCard" | "endCard" | null;
@@ -23,6 +24,8 @@ export type SnapYTarget = "center" | "safe-top" | "safe-bottom" | null;
 interface UseStageDragParams {
   stageRef: RefObject<HTMLDivElement | null>;
   aspectRatio: AspectRatio;
+  zoom?: number;
+  disabled?: boolean;
   logo: LogoConfig;
   logoAsset: MediaAsset | null;
   visualizer: VisualizerConfig;
@@ -41,6 +44,8 @@ interface UseStageDragParams {
 export function useStageDrag({
   stageRef,
   aspectRatio,
+  zoom = 1,
+  disabled = false,
   logo,
   logoAsset,
   visualizer,
@@ -130,6 +135,9 @@ export function useStageDrag({
 
   const handlePointerDown = useCallback(
     (target: Exclude<DragTarget, null>, e: React.PointerEvent) => {
+      // Allow middle-click pan or Hand-tool pan to bubble to the preview viewport
+      if (disabled || e.button !== 0) return;
+
       e.preventDefault();
       e.stopPropagation();
 
@@ -175,6 +183,7 @@ export function useStageDrag({
     },
     [
       stageRef,
+      disabled,
       logo.x,
       logo.y,
       visualizer.x,
@@ -203,22 +212,28 @@ export function useStageDrag({
       nx = Math.max(minPos, Math.min(maxPos, nx));
       ny = Math.max(minPos, Math.min(maxPos, ny));
 
-      const snappedX = Math.abs(nx - 0.5) < 0.025;
+      const centerSnapThreshold = computeZoomAdjustedSnapThreshold(0.025, zoom);
+      const safeSnapThreshold = computeZoomAdjustedSnapThreshold(0.02, zoom);
+
+      const snappedX = Math.abs(nx - 0.5) < centerSnapThreshold;
       if (snappedX) nx = 0.5;
       setSnapX(snappedX);
 
       let nextSnapY: SnapYTarget = null;
-      if (Math.abs(ny - 0.5) < 0.025) {
+      if (Math.abs(ny - 0.5) < centerSnapThreshold) {
         ny = 0.5;
         nextSnapY = "center";
       } else if (safeSnapTargets) {
         const targetBounds = safeSnapTargets[activeTarget];
-        if (targetBounds.top !== undefined && Math.abs(ny - targetBounds.top) < 0.02) {
+        if (
+          targetBounds.top !== undefined &&
+          Math.abs(ny - targetBounds.top) < safeSnapThreshold
+        ) {
           ny = targetBounds.top;
           nextSnapY = "safe-top";
         } else if (
           targetBounds.bottom !== undefined &&
-          Math.abs(ny - targetBounds.bottom) < 0.02
+          Math.abs(ny - targetBounds.bottom) < safeSnapThreshold
         ) {
           ny = targetBounds.bottom;
           nextSnapY = "safe-bottom";
@@ -243,6 +258,7 @@ export function useStageDrag({
     },
     [
       stageRef,
+      zoom,
       safeSnapTargets,
       onChangeLogoPos,
       onChangeVisualizerPos,

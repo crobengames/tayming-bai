@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import type {
   AspectRatio,
@@ -16,6 +16,7 @@ import type {
 } from "../shared/types";
 import { isBackgroundImageVisible } from "../shared/backgroundConfig";
 import { getAspectRatioMetrics } from "../shared/positionPresets";
+import { computeZoomedCanvasSize } from "../shared/previewZoom";
 import { applyOffset } from "../shared/subtitles";
 import {
   computeFadeGainAtTime,
@@ -29,9 +30,11 @@ import type { VisualizerTrackData } from "../shared/visualizerEngine";
 import type { FadeConfigPatch, TrimRangePatch } from "../shared/waveform";
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
+import { usePreviewZoom, type PreviewZoomActions } from "../hooks/usePreviewZoom";
 import { useStageDrag } from "../hooks/useStageDrag";
 import { LayerVisibilityBar } from "./preview/LayerVisibilityBar";
 import { LyricsOverlay } from "./preview/LyricsOverlay";
+import { PreviewZoomBar } from "./preview/PreviewZoomBar";
 import { SafeAreaOverlay } from "./preview/SafeAreaOverlay";
 import { TitleCardOverlay } from "./preview/TitleCardOverlay";
 import { TransportBar } from "./preview/TransportBar";
@@ -97,6 +100,7 @@ interface PreviewCanvasProps {
   onToggleTitleCardVisible: () => void;
   onToggleEndCardVisible: () => void;
   onChangeLayerOrder: (nextOrder: OverlayLayerId[]) => void;
+  zoomActionsRef?: RefObject<PreviewZoomActions | null>;
 }
 
 /**
@@ -189,12 +193,40 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onToggleTitleCardVisible,
   onToggleEndCardVisible,
   onChangeLayerOrder,
+  zoomActionsRef,
 }: PreviewCanvasProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const stageBoxRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const [loadedBgImg, setLoadedBgImg] = useState<HTMLImageElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [showSafeArea, setShowSafeArea] = useState(true);
+
+  const {
+    zoom,
+    pan,
+    handMode,
+    canPan,
+    isPanning,
+    isZoomModified,
+    zoomIn,
+    zoomOut,
+    setZoomPreset,
+    resetZoom,
+    toggleHandMode,
+    handleViewportPointerDown,
+    handleViewportPointerMove,
+    handleViewportPointerUp,
+    handleViewportDoubleClick,
+    handleViewportAuxClick,
+  } = usePreviewZoom({
+    viewportRef,
+    stageBoxRef,
+    stageSize,
+    aspectRatio,
+    actionsRef: zoomActionsRef,
+  });
 
   const {
     dragTarget,
@@ -206,6 +238,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   } = useStageDrag({
     stageRef,
     aspectRatio,
+    zoom,
+    disabled: handMode,
     logo,
     logoAsset,
     visualizer,
@@ -279,15 +313,22 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     };
   }, [background.mode, bgAsset?.url]);
 
-  // Coalesce rapid background slider redraws onto animation frames at full 2x DPR
+  // Coalesce rapid background slider / zoom redraws onto animation frames at zoom-scaled DPR
   useEffect(() => {
     const canvas = bgCanvasRef.current;
     if (!canvas) return;
     let rafId = requestAnimationFrame(() => {
       rafId = 0;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(64, Math.round(stageSize.width * dpr));
-      const h = Math.max(64, Math.round(stageSize.height * dpr));
+      const { width: w, height: h } = computeZoomedCanvasSize({
+        cssWidth: stageSize.width,
+        cssHeight: stageSize.height,
+        devicePixelRatio: window.devicePixelRatio || 1,
+        zoom,
+        minWidth: 64,
+        minHeight: 64,
+        maxWidth: 2560,
+        maxHeight: 2560,
+      });
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -297,7 +338,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [loadedBgImg, background, stageSize]);
+  }, [loadedBgImg, background, stageSize, zoom]);
 
   const shiftedCues = useMemo(
     () => applyOffset(cues, offsetMs, duration > 0 ? duration : undefined),
@@ -378,190 +419,241 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     [trimFadeEdges, fadeInEnabled, fadeInSec, fadeOutEnabled, fadeOutSec, fadeMode, exportTrimRange]
   );
 
+  const viewportCursorClass = isPanning
+    ? "cursor-grabbing select-none"
+    : canPan
+      ? "cursor-grab"
+      : "";
+
+  const stageTransform =
+    zoom === 1 && pan.x === 0 && pan.y === 0
+      ? undefined
+      : `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
       {/* Canvas viewport */}
-      <div className="relative flex flex-1 items-center justify-center overflow-hidden px-5 pt-11 pb-5">
-        <LayerVisibilityBar
-          hasBgAsset={Boolean(bgAsset)}
-          hasLogoAsset={Boolean(logoAsset)}
-          isBgImageVisible={bgImageVisible}
-          isLogoVisible={isLogoVisible}
-          isVisualizerVisible={isVisualizerVisible}
-          isLyricsVisible={isLyricsVisible}
-          isTitleCardVisible={isTitleCardVisible}
-          isEndCardVisible={isEndCardVisible}
-          layerOrder={layerOrder}
-          onToggleBgVisible={onToggleBgVisible}
-          onToggleLogoVisible={onToggleLogoVisible}
-          onToggleVisualizerVisible={onToggleVisualizerVisible}
-          onToggleLyricsVisible={onToggleLyricsVisible}
-          onToggleTitleCardVisible={onToggleTitleCardVisible}
-          onToggleEndCardVisible={onToggleEndCardVisible}
-          onChangeLayerOrder={onChangeLayerOrder}
-        />
+      <div className="relative flex flex-1 overflow-hidden">
+        {/* Top floating viewport chrome: Layer visibility (left) + Safe Area & Zoom (right) */}
+        <div className="pointer-events-none absolute top-2.5 right-3 left-3 z-20 flex flex-wrap items-start justify-between gap-2">
+          <div className="pointer-events-auto">
+            <LayerVisibilityBar
+              hasBgAsset={Boolean(bgAsset)}
+              hasLogoAsset={Boolean(logoAsset)}
+              isBgImageVisible={bgImageVisible}
+              isLogoVisible={isLogoVisible}
+              isVisualizerVisible={isVisualizerVisible}
+              isLyricsVisible={isLyricsVisible}
+              isTitleCardVisible={isTitleCardVisible}
+              isEndCardVisible={isEndCardVisible}
+              layerOrder={layerOrder}
+              onToggleBgVisible={onToggleBgVisible}
+              onToggleLogoVisible={onToggleLogoVisible}
+              onToggleVisualizerVisible={onToggleVisualizerVisible}
+              onToggleLyricsVisible={onToggleLyricsVisible}
+              onToggleTitleCardVisible={onToggleTitleCardVisible}
+              onToggleEndCardVisible={onToggleEndCardVisible}
+              onChangeLayerOrder={onChangeLayerOrder}
+            />
+          </div>
 
-        {aspectRatio === "9:16" && (
-          <button
-            type="button"
-            onClick={() => setShowSafeArea((v) => !v)}
-            className={`absolute top-2.5 right-3 z-20 flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-              showSafeArea
-                ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
-                : "border-[#434343] bg-[#222]/90 text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
-            }`}
-            title="Toggle 9:16 vertical safe-area guide (preview only — never exported)"
-          >
-            {showSafeArea ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            <span>Safe Area</span>
-          </button>
-        )}
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+            {aspectRatio === "9:16" && (
+              <button
+                type="button"
+                onClick={() => setShowSafeArea((v) => !v)}
+                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                  showSafeArea
+                    ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
+                    : "border-[#434343] bg-[#222]/90 text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
+                }`}
+                title="Toggle 9:16 vertical safe-area guide (preview only — never exported)"
+              >
+                {showSafeArea ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                <span>Safe Area</span>
+              </button>
+            )}
 
+            <PreviewZoomBar
+              zoom={zoom}
+              canPan={canPan}
+              handMode={handMode}
+              isZoomModified={isZoomModified}
+              onZoomIn={zoomIn}
+              onZoomOut={zoomOut}
+              onSelectPreset={setZoomPreset}
+              onResetZoom={resetZoom}
+              onToggleHandMode={toggleHandMode}
+            />
+          </div>
+        </div>
+
+        {/* Interactive zoomable & pannable stage viewport */}
         <div
-          className="flex h-full w-full items-center justify-center"
-          style={{ containerType: "size" }}
+          ref={viewportRef}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={handleViewportPointerUp}
+          onPointerCancel={handleViewportPointerUp}
+          onLostPointerCapture={handleViewportPointerUp}
+          onDoubleClick={handleViewportDoubleClick}
+          onAuxClick={handleViewportAuxClick}
+          className={`flex flex-1 items-center justify-center overflow-hidden px-5 pt-11 pb-5 ${viewportCursorClass}`}
         >
           <div
-            ref={stageRef}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            onLostPointerCapture={handlePointerUp}
-            style={{
-              backgroundColor: background.color || "#000000",
-              aspectRatio: aspectMetrics.cssAspectRatio,
-              ...(aspectRatio === "9:16"
-                ? { height: "min(100cqh, calc(100cqw * 16 / 9))" }
-                : aspectRatio === "1:1"
-                  ? { width: "min(100cqw, 100cqh)" }
-                  : { width: "min(100cqw, calc(100cqh * 16 / 9), 56rem)" }),
-            }}
-            className="relative select-none overflow-hidden rounded-lg border border-[#434343] shadow-2xl"
+            ref={stageBoxRef}
+            className="flex h-full w-full items-center justify-center"
+            style={{ containerType: "size" }}
           >
-            {/* Background canvas (handles solid color, fit, scale/offset, 13 effects, dim/vignette) */}
-            <canvas
-              ref={bgCanvasRef}
-              className="pointer-events-none absolute inset-0 h-full w-full"
-            />
-
-            {/* Snap guides while dragging */}
-            {dragTarget && snapX && (
-              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 z-20 w-px -translate-x-1/2 bg-[#FF6600]/90" />
-            )}
-            {dragTarget && snapYTarget === "center" && (
-              <div className="pointer-events-none absolute right-0 left-0 top-1/2 z-20 h-px -translate-y-1/2 bg-[#FF6600]/90" />
-            )}
-
-            {/* Optional draggable Audio Visualizer */}
-            {visualizer.enabled && (
-              <VisualizerOverlay
-                visualizer={visualizer}
-                hasAudio={Boolean(audioAsset)}
-                visualizerTrack={visualizerTrack}
-                playbackStore={playbackStore}
-                trimRange={exportTrimRange}
-                fadeConfig={liveFadeConfig}
-                isDragging={dragTarget === "visualizer"}
-                zIndex={layerZIndex.visualizer}
-                onPointerDown={handleVisualizerPointerDown}
+            <div
+              ref={stageRef}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              onLostPointerCapture={handlePointerUp}
+              style={{
+                backgroundColor: background.color || "#000000",
+                aspectRatio: aspectMetrics.cssAspectRatio,
+                transform: stageTransform,
+                transformOrigin: "center center",
+                ...(aspectRatio === "9:16"
+                  ? { height: "min(100cqh, calc(100cqw * 16 / 9))" }
+                  : aspectRatio === "1:1"
+                    ? { width: "min(100cqw, 100cqh)" }
+                    : { width: "min(100cqw, calc(100cqh * 16 / 9), 56rem)" }),
+              }}
+              className="relative select-none overflow-hidden rounded-lg border border-[#434343] shadow-2xl"
+            >
+              {/* Background canvas (handles solid color, fit, scale/offset, 13 effects, dim/vignette) */}
+              <canvas
+                ref={bgCanvasRef}
+                className="pointer-events-none absolute inset-0 h-full w-full"
               />
-            )}
 
-            {/* Optional draggable Logo */}
-            {logo.enabled && logoAsset && (
-              <div
-                onPointerDown={handleLogoPointerDown}
-                style={{
-                  left: `${logo.x * 100}%`,
-                  top: `${logo.y * 100}%`,
-                  width: `${logo.widthPct * 100}%`,
-                  opacity: logo.opacity,
-                  zIndex: layerZIndex.logo,
-                }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none transition-shadow active:cursor-grabbing ${
-                  dragTarget === "logo"
-                    ? "ring-2 ring-[#00AA00]"
-                    : "hover:ring-1 hover:ring-[#00AA00]/70"
-                }`}
-                title="Drag to move logo"
-              >
-                <img
-                  src={logoAsset.url}
-                  alt="Logo overlay"
-                  draggable={false}
-                  className="pointer-events-none block h-auto w-full object-contain"
-                />
-              </div>
-            )}
-
-            {/* Draggable Lyrics block */}
-            {isLyricsVisible && (
-              <LyricsOverlay
-                shiftedCues={shiftedCues}
-                style={style}
-                aspectRatio={aspectRatio}
-                stageSize={stageSize}
-                playbackStore={playbackStore}
-                isPlaying={isPlaying}
-                isDragging={dragTarget === "lyrics"}
-                zIndex={layerZIndex.lyrics}
-                titleCardWindow={titleCardWindow}
-                endCardWindow={endCardWindow}
-                onPointerDown={handleLyricsPointerDown}
-              />
-            )}
-
-            {/* Optional draggable Title Card */}
-            {isTitleCardVisible && (
-              <TitleCardOverlay
-                config={titleCard}
-                text={titleCardText}
-                timing={titleCardTiming}
-                stageSize={stageSize}
-                playbackStore={playbackStore}
-                isDragging={dragTarget === "titleCard"}
-                zIndex={layerZIndex.titleCard}
-                dragTitle="Drag to reposition Title Card"
-                onPointerDown={handleTitleCardPointerDown}
-              />
-            )}
-
-            {/* Optional draggable End Card */}
-            {isEndCardVisible && (
-              <TitleCardOverlay
-                config={endCard}
-                text={endCardText}
-                timing={endCardTiming}
-                stageSize={stageSize}
-                playbackStore={playbackStore}
-                isDragging={dragTarget === "endCard"}
-                zIndex={layerZIndex.endCard}
-                dragTitle="Drag to reposition End Card"
-                onPointerDown={handleEndCardPointerDown}
-              />
-            )}
-
-            {/* Live Video Fade In / Fade Out Overlay (when fadeMode === "audio-video") */}
-            {audioAsset && liveFadeConfig.fadeVideo && (
-              <LiveVideoFadeOverlay
-                playbackStore={playbackStore}
-                trimRange={exportTrimRange}
-                fadeConfig={liveFadeConfig}
-              />
-            )}
-
-            {/* 9:16 Vertical Safe Area Overlay (preview-only — never exported) */}
-            {aspectRatio === "9:16" &&
-              (showSafeArea || snapYTarget === "safe-top" || snapYTarget === "safe-bottom") && (
-                <SafeAreaOverlay snapYTarget={snapYTarget} />
+              {/* Snap guides while dragging */}
+              {dragTarget && snapX && (
+                <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 z-20 w-px -translate-x-1/2 bg-[#FF6600]/90" />
+              )}
+              {dragTarget && snapYTarget === "center" && (
+                <div className="pointer-events-none absolute right-0 left-0 top-1/2 z-20 h-px -translate-y-1/2 bg-[#FF6600]/90" />
               )}
 
-            {/* Subtle helper hint when empty */}
-            {!audioAsset && (
-              <div className="pointer-events-none absolute top-3 left-3 rounded bg-black/60 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">
-                Upload audio on the left to begin • Drag text, visualizer &amp; logo to position
+              {/* Interactive draggable overlays (disabled while Hand pan tool is active) */}
+              <div className={`absolute inset-0 ${handMode ? "pointer-events-none" : ""}`}>
+                {/* Optional draggable Audio Visualizer */}
+                {visualizer.enabled && (
+                  <VisualizerOverlay
+                    visualizer={visualizer}
+                    hasAudio={Boolean(audioAsset)}
+                    visualizerTrack={visualizerTrack}
+                    playbackStore={playbackStore}
+                    trimRange={exportTrimRange}
+                    fadeConfig={liveFadeConfig}
+                    isDragging={dragTarget === "visualizer"}
+                    previewZoom={zoom}
+                    zIndex={layerZIndex.visualizer}
+                    onPointerDown={handleVisualizerPointerDown}
+                  />
+                )}
+
+                {/* Optional draggable Logo */}
+                {logo.enabled && logoAsset && (
+                  <div
+                    data-stage-overlay="logo"
+                    onPointerDown={handleLogoPointerDown}
+                    style={{
+                      left: `${logo.x * 100}%`,
+                      top: `${logo.y * 100}%`,
+                      width: `${logo.widthPct * 100}%`,
+                      opacity: logo.opacity,
+                      zIndex: layerZIndex.logo,
+                    }}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none transition-shadow active:cursor-grabbing ${
+                      dragTarget === "logo"
+                        ? "ring-2 ring-[#00AA00]"
+                        : "hover:ring-1 hover:ring-[#00AA00]/70"
+                    }`}
+                    title="Drag to move logo"
+                  >
+                    <img
+                      src={logoAsset.url}
+                      alt="Logo overlay"
+                      draggable={false}
+                      className="pointer-events-none block h-auto w-full object-contain"
+                    />
+                  </div>
+                )}
+
+                {/* Draggable Lyrics block */}
+                {isLyricsVisible && (
+                  <LyricsOverlay
+                    shiftedCues={shiftedCues}
+                    style={style}
+                    aspectRatio={aspectRatio}
+                    stageSize={stageSize}
+                    playbackStore={playbackStore}
+                    isPlaying={isPlaying}
+                    isDragging={dragTarget === "lyrics"}
+                    zIndex={layerZIndex.lyrics}
+                    titleCardWindow={titleCardWindow}
+                    endCardWindow={endCardWindow}
+                    onPointerDown={handleLyricsPointerDown}
+                  />
+                )}
+
+                {/* Optional draggable Title Card */}
+                {isTitleCardVisible && (
+                  <TitleCardOverlay
+                    config={titleCard}
+                    text={titleCardText}
+                    timing={titleCardTiming}
+                    stageSize={stageSize}
+                    playbackStore={playbackStore}
+                    isDragging={dragTarget === "titleCard"}
+                    zIndex={layerZIndex.titleCard}
+                    dragTitle="Drag to reposition Title Card"
+                    onPointerDown={handleTitleCardPointerDown}
+                  />
+                )}
+
+                {/* Optional draggable End Card */}
+                {isEndCardVisible && (
+                  <TitleCardOverlay
+                    config={endCard}
+                    text={endCardText}
+                    timing={endCardTiming}
+                    stageSize={stageSize}
+                    playbackStore={playbackStore}
+                    isDragging={dragTarget === "endCard"}
+                    zIndex={layerZIndex.endCard}
+                    dragTitle="Drag to reposition End Card"
+                    onPointerDown={handleEndCardPointerDown}
+                  />
+                )}
               </div>
-            )}
+
+              {/* Live Video Fade In / Fade Out Overlay (when fadeMode === "audio-video") */}
+              {audioAsset && liveFadeConfig.fadeVideo && (
+                <LiveVideoFadeOverlay
+                  playbackStore={playbackStore}
+                  trimRange={exportTrimRange}
+                  fadeConfig={liveFadeConfig}
+                />
+              )}
+
+              {/* 9:16 Vertical Safe Area Overlay (preview-only — never exported) */}
+              {aspectRatio === "9:16" &&
+                (showSafeArea || snapYTarget === "safe-top" || snapYTarget === "safe-bottom") && (
+                  <SafeAreaOverlay snapYTarget={snapYTarget} />
+                )}
+
+              {/* Subtle helper hint when empty */}
+              {!audioAsset && (
+                <div className="pointer-events-none absolute top-3 left-3 rounded bg-black/60 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">
+                  Upload audio on the left to begin • Drag text, visualizer &amp; logo to position
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
