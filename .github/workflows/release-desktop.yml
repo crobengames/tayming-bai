@@ -20,7 +20,7 @@ jobs:
             targets: "--win portable zip"
           - os: macos-latest
             platform: mac
-            targets: "--mac dmg zip"
+            targets: "--mac dmg zip --arm64"
           - os: ubuntu-latest
             platform: linux
             targets: "--linux AppImage"
@@ -53,11 +53,19 @@ jobs:
           $env:TAYMING_FFMPEG_PATH = (Join-Path (Get-Location) "vendor\ffmpeg\win-x64\ffmpeg.exe")
           node scripts/generate-icons.mjs
 
-      - name: Install & verify GPL FFmpeg (macOS)
+      - name: Download & verify static GPL FFmpeg (macOS arm64)
         if: matrix.platform == 'mac'
         run: |
-          brew install ffmpeg
+          mkdir -p ffmpeg-extract
+          curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip" -o ffmpeg.zip
+          curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip" -o ffprobe.zip
+          unzip -o ffmpeg.zip -d ffmpeg-extract
+          unzip -o ffprobe.zip -d ffmpeg-extract
+          chmod +x ffmpeg-extract/ffmpeg ffmpeg-extract/ffprobe
+          TAYMING_SOURCE_FFMPEG="$(pwd)/ffmpeg-extract/ffmpeg" \
+          TAYMING_SOURCE_FFPROBE="$(pwd)/ffmpeg-extract/ffprobe" \
           node scripts/prepare-ffmpeg.mjs --from-path
+          TAYMING_FFMPEG_PATH="$(pwd)/vendor/ffmpeg/mac-arm64/ffmpeg" \
           node scripts/generate-icons.mjs
 
       - name: Download & verify GPL FFmpeg (Linux)
