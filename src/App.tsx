@@ -80,6 +80,7 @@ import { useLyricsJobs } from "./hooks/useLyricsJobs";
 import { usePresetsManager } from "./hooks/usePresetsManager";
 import type { PreviewZoomActions } from "./hooks/usePreviewZoom";
 import { useProjectsManager } from "./hooks/useProjectsManager";
+import { useWindowFileDropGuard } from "./hooks/useFileDropZone";
 import { useStudioShortcuts } from "./hooks/useStudioShortcuts";
 import { CueEditor } from "./components/CueEditor";
 import { BrowserSupportBanner } from "./components/BrowserSupportBanner";
@@ -602,6 +603,9 @@ export default function App() {
       views: resetAspectViewToDefaults(prev.views, prev.exportConfig.aspectRatio),
     }));
   }, [commitEditor]);
+
+  // Prevent browser/Electron navigation when files are dropped outside a drop zone
+  useWindowFileDropGuard();
 
   // Global keyboard shortcuts (registered stably once)
   useStudioShortcuts({
@@ -1409,6 +1413,7 @@ export default function App() {
           lyricsJob={lyricsJobs.lyricsJob}
           lyricsStatusMessage={lyricsJobs.lyricsStatusMessage}
           hasApiKey={hasApiKey}
+          hasCues={cues.length > 0}
           onUploadAudio={handleUploadAudio}
           onUploadBg={handleUploadBg}
           onRemoveBg={handleRemoveBg}
@@ -1424,6 +1429,7 @@ export default function App() {
           onCancelLyrics={lyricsJobs.handleCancelLyrics}
           onImportSubtitleFile={lyricsJobs.handleImportSubtitleFile}
           onImportSubtitleText={handleImportSubtitleText}
+          onDropError={setToastError}
           onOpenSettings={handleOpenSettings}
         />
 

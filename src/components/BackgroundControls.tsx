@@ -27,6 +27,8 @@ import {
 } from "../shared/backgroundConfig";
 import { SliderInput } from "./SliderInput";
 import { ColorHexInput } from "./ui/ColorHexInput";
+import { FileDropOverlay } from "./ui/FileDropOverlay";
+import { useFileDropZone } from "../hooks/useFileDropZone";
 
 interface BackgroundControlsProps {
   bgAsset: MediaAsset | null;
@@ -35,6 +37,7 @@ interface BackgroundControlsProps {
   onUploadBg: (file: File) => void;
   onRemoveBg: () => void;
   onChangeBackground: (patch: Partial<BackgroundConfig>) => void;
+  onDropError?: (message: string) => void;
 }
 
 const DEFAULT_INTENSITY_BY_EFFECT: Partial<Record<BackgroundEffect, number>> = {
@@ -54,8 +57,15 @@ export function BackgroundControls({
   onUploadBg,
   onRemoveBg,
   onChangeBackground,
+  onDropError,
 }: BackgroundControlsProps) {
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const bgDrop = useFileDropZone({
+    kind: "background",
+    disabled: isUploadingBg,
+    onFile: onUploadBg,
+    onError: onDropError,
+  });
 
   const isTransformed =
     Math.abs(background.scale - 1) > 0.001 ||
@@ -100,7 +110,22 @@ export function BackgroundControls({
   };
 
   return (
-    <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
+    <section
+      {...bgDrop.dropProps}
+      className={`relative rounded-lg border bg-[#282828] p-3 transition-colors ${
+        bgDrop.isDragOver ? "border-[#3771C8]" : "border-[#434343]"
+      }`}
+    >
+      <FileDropOverlay
+        active={bgDrop.isDragOver}
+        accent="blue"
+        label={bgAsset ? "Drop image to replace background" : "Drop background image"}
+        hint={
+          background.mode === "color"
+            ? "Switches to Image mode • PNG, JPG, WEBP"
+            : "PNG, JPG, WEBP, GIF, BMP, AVIF"
+        }
+      />
       <div className="mb-2 flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
           <ImageIcon className="h-3.5 w-3.5 text-[#3771C8]" />
@@ -223,7 +248,7 @@ export function BackgroundControls({
               ) : (
                 <Upload className="h-3.5 w-3.5" />
               )}
-              <span>{isUploadingBg ? "Uploading..." : "Upload background image"}</span>
+              <span>{isUploadingBg ? "Uploading..." : "Click or drop background image"}</span>
             </button>
           )}
 

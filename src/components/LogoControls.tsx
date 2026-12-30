@@ -5,6 +5,8 @@ import { LOGO_POS_MAX, LOGO_POS_MIN } from "../shared/backgroundConfig";
 import { computeLogoCornerPresets } from "../shared/positionPresets";
 import { SliderInput } from "./SliderInput";
 import { PositionControls } from "./ui/PositionControls";
+import { FileDropOverlay } from "./ui/FileDropOverlay";
+import { useFileDropZone } from "../hooks/useFileDropZone";
 
 interface LogoControlsProps {
   logoAsset: MediaAsset | null;
@@ -14,6 +16,7 @@ interface LogoControlsProps {
   onUploadLogo: (file: File) => void;
   onRemoveLogo: () => void;
   onChangeLogo: (patch: Partial<LogoConfig>) => void;
+  onDropError?: (message: string) => void;
 }
 
 export function LogoControls({
@@ -24,8 +27,15 @@ export function LogoControls({
   onUploadLogo,
   onRemoveLogo,
   onChangeLogo,
+  onDropError,
 }: LogoControlsProps) {
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const logoDrop = useFileDropZone({
+    kind: "logo",
+    disabled: isUploadingLogo,
+    onFile: onUploadLogo,
+    onError: onDropError,
+  });
 
   const cornerPresets = useMemo(
     () =>
@@ -41,7 +51,18 @@ export function LogoControls({
   const defaultTopRight = cornerPresets[1];
 
   return (
-    <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
+    <section
+      {...logoDrop.dropProps}
+      className={`relative rounded-lg border bg-[#282828] p-3 transition-colors ${
+        logoDrop.isDragOver ? "border-[#00AA00]" : "border-[#434343]"
+      }`}
+    >
+      <FileDropOverlay
+        active={logoDrop.isDragOver}
+        accent="green"
+        label={logoAsset ? "Drop image to replace logo" : "Drop optional logo"}
+        hint="PNG, JPG, WEBP, GIF, BMP, AVIF"
+      />
       <div className="mb-2 flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
           <Sparkles className="h-3.5 w-3.5 text-[#00AA00]" />
@@ -185,7 +206,7 @@ export function LogoControls({
           ) : (
             <Upload className="h-3.5 w-3.5" />
           )}
-          <span>{isUploadingLogo ? "Uploading..." : "Add optional logo (PNG/WEBP)"}</span>
+          <span>{isUploadingLogo ? "Uploading..." : "Click or drop logo (PNG/WEBP)"}</span>
         </button>
       )}
     </section>

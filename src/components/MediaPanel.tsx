@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   FileAudio,
@@ -22,6 +22,8 @@ import {
 import { formatTimestamp, stripSectionHeaders } from "../shared/subtitles";
 import { BackgroundControls } from "./BackgroundControls";
 import { LogoControls } from "./LogoControls";
+import { FileDropOverlay } from "./ui/FileDropOverlay";
+import { useFileDropZone } from "../hooks/useFileDropZone";
 
 type LyricsSourceTab = "generate" | "paste" | "import";
 
@@ -42,6 +44,7 @@ interface MediaPanelProps {
   lyricsJob: LyricJobProgress | null;
   lyricsStatusMessage: string;
   hasApiKey: boolean;
+  hasCues: boolean;
   onUploadAudio: (file: File) => void;
   onUploadBg: (file: File) => void;
   onRemoveBg: () => void;
@@ -57,6 +60,7 @@ interface MediaPanelProps {
   onCancelLyrics: () => void;
   onImportSubtitleFile: (file: File) => void;
   onImportSubtitleText: (text: string) => void;
+  onDropError: (message: string) => void;
   onOpenSettings: () => void;
 }
 
@@ -77,6 +81,7 @@ export const MediaPanel = memo(function MediaPanel({
   lyricsJob,
   lyricsStatusMessage,
   hasApiKey,
+  hasCues,
   onUploadAudio,
   onUploadBg,
   onRemoveBg,
@@ -92,6 +97,7 @@ export const MediaPanel = memo(function MediaPanel({
   onCancelLyrics,
   onImportSubtitleFile,
   onImportSubtitleText,
+  onDropError,
   onOpenSettings,
 }: MediaPanelProps) {
   const [sourceTab, setSourceTab] = useState<LyricsSourceTab>("paste");
@@ -99,6 +105,28 @@ export const MediaPanel = memo(function MediaPanel({
   const [elapsedSec, setElapsedSec] = useState(0);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
+
+  const handleDropSubtitle = useCallback(
+    (file: File) => {
+      setSourceTab("import");
+      onImportSubtitleFile(file);
+    },
+    [onImportSubtitleFile]
+  );
+
+  const audioDrop = useFileDropZone({
+    kind: "audio",
+    disabled: isUploadingAudio,
+    onFile: onUploadAudio,
+    onError: onDropError,
+  });
+
+  const subtitleDrop = useFileDropZone({
+    kind: "subtitle",
+    disabled: isProcessingLyrics,
+    onFile: handleDropSubtitle,
+    onError: onDropError,
+  });
 
   useEffect(() => {
     if (!isProcessingLyrics) {
@@ -127,7 +155,18 @@ export const MediaPanel = memo(function MediaPanel({
   return (
     <aside className="flex h-full flex-col gap-3 overflow-y-auto border-r border-[#434343] bg-[#202020] p-3">
       {/* 1. Audio Input */}
-      <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
+      <section
+        {...audioDrop.dropProps}
+        className={`relative rounded-lg border bg-[#282828] p-3 transition-colors ${
+          audioDrop.isDragOver ? "border-[#3771C8]" : "border-[#434343]"
+        }`}
+      >
+        <FileDropOverlay
+          active={audioDrop.isDragOver}
+          accent="blue"
+          label={audioAsset ? "Drop audio to replace track" : "Drop audio file"}
+          hint="MP3, WAV, M4A, OGG, FLAC, AAC"
+        />
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
           <Music className="h-3.5 w-3.5 text-[#FF6600]" />
           <span>Audio Track</span>
@@ -171,12 +210,6 @@ export const MediaPanel = memo(function MediaPanel({
             type="button"
             disabled={isUploadingAudio}
             onClick={() => audioInputRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const file = e.dataTransfer.files?.[0];
-              if (file) onUploadAudio(file);
-            }}
             className="flex w-full flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-[#555] bg-[#1e1e1e] px-3 py-4 text-center transition hover:border-[#3771C8] hover:bg-[#3771C8]/10 disabled:opacity-60"
           >
             {isUploadingAudio ? (
@@ -200,6 +233,7 @@ export const MediaPanel = memo(function MediaPanel({
         onUploadBg={onUploadBg}
         onRemoveBg={onRemoveBg}
         onChangeBackground={onChangeBackground}
+        onDropError={onDropError}
       />
 
       {/* 3. Optional Logo */}
@@ -211,10 +245,22 @@ export const MediaPanel = memo(function MediaPanel({
         onUploadLogo={onUploadLogo}
         onRemoveLogo={onRemoveLogo}
         onChangeLogo={onChangeLogo}
+        onDropError={onDropError}
       />
 
       {/* 4. Lyrics / Subtitle Source */}
-      <section className="flex flex-1 flex-col rounded-lg border border-[#434343] bg-[#282828] p-3">
+      <section
+        {...subtitleDrop.dropProps}
+        className={`relative flex flex-1 flex-col rounded-lg border bg-[#282828] p-3 transition-colors ${
+          subtitleDrop.isDragOver ? "border-[#00AA00]" : "border-[#434343]"
+        }`}
+      >
+        <FileDropOverlay
+          active={subtitleDrop.isDragOver}
+          accent="green"
+          label={hasCues ? "Drop .SRT or .LRC to replace lyrics" : "Drop .SRT or .LRC file"}
+          hint="Imports timed subtitles (.SRT, .LRC, .TXT)"
+        />
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
             <FileText className="h-3.5 w-3.5 text-[#FF6600]" />
@@ -367,11 +413,12 @@ export const MediaPanel = memo(function MediaPanel({
             />
             <button
               type="button"
+              disabled={isProcessingLyrics}
               onClick={() => subInputRef.current?.click()}
-              className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[#555] bg-[#1e1e1e] py-2 text-xs text-neutral-200 hover:border-[#00AA00]"
+              className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[#555] bg-[#1e1e1e] py-2 text-xs text-neutral-200 hover:border-[#00AA00] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>Upload .SRT or .LRC file</span>
+              <span>Click or drop .SRT or .LRC file</span>
             </button>
             <textarea
               value={importText}
