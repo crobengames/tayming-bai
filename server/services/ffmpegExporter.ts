@@ -67,11 +67,11 @@ import {
   buildBackgroundFilterGraph,
   generateVignettePgmBuffer,
 } from "./backgroundFilters.js";
+import { getFfmpegPath, getTmpJobsDir } from "./binaries.js";
 import { removePathSafeAsync, retryFsOp, TRANSIENT_FS_CODES } from "./fsAtomic.js";
 import type { StoredAsset } from "./mediaStore.js";
 import { getOrExtractVisualizerTrack } from "./visualizerService.js";
 
-const TMP_JOBS_DIR = path.resolve(process.cwd(), "server", "tmp", "jobs");
 const JOB_RETENTION_MS = 30 * 60_000; // 30 minutes after completion/error/cancel
 
 export interface ExportJobParams {
@@ -129,14 +129,15 @@ function scheduleJobEviction(job: ExportJob): void {
  * Startup sweep removing abandoned FFmpeg job directories left behind by crashes/restarts.
  */
 export async function sweepOrphanedJobDirs(): Promise<number> {
-  if (!existsSync(TMP_JOBS_DIR)) return 0;
+  const jobsDir = getTmpJobsDir();
+  if (!existsSync(jobsDir)) return 0;
   let swept = 0;
   try {
-    const entries = await readdir(TMP_JOBS_DIR, { withFileTypes: true });
+    const entries = await readdir(jobsDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (jobs.has(entry.name)) continue;
-      await removePathSafeAsync(path.join(TMP_JOBS_DIR, entry.name)).catch(() => {});
+      await removePathSafeAsync(path.join(jobsDir, entry.name)).catch(() => {});
       swept++;
     }
   } catch {
@@ -1021,7 +1022,7 @@ function streamVisualizerMaskFrames(params: {
 
 export async function startExportJob(params: ExportJobParams): Promise<ExportJob> {
   const id = randomUUID();
-  const jobDir = path.join(TMP_JOBS_DIR, id);
+  const jobDir = path.join(getTmpJobsDir(), id);
   await mkdir(jobDir, { recursive: true });
 
   const { width, height } = getOutputDimensions(
@@ -1369,9 +1370,10 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   };
   jobs.set(id, job);
 
+  const ffmpegBin = getFfmpegPath();
   const proc = hasVisualizer
-    ? spawn("ffmpeg", args, { cwd: jobDir, stdio: ["pipe", "pipe", "pipe"] })
-    : spawn("ffmpeg", args, { cwd: jobDir, stdio: ["ignore", "pipe", "pipe"] });
+    ? spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "pipe", "pipe"] })
+    : spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["ignore", "pipe", "pipe"] });
   job.process = proc;
 
   if (hasVisualizer && vizTrack && params.visualizer) {

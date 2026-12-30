@@ -32,9 +32,30 @@ export function resolveAllowedOrigins(): string[] | "*" {
     .filter(Boolean);
 }
 
-export function createApp(): Express {
+export interface CreateAppOptions {
+  clientDistDir?: string;
+  extraAllowedOrigins?: string[];
+  allowAnyLoopbackOrigin?: boolean;
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
-  const allowedOrigins = resolveAllowedOrigins();
+  const baseAllowed = resolveAllowedOrigins();
+  const extra = options.extraAllowedOrigins ?? [];
+  const allowedOrigins: string[] | "*" =
+    baseAllowed === "*" ? "*" : [...new Set([...baseAllowed, ...extra])];
 
   app.use(
     cors({
@@ -45,6 +66,10 @@ export function createApp(): Express {
           return;
         }
         if (allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        if (options.allowAnyLoopbackOrigin && isLoopbackOrigin(origin)) {
           callback(null, true);
           return;
         }
@@ -63,8 +88,10 @@ export function createApp(): Express {
   app.use("/api/presets", createPresetsRouter());
   app.use("/api/export", createExportRouter());
 
-  // Serve built frontend in production mode (`npm run start`)
-  const clientDistDir = path.resolve(process.cwd(), "dist", "client");
+  // Serve built frontend in production / Desktop App mode
+  const clientDistDir = options.clientDistDir
+    ? path.resolve(options.clientDistDir)
+    : path.resolve(process.cwd(), "dist", "client");
   if (existsSync(clientDistDir)) {
     app.use(express.static(clientDistDir));
     app.get("/{*splat}", (_req, res) => {

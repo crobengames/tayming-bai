@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { DEFAULT_GEMINI_MODEL, type AppServerConfig } from "../../src/shared/types.js";
+import { getFfmpegPath, getFfprobePath } from "../services/binaries.js";
 import { checkBinaryAvailable } from "../services/mediaStore.js";
 
 interface BinaryCheckCache {
@@ -28,8 +29,8 @@ export function createConfigRouter(): Router {
 
   router.get("/", async (_req, res) => {
     const [ffmpegAvailable, ffprobeAvailable] = await Promise.all([
-      checkBinaryCached("ffmpeg"),
-      checkBinaryCached("ffprobe"),
+      checkBinaryCached(getFfmpegPath()),
+      checkBinaryCached(getFfprobePath()),
     ]);
     const config: AppServerConfig = {
       hasEnvApiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),

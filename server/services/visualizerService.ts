@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { getFfmpegPath } from "./binaries.js";
 import {
   VIZ_ANALYSIS_FPS,
   VIZ_ANALYSIS_SAMPLE_RATE,
@@ -89,7 +90,7 @@ export function extractVisualizerTrackFromFile(
       "-",
     ];
 
-    const proc = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(getFfmpegPath(), args, { stdio: ["ignore", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
     let totalFrames = 0;
     let carry = Buffer.alloc(0);

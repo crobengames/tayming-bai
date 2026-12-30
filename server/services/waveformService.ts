@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { getFfmpegPath } from "./binaries.js";
 import {
   WAVEFORM_BUCKET_COUNT,
   WAVEFORM_MAX_BUCKETS,
@@ -157,7 +158,7 @@ function extractWaveformPeaksFromFile(
       "-",
     ];
 
-    const proc = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(getFfmpegPath(), args, { stdio: ["ignore", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
     let totalSamples = 0;
     let carryByte: number | null = null;

@@ -12,11 +12,11 @@ import { readdir, stat as statAsync, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Request, Response } from "express";
 import type { MediaAsset } from "../../src/shared/types.js";
+import { getFfprobePath, getTmpMediaDir } from "./binaries.js";
 import { writeJsonAtomicSync } from "./fsAtomic.js";
 import { invalidateVisualizerCache } from "./visualizerService.js";
 import { invalidateWaveformCache } from "./waveformService.js";
 
-const TMP_MEDIA_DIR = path.resolve(process.cwd(), "server", "tmp", "media");
 const DEFAULT_TEMP_MEDIA_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export interface StoredAsset extends MediaAsset {
@@ -38,7 +38,7 @@ function indexKey(kind: StoredAsset["kind"], filePath: string): string {
 function getManifestPath(): string {
   return process.env.TAYMING_MEDIA_MANIFEST_PATH
     ? path.resolve(process.env.TAYMING_MEDIA_MANIFEST_PATH)
-    : path.join(TMP_MEDIA_DIR, "manifest.json");
+    : path.join(getTmpMediaDir(), "manifest.json");
 }
 
 function saveManifest(): void {
@@ -117,15 +117,16 @@ export function resetMediaStoreCache(): void {
   manifestDirty = false;
 }
 
-function ensureMediaDir(): void {
-  if (!existsSync(TMP_MEDIA_DIR)) {
-    mkdirSync(TMP_MEDIA_DIR, { recursive: true });
+function ensureMediaDir(): string {
+  const dir = getTmpMediaDir();
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
   }
+  return dir;
 }
 
 export function getMediaDir(): string {
-  ensureMediaDir();
-  return TMP_MEDIA_DIR;
+  return ensureMediaDir();
 }
 
 interface ProbeInfo {
@@ -163,7 +164,7 @@ async function probeMedia(filePath: string, kind: "audio" | "image" | "logo"): P
             filePath,
           ];
 
-    const proc = spawn("ffprobe", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(getFfprobePath(), args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     proc.stdout.on("data", (chunk) => {
       stdout += chunk.toString();
@@ -367,16 +368,17 @@ export async function pruneOrphanedTempAssets(
     saveManifest();
   }
 
-  // 2. Sweep any untracked leftover files in server/tmp/media older than maxAgeMs
-  if (!existsSync(TMP_MEDIA_DIR)) return removedCount;
+  // 2. Sweep any untracked leftover files in tmp media dir older than maxAgeMs
+  const tmpMediaDir = getTmpMediaDir();
+  if (!existsSync(tmpMediaDir)) return removedCount;
   const trackedPaths = new Set<string>([...assets.values()].map((a) => path.resolve(a.filePath)));
   const manifestResolved = path.resolve(getManifestPath());
 
   try {
-    const entries = await readdir(TMP_MEDIA_DIR, { withFileTypes: true });
+    const entries = await readdir(tmpMediaDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isFile()) continue;
-      const fullPath = path.resolve(TMP_MEDIA_DIR, entry.name);
+      const fullPath = path.resolve(tmpMediaDir, entry.name);
       if (fullPath === manifestResolved || trackedPaths.has(fullPath)) continue;
       if (entry.name.endsWith(".tmp")) {
         await unlink(fullPath).catch(() => {});
