@@ -428,6 +428,21 @@ export const EndCardControls = memo(function EndCardControls({
               onChange={(maxWidthPct) => onChangeEndCard({ maxWidthPct })}
             />
 
+            <label
+              className="flex cursor-pointer items-center justify-between gap-2"
+              title="Render emojis as monochrome outlines matching your text color, gradient, and stroke in both Preview and Export. Uncheck for full-color emojis."
+            >
+              <span className="text-[11px] font-medium text-neutral-300">
+                Monochrome Emojis (Match Text)
+              </span>
+              <input
+                type="checkbox"
+                checked={endCard.monochromeEmoji !== false}
+                onChange={(e) => onChangeEndCard({ monochromeEmoji: e.target.checked })}
+                className="h-4 w-4 accent-[#3771C8]"
+              />
+            </label>
+
             {/* Main Heading Styling */}
             <div className="space-y-2 border-t border-[#3b3b3b] pt-2.5">
               <div className="flex items-center justify-between">

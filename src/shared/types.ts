@@ -228,6 +228,7 @@ export interface LyricsStyleConfig {
   y: number; // normalized 0..1 (center anchor)
   maxWidthPct: number; // 0.3..0.95
   fontFamily: string;
+  monochromeEmoji: boolean;
   fontSizePx: number; // relative to 1080p short/reference height (scaled cleanly on export & preview)
   bold: boolean;
   textColor: string;
@@ -271,6 +272,7 @@ export interface CardVisualStyleConfig {
   maxWidthPct: number; // 0.3..0.95
   align: TextAlign;
   fontFamily: string;
+  monochromeEmoji: boolean;
   titleFontSizePx: number; // relative to 1080p short edge
   titleBold: boolean;
   titleColor: string;
@@ -622,6 +624,7 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   y: 0.5,
   maxWidthPct: 0.82,
   fontFamily: "Segoe UI",
+  monochromeEmoji: true,
   fontSizePx: 52,
   bold: true,
   textColor: "#ffffff",
@@ -675,6 +678,7 @@ const DEFAULT_CARD_VISUAL_STYLE: CardVisualStyleConfig = {
   maxWidthPct: 0.82,
   align: "center",
   fontFamily: "Segoe UI",
+  monochromeEmoji: true,
   titleFontSizePx: 64,
   titleBold: true,
   titleColor: "#ffffff",
@@ -807,6 +811,7 @@ export function normalizeLyricsStyleConfig(
       typeof src.fontFamily === "string" && src.fontFamily.trim()
         ? src.fontFamily.trim()
         : DEFAULT_LYRICS_STYLE.fontFamily,
+    monochromeEmoji: src.monochromeEmoji !== false,
     fontSizePx: Math.round(
       clampNumber(
         src.fontSizePx ?? DEFAULT_LYRICS_STYLE.fontSizePx,
@@ -944,6 +949,7 @@ function normalizeCardVisualFields(
       typeof src.fontFamily === "string" && src.fontFamily.trim()
         ? src.fontFamily.trim()
         : DEFAULT_CARD_VISUAL_STYLE.fontFamily,
+    monochromeEmoji: src.monochromeEmoji !== false,
     titleFontSizePx: Math.round(
       clampNumber(
         src.titleFontSizePx ?? DEFAULT_CARD_VISUAL_STYLE.titleFontSizePx,

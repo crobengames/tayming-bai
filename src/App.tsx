@@ -833,6 +833,7 @@ export default function App() {
         titleCard: {
           ...prevView.titleCard,
           fontFamily: ls.fontFamily,
+          monochromeEmoji: ls.monochromeEmoji !== false,
           align: ls.align,
           titleBold: ls.bold,
           titleColor: ls.textColor,
@@ -935,6 +936,7 @@ export default function App() {
           maxWidthPct: tc.maxWidthPct,
           align: tc.align,
           fontFamily: tc.fontFamily,
+          monochromeEmoji: tc.monochromeEmoji !== false,
           titleFontSizePx: tc.titleFontSizePx,
           titleBold: tc.titleBold,
           titleColor: tc.titleColor,
@@ -966,6 +968,7 @@ export default function App() {
         endCard: {
           ...prevView.endCard,
           fontFamily: ls.fontFamily,
+          monochromeEmoji: ls.monochromeEmoji !== false,
           align: ls.align,
           titleBold: ls.bold,
           titleColor: ls.textColor,

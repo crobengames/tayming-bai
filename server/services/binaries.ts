@@ -53,3 +53,13 @@ export function getTmpJobsDir(): string {
 export function getDefaultPrefsPath(): string {
   return path.join(getTmpRoot(), "preferences.json");
 }
+
+/**
+ * Resolves the bundled fonts directory (containing open-source NotoEmoji.ttf for libass).
+ * Honors `TAYMING_FONTS_DIR` (set by the packaged Desktop App) and falls back to `<cwd>/assets/fonts`.
+ */
+export function getFontsDir(): string {
+  const custom = process.env.TAYMING_FONTS_DIR?.trim();
+  if (custom) return path.resolve(custom);
+  return path.resolve(process.cwd(), "assets", "fonts");
+}

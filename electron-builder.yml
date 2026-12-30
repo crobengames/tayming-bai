@@ -23,6 +23,10 @@ extraResources:
     to: ffmpeg
     filter:
       - "**/*"
+  - from: assets/fonts
+    to: fonts
+    filter:
+      - "**/*"
 
 win:
   icon: build/icon.ico

@@ -12,6 +12,8 @@ import {
   type ResolvedCardTimingBase,
 } from "../../shared/titleCard";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
+import { buildFontFamilyWithEmoji } from "../../shared/emoji";
+import { StyledTextContent } from "./StyledTextContent";
 
 interface TitleCardOverlayProps {
   config: CardVisualStyleConfig & {
@@ -149,44 +151,21 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
 
   const hitHeightPx = Math.max(layout.titleFontSize * 1.6, layout.totalHeightPx + layout.titleFontSize * 0.45);
 
-  const renderMainTitleSpan = (str: string) => {
-    if (!useTitleGradient || !titleGradientCss) {
-      return (
-        <span style={titleBoxStyle} className="inline-block max-w-full whitespace-pre-line">
-          {str}
-        </span>
-      );
-    }
-    return (
-      <span style={titleBoxStyle} className="inline-block max-w-full whitespace-pre-line">
-        <span className="relative inline-block max-w-full whitespace-pre-line">
-          <span
-            aria-hidden="true"
-            className="whitespace-pre-line"
-            style={{
-              color: "transparent",
-              textShadow: textShadow || "none",
-            }}
-          >
-            {str}
-          </span>
-          <span
-            className="pointer-events-none absolute inset-0 whitespace-pre-line"
-            style={{
-              backgroundImage: titleGradientCss,
-              WebkitBackgroundClip: "text",
-              backgroundClip: "text",
-              WebkitTextFillColor: "transparent",
-              color: "transparent",
-              textShadow: "none",
-            }}
-          >
-            {str}
-          </span>
-        </span>
-      </span>
-    );
-  };
+  const monochromeEmoji = config.monochromeEmoji !== false;
+  const fontFamilyCss = useMemo(
+    () => buildFontFamilyWithEmoji(config.fontFamily, monochromeEmoji),
+    [config.fontFamily, monochromeEmoji]
+  );
+
+  const renderMainTitleSpan = (str: string) => (
+    <StyledTextContent
+      text={str}
+      monochromeEmoji={monochromeEmoji}
+      boxStyle={titleBoxStyle}
+      gradientCss={useTitleGradient ? titleGradientCss : undefined}
+      textShadow={textShadow}
+    />
+  );
 
   return (
     <div
@@ -198,7 +177,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
         width: `${config.maxWidthPct * 100}%`,
         height: `${hitHeightPx}px`,
         textAlign: config.align,
-        fontFamily: `"${config.fontFamily}", sans-serif`,
+        fontFamily: fontFamilyCss,
         opacity: finalOpacity,
         zIndex,
         transform: `translate(-50%, -50%) translateY(${translateY}px) scale(${scale})`,
@@ -243,9 +222,11 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
             textShadow: config.boxEnabled ? "none" : textShadow,
           }}
         >
-          <span style={subBoxStyle} className="inline-block max-w-full whitespace-pre-line">
-            {layout.subtextText}
-          </span>
+          <StyledTextContent
+            text={layout.subtextText}
+            monochromeEmoji={monochromeEmoji}
+            boxStyle={subBoxStyle}
+          />
         </div>
       )}
     </div>

@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Noto Emoji";
+  src: url("../assets/fonts/NotoEmoji.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+
 :root {
   --brand-orange: #ff6600;
   --surface-0: #161616;

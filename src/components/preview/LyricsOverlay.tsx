@@ -17,6 +17,8 @@ import {
   INACTIVE_SCALE,
 } from "../../shared/lyricTimeline";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
+import { buildFontFamilyWithEmoji } from "../../shared/emoji";
+import { StyledTextContent } from "./StyledTextContent";
 
 interface LyricsOverlayProps {
   shiftedCues: LyricCue[];
@@ -163,44 +165,29 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     [style.boxEnabled, style.boxColor, style.boxOpacity, activeFontSize]
   );
 
-  const renderActiveTextSpan = (text: string) => {
-    if (!useTextGradient || !textGradientCss) {
-      return (
-        <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
-          {text}
-        </span>
-      );
-    }
-    return (
-      <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
-        <span className="relative inline-block max-w-full whitespace-pre-line">
-          <span
-            aria-hidden="true"
-            className="whitespace-pre-line"
-            style={{
-              color: "transparent",
-              textShadow: textShadow || "none",
-            }}
-          >
-            {text}
-          </span>
-          <span
-            className="pointer-events-none absolute inset-0 whitespace-pre-line"
-            style={{
-              backgroundImage: textGradientCss,
-              WebkitBackgroundClip: "text",
-              backgroundClip: "text",
-              WebkitTextFillColor: "transparent",
-              color: "transparent",
-              textShadow: "none",
-            }}
-          >
-            {text}
-          </span>
-        </span>
-      </span>
-    );
-  };
+  const monochromeEmoji = style.monochromeEmoji !== false;
+  const fontFamilyCss = useMemo(
+    () => buildFontFamilyWithEmoji(style.fontFamily, monochromeEmoji),
+    [style.fontFamily, monochromeEmoji]
+  );
+
+  const renderActiveTextSpan = (text: string) => (
+    <StyledTextContent
+      text={text}
+      monochromeEmoji={monochromeEmoji}
+      boxStyle={boxStyle}
+      gradientCss={useTextGradient ? textGradientCss : undefined}
+      textShadow={textShadow}
+    />
+  );
+
+  const renderContextTextSpan = (text: string) => (
+    <StyledTextContent
+      text={text}
+      monochromeEmoji={monochromeEmoji}
+      boxStyle={boxStyle}
+    />
+  );
 
   const activeIdx = findActiveCueIndex(shiftedCues, currentTime);
   const contextIdx = isPlaying ? activeIdx : findDisplayContextIndex(shiftedCues, currentTime);
@@ -314,7 +301,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
           width: `${style.maxWidthPct * 100}%`,
           height: `${Math.max(activeFontSize * 5.2, staticHitHeightPx)}px`,
           textAlign: style.align,
-          fontFamily: `"${style.fontFamily}", sans-serif`,
+          fontFamily: fontFamilyCss,
           zIndex,
         }}
         className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
@@ -356,9 +343,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
               {isActive ? (
                 renderActiveTextSpan(slot.text)
               ) : (
-                <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
-                  {slot.text}
-                </span>
+                renderContextTextSpan(slot.text)
               )}
             </div>
           );
@@ -379,7 +364,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         width: `${style.maxWidthPct * 100}%`,
         height: `${staticHitHeightPx}px`,
         textAlign: style.align,
-        fontFamily: `"${style.fontFamily}", sans-serif`,
+        fontFamily: fontFamilyCss,
         opacity: isPlaceholderPreview ? 0.85 : fadeAlpha,
         zIndex,
       }}
@@ -401,9 +386,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
             textShadow: style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
           }}
         >
-          <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
-            {prevText}
-          </span>
+          {renderContextTextSpan(prevText)}
         </div>
       )}
 
@@ -442,9 +425,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
             textShadow: style.boxEnabled ? "none" : "0 1px 4px rgba(0,0,0,0.6)",
           }}
         >
-          <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
-            {nextText}
-          </span>
+          {renderContextTextSpan(nextText)}
         </div>
       )}
     </div>

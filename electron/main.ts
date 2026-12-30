@@ -85,9 +85,23 @@ function configureBundledFfmpeg(): void {
   }
 }
 
+function configureBundledFonts(): void {
+  const candidateDirs = app.isPackaged
+    ? [path.join(process.resourcesPath, "fonts")]
+    : [path.resolve(__dirname, "..", "assets", "fonts")];
+
+  for (const dir of candidateDirs) {
+    if (existsSync(dir) && !process.env.TAYMING_FONTS_DIR) {
+      process.env.TAYMING_FONTS_DIR = dir;
+      break;
+    }
+  }
+}
+
 // Configure portable paths BEFORE app.whenReady() so Chromium uses the portable userData directory
 configurePortableStorage();
 configureBundledFfmpeg();
+configureBundledFonts();
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
