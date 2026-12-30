@@ -159,6 +159,7 @@ export interface ExportJobProgress {
   error?: string;
   downloadName?: string;
   savedPath?: string;
+  downloadUrl?: string;
 }
 
 export interface LyricCue {

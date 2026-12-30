@@ -1,11 +1,22 @@
-import type { AppServerConfig, MediaAsset } from "../shared/types";
+import { DEFAULT_GEMINI_MODEL, type AppServerConfig, type MediaAsset } from "../shared/types";
 import {
   deserializeVisualizerTrack,
   type VisualizerTrackData,
 } from "../shared/visualizerEngine";
+import { detectBrowserCapabilities, isStaticWebMode } from "../runtime/environment";
+import { hydrateBrowserMediaAsset, registerBrowserMediaFile } from "../browser/browserMediaStore";
 import { apiFetch } from "./client";
 
-export function fetchServerConfig(): Promise<AppServerConfig> {
+export async function fetchServerConfig(): Promise<AppServerConfig> {
+  if (isStaticWebMode()) {
+    const caps = await detectBrowserCapabilities();
+    return {
+      hasEnvApiKey: false,
+      defaultModel: DEFAULT_GEMINI_MODEL,
+      ffmpegAvailable: caps.mp4ExportSupported,
+      ffprobeAvailable: true,
+    };
+  }
   return apiFetch<AppServerConfig>("/api/config", {
     fallbackError: "Cannot reach local backend server on port 3001. Run npm run dev.",
   });
@@ -15,6 +26,9 @@ export function uploadMediaFile(
   file: File,
   kind: "audio" | "image" | "logo"
 ): Promise<MediaAsset> {
+  if (isStaticWebMode()) {
+    return registerBrowserMediaFile(file, kind);
+  }
   const formData = new FormData();
   formData.append("file", file);
   formData.append("kind", kind);
@@ -27,6 +41,9 @@ export function uploadMediaFile(
 
 export async function fetchMediaMeta(id: string | undefined): Promise<MediaAsset | null> {
   if (!id) return null;
+  if (isStaticWebMode()) {
+    return hydrateBrowserMediaAsset(id);
+  }
   try {
     return await apiFetch<MediaAsset>(`/api/media/${encodeURIComponent(id)}/meta`);
   } catch {
@@ -39,6 +56,10 @@ export async function fetchMediaWaveform(
   buckets: number,
   signal?: AbortSignal
 ): Promise<number[] | null> {
+  if (isStaticWebMode()) {
+    // Returning null triggers the built-in browser Web Audio waveform decoder cleanly
+    return null;
+  }
   try {
     const data = await apiFetch<{ peaks?: number[] }>(
       `/api/media/${encodeURIComponent(assetId)}/waveform?buckets=${buckets}`,
@@ -55,6 +76,10 @@ export async function fetchMediaVisualizerTrack(
   assetId: string,
   signal?: AbortSignal
 ): Promise<VisualizerTrackData | null> {
+  if (isStaticWebMode()) {
+    // Returning null triggers the built-in browser Web Audio visualizer analyzer cleanly
+    return null;
+  }
   try {
     const res = await fetch(`/api/media/${encodeURIComponent(assetId)}/visualizer`, { signal });
     if (!res.ok) return null;

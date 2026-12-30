@@ -1,4 +1,10 @@
 import type { AlignmentSpeed, LyricJobProgress } from "../shared/types";
+import { isStaticWebMode } from "../runtime/environment";
+import {
+  cancelBrowserLyricsJob,
+  startBrowserLyricsJob,
+  subscribeBrowserLyricsJob,
+} from "../browser/browserGeminiService";
 import { apiJson, openSseStream, type SseSubscription } from "./client";
 
 export interface StartLyricsJobPayload {
@@ -16,6 +22,9 @@ export function startLyricsJob(
   payload: StartLyricsJobPayload,
   apiKey?: string
 ): Promise<{ jobId: string; status: string }> {
+  if (isStaticWebMode()) {
+    return startBrowserLyricsJob(payload, apiKey);
+  }
   const headers: Record<string, string> = {};
   if (apiKey?.trim()) {
     headers["x-gemini-api-key"] = apiKey.trim();
@@ -33,6 +42,9 @@ export function subscribeLyricsJobProgress(
     onError: () => void;
   }
 ): SseSubscription {
+  if (isStaticWebMode()) {
+    return subscribeBrowserLyricsJob(jobId, handlers);
+  }
   return openSseStream<LyricJobProgress>(
     `/api/lyrics/jobs/${encodeURIComponent(jobId)}/progress`,
     handlers
@@ -40,6 +52,9 @@ export function subscribeLyricsJobProgress(
 }
 
 export function cancelLyricsJob(jobId: string): Promise<{ cancelled: boolean }> {
+  if (isStaticWebMode()) {
+    return cancelBrowserLyricsJob(jobId);
+  }
   return apiJson<{ cancelled: boolean }>(
     `/api/lyrics/jobs/${encodeURIComponent(jobId)}/cancel`,
     "POST"

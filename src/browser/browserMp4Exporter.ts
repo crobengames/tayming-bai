@@ -1,0 +1,519 @@
+import {
+  AudioBufferSource,
+  BufferTarget,
+  CanvasSource,
+  Mp4OutputFormat,
+  Output,
+} from "mediabunny";
+import {
+  getCurrentYearString,
+  normalizeVisualizerConfig,
+  stripMp4Extension,
+  type ExportJobProgress,
+} from "../shared/types";
+import {
+  clipCuesToRange,
+  computeFadeGainAtTime,
+  getOutputDimensions,
+  resolveExportFadeConfig,
+  resolveExportTrimRange,
+  type ExportTrimRange,
+  type ResolvedExportFadeConfig,
+} from "../shared/exportTiming";
+import { applyOffset } from "../shared/subtitles";
+import {
+  VIZ_ANALYSIS_FPS,
+  VIZ_ANALYSIS_SAMPLE_RATE,
+  analyzePcmForVisualizer,
+  type VisualizerTrackData,
+} from "../shared/visualizerEngine";
+import type { SseSubscription } from "../api/client";
+import type { StartExportRequest } from "../api/exportApi";
+import { detectBrowserCapabilities } from "../runtime/environment";
+import { getAudioContextCtor } from "../utils/formatters";
+import { getBrowserMediaRecord } from "./browserMediaStore";
+import { createCanvasFrameRenderer } from "./canvasFrameRenderer";
+
+interface BrowserExportJob {
+  id: string;
+  downloadName: string;
+  cancelled: boolean;
+  latest: ExportJobProgress;
+  blobUrl?: string;
+  listeners: Set<(payload: ExportJobProgress) => void>;
+}
+
+const exportJobs = new Map<string, BrowserExportJob>();
+
+export function sanitizeBrowserDownloadName(rawName: string | undefined): string {
+  const cleaned = stripMp4Extension(rawName || "")
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .trim()
+    .slice(0, 100);
+  return `${cleaned || "tayming-bai-video"}.mp4`;
+}
+
+function loadHtmlImage(url: string | undefined): Promise<HTMLImageElement | null> {
+  if (!url) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function resampleChannel(src: Float32Array, srcSr: number, dstSr: number): Float32Array {
+  if (srcSr === dstSr) return src;
+  const srcLen = src.length;
+  const dstLen = Math.max(1, Math.round((srcLen / srcSr) * dstSr));
+  const out = new Float32Array(dstLen);
+  const ratio = srcSr / dstSr;
+  for (let i = 0; i < dstLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const next = Math.min(srcLen - 1, idx + 1);
+    const frac = pos - idx;
+    out[i] = src[idx] * (1 - frac) + src[next] * frac;
+  }
+  return out;
+}
+
+/**
+ * Slices an AudioBuffer to the requested export trim window and applies the exact
+ * audio fade-in / fade-out envelope used by PreviewCanvas and FFmpeg export.
+ */
+export function buildTrimmedFadedAudioBuffer(params: {
+  source: AudioBuffer;
+  trimRange: ExportTrimRange;
+  fadeConfig: ResolvedExportFadeConfig;
+}): AudioBuffer {
+  const { source, trimRange, fadeConfig } = params;
+  const sampleRate = source.sampleRate;
+  const channels = Math.max(1, Math.min(2, source.numberOfChannels));
+  const startSample = Math.max(0, Math.min(source.length, Math.floor(trimRange.startSec * sampleRate)));
+  const endSample = Math.max(
+    startSample + 1,
+    Math.min(source.length, Math.ceil(trimRange.endSec * sampleRate))
+  );
+  const outLength = Math.max(1, endSample - startSample);
+
+  const outBuf = new AudioBuffer({
+    numberOfChannels: channels,
+    length: outLength,
+    sampleRate,
+  });
+
+  const hasAudioFade = fadeConfig.fadeInSec > 0 || fadeConfig.fadeOutSec > 0;
+
+  for (let ch = 0; ch < channels; ch++) {
+    const srcData = source.getChannelData(Math.min(ch, source.numberOfChannels - 1));
+    const dstData = outBuf.getChannelData(ch);
+
+    if (!hasAudioFade) {
+      dstData.set(srcData.subarray(startSample, startSample + outLength));
+    } else {
+      for (let i = 0; i < outLength; i++) {
+        const songTimeSec = trimRange.startSec + i / sampleRate;
+        const { audioGain } = computeFadeGainAtTime({
+          timeSec: songTimeSec,
+          trimRange,
+          fade: fadeConfig,
+        });
+        dstData[i] = srcData[startSample + i] * audioGain;
+      }
+    }
+  }
+
+  return outBuf;
+}
+
+function emitProgress(job: BrowserExportJob, next: ExportJobProgress): void {
+  job.latest = next;
+  for (const fn of job.listeners) {
+    fn(next);
+  }
+}
+
+function triggerBrowserDownload(blobUrl: string, fileName: string): void {
+  try {
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = fileName;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch {
+    // Non-fatal; user can still click the Download MP4 button
+  }
+}
+
+async function runBrowserMp4Export(
+  job: BrowserExportJob,
+  payload: StartExportRequest
+): Promise<void> {
+  let output: Output<Mp4OutputFormat, BufferTarget> | null = null;
+  const Ctx = getAudioContextCtor();
+  const audioCtx = new Ctx();
+
+  try {
+    const caps = await detectBrowserCapabilities();
+    if (!caps.mp4ExportSupported || !caps.preferredAudioCodec) {
+      throw new Error(
+        caps.headline ||
+          "This browser does not support WebCodecs H.264/AAC MP4 export. Please use Chrome, Edge, Safari, or the Portable Desktop App."
+      );
+    }
+
+    const audioRec = await getBrowserMediaRecord(payload.audioAssetId);
+    if (!audioRec) {
+      throw new Error("Audio file not found in browser memory. Please reload the audio track.");
+    }
+
+    emitProgress(job, {
+      status: "running",
+      progress: 2,
+      message: "Decoding audio track...",
+    });
+
+    const audioArrayBuf = await audioRec.blob.arrayBuffer();
+    if (job.cancelled) return;
+    const decodedAudio = await audioCtx.decodeAudioData(audioArrayBuf);
+    if (job.cancelled) return;
+
+    const fullDurationSec =
+      decodedAudio.duration > 0
+        ? decodedAudio.duration
+        : audioRec.asset.durationSec || 10;
+    const trimRange = resolveExportTrimRange({
+      trimStartSec: payload.exportConfig.trimStartSec,
+      trimEndSec: payload.exportConfig.trimEndSec,
+      totalDurationSec: fullDurationSec,
+    });
+    const fadeConfig = resolveExportFadeConfig({
+      exportConfig: payload.exportConfig,
+      trimRange,
+    });
+
+    const normalizedViz = normalizeVisualizerConfig(payload.visualizer);
+    let visualizerTrack: VisualizerTrackData | null = null;
+    if (normalizedViz.enabled) {
+      emitProgress(job, {
+        status: "running",
+        progress: 6,
+        message: "Analyzing audio for visualizer...",
+      });
+      const left = resampleChannel(
+        decodedAudio.getChannelData(0),
+        decodedAudio.sampleRate,
+        VIZ_ANALYSIS_SAMPLE_RATE
+      );
+      const right =
+        decodedAudio.numberOfChannels > 1
+          ? resampleChannel(
+              decodedAudio.getChannelData(1),
+              decodedAudio.sampleRate,
+              VIZ_ANALYSIS_SAMPLE_RATE
+            )
+          : undefined;
+      visualizerTrack = analyzePcmForVisualizer(
+        left,
+        VIZ_ANALYSIS_SAMPLE_RATE,
+        VIZ_ANALYSIS_FPS,
+        right
+      );
+      if (job.cancelled) return;
+    }
+
+    const [bgRec, logoRec] = await Promise.all([
+      getBrowserMediaRecord(payload.background.imageAssetId),
+      getBrowserMediaRecord(payload.logo.assetId),
+    ]);
+    const [bgImage, logoImage] = await Promise.all([
+      loadHtmlImage(bgRec?.asset.url),
+      loadHtmlImage(logoRec?.asset.url),
+    ]);
+
+    const { width, height } = getOutputDimensions(
+      payload.exportConfig.resolution,
+      payload.exportConfig.aspectRatio
+    );
+    const fps = payload.exportConfig.fps || 30;
+    const clipDurationSec = Math.max(0.5, trimRange.clipDurationSec);
+    const totalFrames = Math.max(1, Math.ceil(clipDurationSec * fps));
+    const frameDurationSec = 1 / fps;
+
+    const shiftedCues = applyOffset(payload.cues, payload.exportConfig.offsetMs || 0);
+    const clippedCues = clipCuesToRange(shiftedCues, trimRange.startSec, trimRange.endSec);
+
+    const canvas = document.createElement("canvas");
+    const renderer = createCanvasFrameRenderer({
+      canvas,
+      width,
+      height,
+      clipDurationSec,
+      trimRange,
+      fadeConfig,
+      background: payload.background,
+      bgImage,
+      logo: payload.logo,
+      logoImage,
+      style: payload.style,
+      visualizer: payload.visualizer,
+      visualizerTrack,
+      titleCard: payload.titleCard,
+      titleCardText: payload.titleCardText,
+      endCard: payload.endCard,
+      endCardText: payload.endCardText,
+      layerOrder: payload.layerOrder,
+      clippedCues,
+    });
+
+    emitProgress(job, {
+      status: "running",
+      progress: 10,
+      message: "Preparing hardware MP4 encoder...",
+    });
+
+    const target = new BufferTarget();
+    output = new Output({
+      format: new Mp4OutputFormat({ fastStart: "in-memory" }),
+      target,
+    });
+
+    const videoBitrate = payload.exportConfig.resolution === "1080p" ? 8_000_000 : 5_000_000;
+    const videoSource = new CanvasSource(canvas, {
+      codec: "avc",
+      bitrate: videoBitrate,
+      keyFrameInterval: 2,
+    });
+    const audioSource = new AudioBufferSource({
+      codec: caps.preferredAudioCodec,
+      bitrate: 192_000,
+    });
+
+    output.addVideoTrack(videoSource, { frameRate: fps });
+    output.addAudioTrack(audioSource);
+
+    const metaTitle = payload.exportConfig.title?.trim();
+    const metaArtist = payload.exportConfig.artist?.trim();
+    const metaYear = (payload.exportConfig.year ?? "").trim() || getCurrentYearString();
+    const parsedYear = Number.parseInt(metaYear, 10);
+    output.setMetadataTags({
+      ...(metaTitle ? { title: metaTitle } : {}),
+      ...(metaArtist ? { artist: metaArtist } : {}),
+      ...(Number.isFinite(parsedYear) && parsedYear >= 1900 && parsedYear <= 2200
+        ? { date: new Date(Date.UTC(parsedYear, 0, 1)) }
+        : {}),
+    });
+
+    await output.start();
+    if (job.cancelled) {
+      await output.cancel().catch(() => {});
+      return;
+    }
+
+    // Encode audio track first (fast non-blocking WebCodecs pass)
+    emitProgress(job, {
+      status: "running",
+      progress: 12,
+      message: "Encoding audio track...",
+    });
+    const trimmedAudio = buildTrimmedFadedAudioBuffer({
+      source: decodedAudio,
+      trimRange,
+      fadeConfig,
+    });
+    await audioSource.add(trimmedAudio);
+    audioSource.close();
+
+    if (job.cancelled) {
+      await output.cancel().catch(() => {});
+      return;
+    }
+
+    // Render & encode frames cooperatively so the browser UI stays responsive
+    let lastReportedPct = 12;
+    for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+      if (job.cancelled) {
+        await output.cancel().catch(() => {});
+        emitProgress(job, {
+          status: "cancelled",
+          progress: lastReportedPct,
+          message: "Export cancelled.",
+        });
+        return;
+      }
+
+      const timestampSec = frameIdx * frameDurationSec;
+      const durSec =
+        frameIdx === totalFrames - 1
+          ? Math.max(frameDurationSec / 2, clipDurationSec - timestampSec)
+          : frameDurationSec;
+
+      renderer.renderFrame(timestampSec);
+      await videoSource.add(timestampSec, durSec);
+
+      const pct = Math.min(97, 12 + Math.round(((frameIdx + 1) / totalFrames) * 85));
+      if (pct !== lastReportedPct || frameIdx % 30 === 0) {
+        lastReportedPct = pct;
+        emitProgress(job, {
+          status: "running",
+          progress: pct,
+          message: `Encoding video in browser... ${pct}%`,
+        });
+        // Yield to UI event loop periodically so cancel clicks and progress updates paint smoothly
+        if (frameIdx % 10 === 0) {
+          await new Promise<void>((r) => window.setTimeout(r, 0));
+        }
+      }
+    }
+
+    videoSource.close();
+
+    if (job.cancelled) {
+      await output.cancel().catch(() => {});
+      emitProgress(job, {
+        status: "cancelled",
+        progress: lastReportedPct,
+        message: "Export cancelled.",
+      });
+      return;
+    }
+
+    emitProgress(job, {
+      status: "running",
+      progress: 98,
+      message: "Finalizing MP4 container...",
+    });
+
+    await output.finalize();
+    const buffer = target.buffer;
+    if (!buffer) {
+      throw new Error("Browser MP4 encoder produced an empty output buffer.");
+    }
+
+    const blob = new Blob([buffer], { type: "video/mp4" });
+    const blobUrl = URL.createObjectURL(blob);
+    job.blobUrl = blobUrl;
+
+    triggerBrowserDownload(blobUrl, job.downloadName);
+
+    emitProgress(job, {
+      status: "done",
+      progress: 100,
+      message: "Export complete! MP4 downloaded.",
+      downloadName: job.downloadName,
+      downloadUrl: blobUrl,
+    });
+  } catch (err) {
+    if (output && output.state === "started") {
+      await output.cancel().catch(() => {});
+    }
+    if (job.cancelled) {
+      emitProgress(job, {
+        status: "cancelled",
+        progress: job.latest.progress,
+        message: "Export cancelled.",
+      });
+      return;
+    }
+    const msg = err instanceof Error ? err.message : "Browser MP4 export failed.";
+    emitProgress(job, {
+      status: "error",
+      progress: 0,
+      message: "Browser MP4 export failed.",
+      error: msg,
+    });
+  } finally {
+    await audioCtx.close().catch(() => {});
+  }
+}
+
+export async function startBrowserExport(
+  payload: StartExportRequest
+): Promise<{ jobId: string; downloadName: string; targetPath?: string }> {
+  const jobId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `exp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const downloadName = sanitizeBrowserDownloadName(payload.exportConfig.outputName);
+
+  const job: BrowserExportJob = {
+    id: jobId,
+    downloadName,
+    cancelled: false,
+    latest: {
+      status: "running",
+      progress: 0,
+      message: "Starting browser MP4 export...",
+      downloadName,
+    },
+    listeners: new Set(),
+  };
+
+  exportJobs.set(jobId, job);
+  void runBrowserMp4Export(job, payload);
+
+  return { jobId, downloadName };
+}
+
+export function getBrowserExportStatus(jobId: string): ExportJobProgress {
+  const job = exportJobs.get(jobId);
+  if (!job) {
+    return {
+      status: "error",
+      progress: 0,
+      message: "Export job not found.",
+      error: "Export job not found.",
+    };
+  }
+  return job.latest;
+}
+
+export function getBrowserExportDownloadUrl(jobId: string): string | undefined {
+  return exportJobs.get(jobId)?.blobUrl;
+}
+
+export function subscribeBrowserExportProgress(
+  jobId: string,
+  handlers: {
+    onMessage: (payload: ExportJobProgress) => void;
+    onError: () => void;
+  }
+): SseSubscription {
+  const job = exportJobs.get(jobId);
+  if (!job) {
+    window.setTimeout(() => handlers.onError(), 0);
+    return { close: () => {} };
+  }
+
+  const listener = (payload: ExportJobProgress) => {
+    handlers.onMessage(payload);
+    if (payload.status !== "running") {
+      job.listeners.delete(listener);
+    }
+  };
+  job.listeners.add(listener);
+
+  window.setTimeout(() => {
+    if (job.listeners.has(listener) || job.latest.status !== "running") {
+      handlers.onMessage(job.latest);
+    }
+  }, 0);
+
+  return {
+    close: () => {
+      job.listeners.delete(listener);
+    },
+  };
+}
+
+export async function cancelBrowserExport(jobId: string): Promise<{ cancelled: boolean }> {
+  const job = exportJobs.get(jobId);
+  if (!job) return { cancelled: false };
+  job.cancelled = true;
+  return { cancelled: true };
+}

@@ -13,15 +13,36 @@ import type {
   TitleCardText,
   VisualizerConfig,
 } from "../shared/types";
+import { isStaticWebMode } from "../runtime/environment";
+import {
+  cancelBrowserExport,
+  getBrowserExportDownloadUrl,
+  getBrowserExportStatus,
+  sanitizeBrowserDownloadName,
+  startBrowserExport,
+  subscribeBrowserExportProgress,
+} from "../browser/browserMp4Exporter";
 import { apiFetch, apiJson, openSseStream, type SseSubscription } from "./client";
 
+const BROWSER_DOWNLOADS_LABEL = "Browser Downloads";
+
 export function fetchExportLocation(): Promise<ExportLocationInfo> {
+  if (isStaticWebMode()) {
+    return Promise.resolve({
+      exportDir: BROWSER_DOWNLOADS_LABEL,
+      defaultExportDir: BROWSER_DOWNLOADS_LABEL,
+      recentExportDirs: [BROWSER_DOWNLOADS_LABEL],
+    });
+  }
   return apiFetch<ExportLocationInfo>("/api/export/location", {
     fallbackError: "Failed to load export folder.",
   });
 }
 
 export function changeExportDirRequest(dir: string | null): Promise<ExportLocationInfo> {
+  if (isStaticWebMode()) {
+    return fetchExportLocation();
+  }
   return apiJson<ExportLocationInfo>(
     "/api/export/location",
     "POST",
@@ -33,6 +54,9 @@ export function changeExportDirRequest(dir: string | null): Promise<ExportLocati
 export function browseExportDirRequest(): Promise<
   Partial<ExportLocationInfo> & { cancelled?: boolean; error?: string }
 > {
+  if (isStaticWebMode()) {
+    return Promise.resolve({ cancelled: true });
+  }
   return apiJson("/api/export/browse-folder", "POST", undefined, {
     fallbackError: "Failed to open folder picker.",
   });
@@ -43,6 +67,15 @@ export function checkExportTarget(params: {
   exportDir?: string;
   destinationPath?: string;
 }): Promise<ExportCheckResponse> {
+  if (isStaticWebMode()) {
+    const fileName = sanitizeBrowserDownloadName(params.outputName);
+    return Promise.resolve({
+      targetPath: fileName,
+      exists: false,
+      fileName,
+      dir: BROWSER_DOWNLOADS_LABEL,
+    });
+  }
   return apiJson<ExportCheckResponse>("/api/export/check", "POST", params, {
     fallbackError: "Failed to check output destination.",
   });
@@ -61,12 +94,18 @@ export function openExportSaveAsDialog(params: {
     error?: string;
   }
 > {
+  if (isStaticWebMode()) {
+    return Promise.resolve({ cancelled: true });
+  }
   return apiJson("/api/export/save-as", "POST", params, {
     fallbackError: "Failed to open Save As dialog.",
   });
 }
 
 export function revealExportFile(filePath: string): Promise<{ revealed?: boolean; error?: string }> {
+  if (isStaticWebMode()) {
+    return Promise.resolve({ revealed: false });
+  }
   return apiJson<{ revealed?: boolean; error?: string }>(
     "/api/export/reveal",
     "POST",
@@ -95,12 +134,18 @@ export interface StartExportRequest {
 export function startExportRequest(
   payload: StartExportRequest
 ): Promise<{ jobId: string; downloadName: string; targetPath?: string }> {
+  if (isStaticWebMode()) {
+    return startBrowserExport(payload);
+  }
   return apiJson("/api/export", "POST", payload, {
     fallbackError: "Failed to start export.",
   });
 }
 
 export function fetchExportStatus(jobId: string): Promise<ExportJobProgress> {
+  if (isStaticWebMode()) {
+    return Promise.resolve(getBrowserExportStatus(jobId));
+  }
   return apiFetch<ExportJobProgress>(`/api/export/${encodeURIComponent(jobId)}/status`, {
     cache: "no-store",
     fallbackError: "Failed to check export status.",
@@ -114,6 +159,9 @@ export function subscribeExportProgress(
     onError: () => void;
   }
 ): SseSubscription {
+  if (isStaticWebMode()) {
+    return subscribeBrowserExportProgress(jobId, handlers);
+  }
   return openSseStream<ExportJobProgress>(
     `/api/export/${encodeURIComponent(jobId)}/progress`,
     handlers
@@ -121,8 +169,19 @@ export function subscribeExportProgress(
 }
 
 export function cancelExportRequest(jobId: string): Promise<{ cancelled: boolean }> {
+  if (isStaticWebMode()) {
+    return cancelBrowserExport(jobId);
+  }
   return apiJson<{ cancelled: boolean }>(
     `/api/export/${encodeURIComponent(jobId)}/cancel`,
     "POST"
   );
+}
+
+export function resolveExportDownloadHref(jobId: string, explicitDownloadUrl?: string): string {
+  if (explicitDownloadUrl) return explicitDownloadUrl;
+  if (isStaticWebMode()) {
+    return getBrowserExportDownloadUrl(jobId) || "#";
+  }
+  return `/api/export/${encodeURIComponent(jobId)}/download`;
 }
