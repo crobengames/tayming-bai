@@ -3,7 +3,13 @@ node_modules/
 
 # Build output
 dist/
+dist-electron/
 build/
+release/
+vendor/
+
+# Portable desktop runtime data
+TaymingBai-Data/
 
 # Environment & secrets
 .env
