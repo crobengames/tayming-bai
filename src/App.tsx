@@ -78,6 +78,7 @@ import { useAudioWaveform } from "./hooks/useAudioWaveform";
 import { useExportManager } from "./hooks/useExportManager";
 import { useLyricsJobs } from "./hooks/useLyricsJobs";
 import { usePresetsManager } from "./hooks/usePresetsManager";
+import type { PreviewZoomActions } from "./hooks/usePreviewZoom";
 import { useProjectsManager } from "./hooks/useProjectsManager";
 import { useStudioShortcuts } from "./hooks/useStudioShortcuts";
 import { CueEditor } from "./components/CueEditor";
@@ -120,6 +121,7 @@ export default function App() {
   const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
   const [exportScrollRequest, setExportScrollRequest] = useState<ExportScrollRequest | null>(null);
   const exportScrollIdRef = useRef(0);
+  const previewZoomActionsRef = useRef<PreviewZoomActions | null>(null);
 
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const [isUploadingBg, setIsUploadingBg] = useState(false);
@@ -315,6 +317,7 @@ export default function App() {
     defaultPresetId: presetsMgr.defaultPresetId,
     loadDefaultPresetCached: presetsMgr.loadDefaultPresetCached,
     onResetPlayback: playback.resetPlayback,
+    onProjectSwitched: () => previewZoomActionsRef.current?.resetZoom(),
     onSchedulePlaybackRestore: playback.schedulePlaybackRestore,
     onClearExportUi: exportMgr.clearExportUi,
     onLyricsStatus: lyricsJobs.setLyricsStatusMessage,
@@ -613,6 +616,11 @@ export default function App() {
     onTogglePlay: playback.handleTogglePlay,
     onSeek: playback.handleSeek,
     onAdjustVolume: playback.handleAdjustVolume,
+    onZoomIn: () => previewZoomActionsRef.current?.zoomIn(),
+    onZoomOut: () => previewZoomActionsRef.current?.zoomOut(),
+    onResetZoom: () => previewZoomActionsRef.current?.resetZoom(),
+    onToggleHandMode: () => previewZoomActionsRef.current?.toggleHandMode(),
+    onExitHandMode: () => previewZoomActionsRef.current?.exitHandMode() ?? false,
   });
 
   // Media uploads
@@ -1480,6 +1488,7 @@ export default function App() {
           onToggleTitleCardVisible={handleToggleTitleCardVisible}
           onToggleEndCardVisible={handleToggleEndCardVisible}
           onChangeLayerOrder={handleChangeLayerOrder}
+          zoomActionsRef={previewZoomActionsRef}
         />
 
         {/* Right: Tabbed Inspector */}

@@ -42,6 +42,7 @@ interface UseProjectsManagerParams {
   defaultPresetId: string | null;
   loadDefaultPresetCached: (id: string) => Promise<LoadedPresetResponse | null>;
   onResetPlayback: (durationSec?: number) => void;
+  onProjectSwitched?: () => void;
   onSchedulePlaybackRestore: () => void;
   onClearExportUi: () => void;
   onLyricsStatus: (msg: string) => void;
@@ -223,6 +224,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       views: nextViews,
     });
     p.onResetPlayback(a?.durationSec || 0);
+    p.onProjectSwitched?.();
     p.onLyricsStatus(`Loaded project "${project.name}".`);
     setLastSavedFingerprint(fingerprintLoadedProject(loaded));
   }, []);
@@ -368,6 +370,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
 
     p.resetEditorHistory(blankBase);
     p.onResetPlayback(0);
+    p.onProjectSwitched?.();
     p.onLyricsStatus("");
 
     if (p.defaultPresetId) {
