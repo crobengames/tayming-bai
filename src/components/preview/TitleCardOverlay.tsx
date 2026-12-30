@@ -122,6 +122,12 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     [config.boxEnabled, config.boxColor, config.boxOpacity, layout.subtextFontSize]
   );
 
+  const monochromeEmoji = config.monochromeEmoji !== false;
+  const fontFamilyCss = useMemo(
+    () => buildFontFamilyWithEmoji(config.fontFamily, monochromeEmoji),
+    [config.fontFamily, monochromeEmoji]
+  );
+
   if (!config.enabled || !timing.shouldRender) return null;
   if (layout.titleLines.length === 0 && layout.subtextLines.length === 0) return null;
 
@@ -150,12 +156,6 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     : "hover:ring-1 hover:ring-dashed hover:ring-[#3771C8]/80";
 
   const hitHeightPx = Math.max(layout.titleFontSize * 1.6, layout.totalHeightPx + layout.titleFontSize * 0.45);
-
-  const monochromeEmoji = config.monochromeEmoji !== false;
-  const fontFamilyCss = useMemo(
-    () => buildFontFamilyWithEmoji(config.fontFamily, monochromeEmoji),
-    [config.fontFamily, monochromeEmoji]
-  );
 
   const renderMainTitleSpan = (str: string) => (
     <StyledTextContent
