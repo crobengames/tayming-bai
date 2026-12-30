@@ -19,6 +19,7 @@ import {
   type AspectViewsSnapshotMap,
 } from "../shared/aspectViews";
 import { ApiError, errorMessage, type SseSubscription } from "../api/client";
+import { isStaticWebMode } from "../runtime/environment";
 import {
   browseExportDirRequest,
   cancelExportRequest,
@@ -340,9 +341,10 @@ export function useExportManager(params: UseExportManagerParams) {
                 progress: payload.progress,
                 message: payload.message || "",
                 savedPath: payload.savedPath ?? targetPath,
+                downloadUrl: payload.downloadUrl,
                 error: payload.error,
                 jobId,
-                downloadName,
+                downloadName: payload.downloadName || downloadName,
               };
               if (payload.status !== "running") {
                 finish(nextItem);
@@ -481,6 +483,7 @@ export function useExportManager(params: UseExportManagerParams) {
             message: overrideMessage ?? activeItem.message,
             jobId: activeItem.jobId,
             downloadName: activeItem.downloadName,
+            downloadUrl: activeItem.downloadUrl,
             savedPath: activeItem.savedPath,
             error: activeItem.error,
             items: [...batchItems],
@@ -496,6 +499,7 @@ export function useExportManager(params: UseExportManagerParams) {
             message: overrideMessage ?? defaultMsg,
             jobId: activeItem.jobId,
             downloadName: activeItem.downloadName,
+            downloadUrl: activeItem.downloadUrl,
             savedPath: activeItem.savedPath,
             error: batchItems.find((i) => i.error)?.error,
             items: [...batchItems],
@@ -506,7 +510,11 @@ export function useExportManager(params: UseExportManagerParams) {
       syncBatchState(
         0,
         "running",
-        isMulti ? `Preparing ${total} aspect-ratio exports...` : "Preparing FFmpeg job..."
+        isMulti
+          ? `Preparing ${total} aspect-ratio exports...`
+          : isStaticWebMode()
+            ? "Preparing browser MP4 export..."
+            : "Preparing FFmpeg job..."
       );
 
       for (let i = 0; i < total; i++) {

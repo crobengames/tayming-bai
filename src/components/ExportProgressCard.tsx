@@ -1,9 +1,11 @@
 import { CheckCircle2, Download, ExternalLink, Loader2, XCircle } from "lucide-react";
+import { resolveExportDownloadHref } from "../api/exportApi";
 import type { ExportState } from "./ExportPanel";
 
 interface ExportResultActionsProps {
   jobId: string;
   downloadName?: string;
+  downloadUrl?: string;
   savedPath?: string;
   compact?: boolean;
   onRevealExport: (filePath: string) => void;
@@ -12,10 +14,12 @@ interface ExportResultActionsProps {
 function ExportResultActions({
   jobId,
   downloadName,
+  downloadUrl,
   savedPath,
   compact = false,
   onRevealExport,
 }: ExportResultActionsProps) {
+  const href = resolveExportDownloadHref(jobId, downloadUrl);
   return (
     <div className={compact ? "mt-1.5 flex gap-1.5" : "mt-2.5 flex gap-1.5"}>
       {savedPath && (
@@ -31,15 +35,19 @@ function ExportResultActions({
         </button>
       )}
       <a
-        href={`/api/export/${encodeURIComponent(jobId)}/download`}
+        href={href}
         download={downloadName || "tayming-bai-video.mp4"}
-        className={`flex items-center justify-center rounded border border-[#434343] bg-[#2a2a2a] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white ${
+        className={`flex items-center justify-center rounded font-medium transition ${
+          savedPath
+            ? "border border-[#434343] bg-[#2a2a2a] text-neutral-200 hover:border-[#3771C8] hover:text-white"
+            : "flex-1 bg-[#3771C8] font-semibold text-white hover:bg-[#2f62b0]"
+        } ${
           compact ? "gap-1 px-2 py-1 text-[10px]" : "gap-1.5 px-2.5 py-1.5 text-[11px]"
         }`}
-        title="Download another copy via browser"
+        title={savedPath ? "Download another copy via browser" : "Download exported MP4"}
       >
         <Download className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
-        Copy
+        {savedPath ? "Copy" : "Download MP4"}
       </a>
     </div>
   );
@@ -101,6 +109,7 @@ export function ExportProgressCard({ exportState, onRevealExport }: ExportProgre
         <ExportResultActions
           jobId={exportState.jobId}
           downloadName={exportState.downloadName}
+          downloadUrl={exportState.downloadUrl}
           savedPath={exportState.savedPath}
           onRevealExport={onRevealExport}
         />
@@ -158,6 +167,7 @@ export function ExportProgressCard({ exportState, onRevealExport }: ExportProgre
                 <ExportResultActions
                   jobId={item.jobId}
                   downloadName={item.downloadName}
+                  downloadUrl={item.downloadUrl}
                   savedPath={item.savedPath}
                   compact
                   onRevealExport={onRevealExport}

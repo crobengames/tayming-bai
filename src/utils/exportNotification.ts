@@ -13,6 +13,8 @@ export interface ExportToastSummary {
   doneCount: number;
   totalCount: number;
   primaryRevealPath?: string;
+  primaryDownloadUrl?: string;
+  primaryDownloadName?: string;
   batchItems: ExportBatchItemState[];
 }
 
@@ -41,6 +43,16 @@ export function buildExportToastSummary(exportState: ExportState): ExportToastSu
     : exportState.status === "done"
       ? exportState.savedPath
       : undefined;
+
+  const primaryDownloadItem = isMulti ? doneItems.find((item) => Boolean(item.downloadUrl)) : undefined;
+  const primaryDownloadUrl = isMulti
+    ? primaryDownloadItem?.downloadUrl
+    : exportState.status === "done"
+      ? exportState.downloadUrl
+      : undefined;
+  const primaryDownloadName = isMulti
+    ? primaryDownloadItem?.downloadName
+    : exportState.downloadName;
 
   if (exportState.status === "running") {
     if (isMulti) {
@@ -106,6 +118,8 @@ export function buildExportToastSummary(exportState: ExportState): ExportToastSu
       doneCount,
       totalCount,
       primaryRevealPath,
+      primaryDownloadUrl,
+      primaryDownloadName,
       batchItems,
     };
   }

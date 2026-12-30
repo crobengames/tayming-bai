@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from "react";
-import { AlertTriangle, Film, Save, XCircle } from "lucide-react";
+import { AlertTriangle, Download, Film, Info, Save, XCircle } from "lucide-react";
 import {
   getCurrentYearString,
   stripMp4Extension,
@@ -15,6 +15,11 @@ import {
 } from "../shared/aspectViews";
 import { formatTimestamp } from "../shared/subtitles";
 import { getOutputDimensions, resolveExportTrimRange } from "../shared/exportTiming";
+import {
+  GITHUB_RELEASES_URL,
+  isStaticWebMode,
+  type BrowserCapabilities,
+} from "../runtime/environment";
 import type { PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { ExportProgressCard } from "./ExportProgressCard";
 import { ExportRangeSlider } from "./ExportRangeSlider";
@@ -27,6 +32,7 @@ export interface ExportBatchItemState {
   message: string;
   jobId?: string;
   downloadName?: string;
+  downloadUrl?: string;
   savedPath?: string;
   error?: string;
 }
@@ -37,6 +43,7 @@ export interface ExportState {
   message: string;
   jobId?: string;
   downloadName?: string;
+  downloadUrl?: string;
   savedPath?: string;
   error?: string;
   items?: ExportBatchItemState[];
@@ -81,6 +88,7 @@ interface ExportPanelProps {
   isLengthLocked: boolean;
   lockedLengthSec: number;
   ffmpegAvailable: boolean;
+  browserCapabilities?: BrowserCapabilities | null;
   exportState: ExportState;
   scrollRequest?: ExportScrollRequest | null;
   onScrollRequestHandled?: () => void;
@@ -125,6 +133,7 @@ export const ExportPanel = memo(function ExportPanel({
   isLengthLocked,
   lockedLengthSec,
   ffmpegAvailable,
+  browserCapabilities,
   exportState,
   scrollRequest,
   onScrollRequestHandled,
@@ -400,21 +409,23 @@ export const ExportPanel = memo(function ExportPanel({
         </div>
       </section>
 
-      {/* Save Folder Location */}
-      <FolderLocationBar
-        variant="card"
-        label="Output Folder"
-        currentDir={exportDir}
-        defaultDir={defaultExportDir}
-        defaultShortLabel="exports/"
-        recentDirs={recentExportDirs}
-        placeholder="Select output folder..."
-        isBrowsing={isBrowsingExportDir}
-        disabled={isRunning}
-        onChangeDir={onChangeExportDir}
-        onBrowseDir={onBrowseExportDir}
-        onResetDir={onResetExportDir}
-      />
+      {/* Save Folder Location (server/desktop mode only) */}
+      {!isStaticWebMode() && (
+        <FolderLocationBar
+          variant="card"
+          label="Output Folder"
+          currentDir={exportDir}
+          defaultDir={defaultExportDir}
+          defaultShortLabel="exports/"
+          recentDirs={recentExportDirs}
+          placeholder="Select output folder..."
+          isBrowsing={isBrowsingExportDir}
+          disabled={isRunning}
+          onChangeDir={onChangeExportDir}
+          onBrowseDir={onBrowseExportDir}
+          onResetDir={onResetExportDir}
+        />
+      )}
 
       {/* Filename */}
       <div className="space-y-1">
@@ -432,7 +443,7 @@ export const ExportPanel = memo(function ExportPanel({
             <span className="font-mono text-[11px] text-neutral-500">.mp4</span>
           </div>
         </label>
-        {exportDir && !multiExportEnabled && (
+        {!isStaticWebMode() && exportDir && !multiExportEnabled && (
           <div
             className="truncate font-mono text-[10px] text-neutral-500"
             title={`${exportDir}\\${cleanFileName}`}
@@ -440,7 +451,7 @@ export const ExportPanel = memo(function ExportPanel({
             Will save to: {exportDir}\{cleanFileName}
           </div>
         )}
-        {exportDir && multiExportEnabled && (
+        {!isStaticWebMode() && exportDir && multiExportEnabled && (
           <div className="space-y-0.5 rounded border border-[#333] bg-[#181818] px-2 py-1.5 font-mono text-[10px] text-neutral-400">
             <div className="text-neutral-500">
               Will save {effectiveExportCount} file{effectiveExportCount === 1 ? "" : "s"} to{" "}
@@ -455,6 +466,24 @@ export const ExportPanel = memo(function ExportPanel({
                 • {entry.fileName}
               </div>
             ))}
+          </div>
+        )}
+        {isStaticWebMode() && (
+          <div className="flex items-start gap-1.5 rounded border border-[#3771C8]/30 bg-[#3771C8]/10 px-2.5 py-2 text-[10px] text-blue-200/90">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3771C8]" />
+            <span>
+              Renders directly in your browser and downloads to your Downloads folder (keep this tab
+              open). For faster multi-threaded offline renders, use the{" "}
+              <a
+                href={GITHUB_RELEASES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-white underline"
+              >
+                Portable Desktop App
+              </a>
+              .
+            </span>
           </div>
         )}
       </div>
@@ -522,9 +551,35 @@ export const ExportPanel = memo(function ExportPanel({
       </section>
 
       {!ffmpegAvailable && (
-        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-300">
-          FFmpeg was not detected on your system PATH. Install FFmpeg to enable MP4 export.
-        </div>
+        isStaticWebMode() ? (
+          <div className="space-y-2 rounded-md border border-[#FF6600]/50 bg-[#FF6600]/12 p-3 text-[11px] text-amber-100">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6600]" />
+              <div className="space-y-1">
+                <div className="font-semibold text-white">
+                  Browser MP4 Export Unsupported
+                </div>
+                <p className="text-amber-100/90">
+                  {browserCapabilities?.headline ||
+                    "Your current browser does not support WebCodecs H.264/AAC MP4 encoding. Switch to Chrome, Edge, Brave, or Safari, or download the Portable Desktop App."}
+                </p>
+              </div>
+            </div>
+            <a
+              href={GITHUB_RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex w-full items-center justify-center gap-1.5 rounded bg-[#3771C8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2f62b0]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download Portable Desktop App
+            </a>
+          </div>
+        ) : (
+          <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-300">
+            FFmpeg was not detected on your system PATH. Install FFmpeg to enable MP4 export.
+          </div>
+        )
       )}
 
       {/* Overwrite Confirmation Prompt */}
@@ -586,7 +641,7 @@ export const ExportPanel = memo(function ExportPanel({
 
       {/* Action buttons */}
       {!isRunning ? (
-        <div className="grid grid-cols-[1fr_auto] gap-1.5">
+        <div className={isStaticWebMode() ? "grid grid-cols-1" : "grid grid-cols-[1fr_auto] gap-1.5"}>
           <button
             type="button"
             disabled={!hasAudio || !ffmpegAvailable || effectiveExportCount === 0}
@@ -598,22 +653,24 @@ export const ExportPanel = memo(function ExportPanel({
               ? `Export ${effectiveExportCount} MP4s`
               : "Export MP4"}
           </button>
-          <button
-            type="button"
-            disabled={
-              !hasAudio || !ffmpegAvailable || isBrowsingExportDir || effectiveExportCount === 0
-            }
-            onClick={onExportSaveAs}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-[#434343] bg-[#2a2a2a] px-3 py-2.5 text-xs font-medium text-neutral-100 transition hover:border-[#3771C8] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-            title={
-              isBatchMode && effectiveExportCount > 1
-                ? "Choose folder & base filename for batch export"
-                : "Choose exact file path & name before exporting"
-            }
-          >
-            <Save className="h-3.5 w-3.5" />
-            Save As...
-          </button>
+          {!isStaticWebMode() && (
+            <button
+              type="button"
+              disabled={
+                !hasAudio || !ffmpegAvailable || isBrowsingExportDir || effectiveExportCount === 0
+              }
+              onClick={onExportSaveAs}
+              className="flex items-center justify-center gap-1.5 rounded-md border border-[#434343] bg-[#2a2a2a] px-3 py-2.5 text-xs font-medium text-neutral-100 transition hover:border-[#3771C8] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+              title={
+                isBatchMode && effectiveExportCount > 1
+                  ? "Choose folder & base filename for batch export"
+                  : "Choose exact file path & name before exporting"
+              }
+            >
+              <Save className="h-3.5 w-3.5" />
+              Save As...
+            </button>
+          )}
         </div>
       ) : (
         <button

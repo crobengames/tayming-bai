@@ -1,14 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Copy,
+  Database,
+  Download,
   FilePlus2,
   FolderOpen,
   Loader2,
   Save,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import type { ProjectSummary } from "../shared/types";
+import { isStaticWebMode } from "../runtime/environment";
 import { formatUpdatedAt } from "../utils/formatters";
 import { FolderLocationBar } from "./FolderLocationBar";
 
@@ -31,6 +35,8 @@ interface ProjectsModalProps {
   onOpenProject: (id: string) => void;
   onDuplicateProject: (id: string) => void;
   onDeleteProject: (id: string) => void;
+  onExportProjectFile?: (id: string) => void;
+  onImportProjectFile?: (file: File) => void;
   onNewProject: () => void;
   onClose: () => void;
 }
@@ -54,11 +60,15 @@ export function ProjectsModal({
   onOpenProject,
   onDuplicateProject,
   onDeleteProject,
+  onExportProjectFile,
+  onImportProjectFile,
   onNewProject,
   onClose,
 }: ProjectsModalProps) {
   const [saveAsName, setSaveAsName] = useState(suggestedSaveName || "My Lyric Video");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const staticMode = isStaticWebMode();
 
   useEffect(() => {
     if (open) {
@@ -114,19 +124,51 @@ export function ProjectsModal({
           </div>
         </div>
 
-        {/* Save Folder Selector */}
-        <FolderLocationBar
-          label="Save Location"
-          currentDir={projectsDir}
-          defaultDir={defaultProjectsDir}
-          defaultShortLabel="projects/"
-          recentDirs={recentDirs}
-          placeholder="Folder path for saved projects..."
-          isBrowsing={isBrowsingDir}
-          onChangeDir={onChangeProjectsDir}
-          onBrowseDir={onBrowseProjectsDir}
-          onResetDir={onResetProjectsDir}
-        />
+        {/* Save Folder Selector (server/desktop) or Browser Storage bar (static web) */}
+        {staticMode ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#434343] bg-[#1b1b1b] px-4 py-2 text-[11px] text-neutral-400">
+            <div className="flex items-center gap-2">
+              <Database className="h-3.5 w-3.5 shrink-0 text-[#3771C8]" />
+              <span>Saved in this browser (IndexedDB). Export `.tayming.json` to back up.</span>
+            </div>
+            {onImportProjectFile && (
+              <>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,.tayming.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onImportProjectFile(file);
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  className="flex items-center gap-1 rounded border border-[#434343] bg-[#262626] px-2 py-1 text-[11px] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white"
+                >
+                  <Upload className="h-3 w-3" />
+                  Import File
+                </button>
+              </>
+            )}
+          </div>
+        ) : (
+          <FolderLocationBar
+            label="Save Location"
+            currentDir={projectsDir}
+            defaultDir={defaultProjectsDir}
+            defaultShortLabel="projects/"
+            recentDirs={recentDirs}
+            placeholder="Folder path for saved projects..."
+            isBrowsing={isBrowsingDir}
+            onChangeDir={onChangeProjectsDir}
+            onBrowseDir={onBrowseProjectsDir}
+            onResetDir={onResetProjectsDir}
+          />
+        )}
 
         {/* Save As bar */}
         <form
@@ -242,6 +284,16 @@ export function ProjectsModal({
                         >
                           Open
                         </button>
+                        {staticMode && onExportProjectFile && (
+                          <button
+                            type="button"
+                            onClick={() => onExportProjectFile(proj.id)}
+                            className="rounded border border-[#434343] bg-[#1e1e1e] p-1.5 text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                            title="Export project backup (.tayming.json)"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onDuplicateProject(proj.id)}

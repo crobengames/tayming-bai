@@ -46,6 +46,11 @@ import { fetchMediaMeta, fetchServerConfig, uploadMediaFile } from "./api/mediaA
 import { fetchPresetsList } from "./api/presetsApi";
 import { fetchProjectById } from "./api/projectsApi";
 import {
+  detectBrowserCapabilities,
+  isStaticWebMode,
+  type BrowserCapabilities,
+} from "./runtime/environment";
+import {
   BG_CONTINUOUS_KEYS,
   END_CARD_CONTINUOUS_KEYS,
   EXPORT_CONTINUOUS_KEYS,
@@ -76,6 +81,7 @@ import { usePresetsManager } from "./hooks/usePresetsManager";
 import { useProjectsManager } from "./hooks/useProjectsManager";
 import { useStudioShortcuts } from "./hooks/useStudioShortcuts";
 import { CueEditor } from "./components/CueEditor";
+import { BrowserSupportBanner } from "./components/BrowserSupportBanner";
 import { ExportNotificationToast } from "./components/ExportNotificationToast";
 import { ExportPanel, type ExportScrollRequest } from "./components/ExportPanel";
 import { MediaPanel } from "./components/MediaPanel";
@@ -104,6 +110,8 @@ export default function App() {
     ffmpegAvailable: true,
     ffprobeAvailable: true,
   });
+  const [browserCapabilities, setBrowserCapabilities] = useState<BrowserCapabilities | null>(null);
+  const [browserBannerDismissed, setBrowserBannerDismissed] = useState(false);
   const { settings, setSettings } = useClientSettings(serverConfig.defaultModel);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>("lyrics");
@@ -410,6 +418,14 @@ export default function App() {
           );
         }
       });
+
+    if (isStaticWebMode()) {
+      detectBrowserCapabilities()
+        .then((caps) => {
+          if (!cancelled) setBrowserCapabilities(caps);
+        })
+        .catch(() => {});
+    }
 
     fetchExportLocation()
       .then((data) => {
@@ -1334,6 +1350,13 @@ export default function App() {
         onHeaderExport={handleHeaderExport}
       />
 
+      {/* Unsupported / Degraded Browser Warning (static web mode) */}
+      <BrowserSupportBanner
+        capabilities={browserCapabilities}
+        dismissed={browserBannerDismissed}
+        onDismiss={() => setBrowserBannerDismissed(true)}
+      />
+
       {/* Floating Export Progress & Completion Notification */}
       <ExportNotificationToast
         visible={exportMgr.exportToastVisible}
@@ -1550,6 +1573,7 @@ export default function App() {
                 isLengthLocked={isLengthLocked}
                 lockedLengthSec={lockedLengthSec}
                 ffmpegAvailable={serverConfig.ffmpegAvailable}
+                browserCapabilities={browserCapabilities}
                 exportState={exportMgr.exportState}
                 scrollRequest={exportScrollRequest}
                 onScrollRequestHandled={handleClearExportScrollRequest}
@@ -1580,6 +1604,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         serverConfig={serverConfig}
+        browserCapabilities={browserCapabilities}
         settings={settings}
         onSave={setSettings}
         onClose={() => setSettingsOpen(false)}
@@ -1611,6 +1636,8 @@ export default function App() {
         onOpenProject={(id) => void projectsMgr.handleOpenProject(id)}
         onDuplicateProject={(id) => void projectsMgr.handleDuplicateProject(id)}
         onDeleteProject={(id) => void projectsMgr.handleDeleteProject(id)}
+        onExportProjectFile={(id) => void projectsMgr.handleExportProjectFile(id)}
+        onImportProjectFile={(file) => void projectsMgr.handleImportProjectFile(file)}
         onNewProject={() => void projectsMgr.handleNewBlankProject()}
         onClose={() => projectsMgr.setProjectsOpen(false)}
       />

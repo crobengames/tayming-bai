@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { CheckCircle2, ExternalLink, Film, Loader2, X, XCircle } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, Film, Loader2, X, XCircle } from "lucide-react";
 import type { ExportState } from "./ExportPanel";
 import { buildExportToastSummary } from "../utils/exportNotification";
 
@@ -173,6 +173,16 @@ export const ExportNotificationToast = memo(function ExportNotificationToast({
                 Show in Folder
               </button>
             )}
+            {!summary.primaryRevealPath && summary.primaryDownloadUrl && (
+              <a
+                href={summary.primaryDownloadUrl}
+                download={summary.primaryDownloadName || "tayming-bai-video.mp4"}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[#3771C8] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#2f62b0]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download MP4
+              </a>
+            )}
             {summary.isMulti && (
               <button
                 type="button"
@@ -182,7 +192,7 @@ export const ExportNotificationToast = memo(function ExportNotificationToast({
                 View All
               </button>
             )}
-            {!summary.primaryRevealPath && !summary.isMulti && (
+            {!summary.primaryRevealPath && !summary.primaryDownloadUrl && !summary.isMulti && (
               <button
                 type="button"
                 onClick={onDismiss}

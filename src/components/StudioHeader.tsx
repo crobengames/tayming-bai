@@ -1,6 +1,7 @@
 import { memo } from "react";
 import {
   Bookmark,
+  Download,
   Film,
   FolderOpen,
   Loader2,
@@ -10,6 +11,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type { AspectRatio, VideoResolution } from "../shared/types";
+import { GITHUB_RELEASES_URL, isDesktopApp, isStaticWebMode } from "../runtime/environment";
 import { AspectViewSwitcher } from "./AspectViewSwitcher";
 
 interface StudioHeaderProps {
@@ -70,7 +72,11 @@ export const StudioHeader = memo(function StudioHeader({
   return (
     <header className="flex h-13 shrink-0 items-center justify-between border-b border-[#434343] bg-[#202020] px-4">
       <div className="flex items-center gap-2.5">
-        <img src="/logo.webp" alt="Tayming Bai" className="h-8 w-8 rounded-md object-contain" />
+        <img
+          src={`${import.meta.env.BASE_URL}logo.webp`}
+          alt="Tayming Bai"
+          className="h-8 w-8 rounded-md object-contain"
+        />
         <div className="leading-tight">
           <h1 className="text-sm font-bold tracking-tight text-white">Tayming Bai</h1>
           <p className="text-[10px] text-neutral-400">Lyric &amp; Subtitle Video Studio</p>
@@ -162,6 +168,19 @@ export const StudioHeader = memo(function StudioHeader({
           )}
           <span>Save</span>
         </button>
+
+        {isStaticWebMode() && !isDesktopApp() && (
+          <a
+            href={GITHUB_RELEASES_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden items-center gap-1.5 rounded-md border border-[#3771C8]/60 bg-[#3771C8]/15 px-2.5 py-1.5 text-xs font-medium text-blue-200 transition hover:bg-[#3771C8]/30 hover:text-white xl:flex"
+            title="Download the portable multi-threaded Desktop App (FFmpeg included, works offline)"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Desktop App</span>
+          </a>
+        )}
 
         <button
           type="button"

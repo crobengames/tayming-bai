@@ -11,6 +11,10 @@ import { ASPECT_RATIOS, createInitialAspectViewsSnapshot } from "../shared/aspec
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "../shared/presets";
 import { errorMessage } from "../api/client";
 import {
+  exportBrowserProjectBundle,
+  importBrowserProjectBundle,
+} from "../browser/indexedDbStore";
+import {
   browseProjectsDirRequest,
   changeProjectsDirRequest,
   deleteProjectRequest,
@@ -378,6 +382,41 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
     }
   }, [clearActiveProject]);
 
+  const handleExportProjectFile = useCallback(async (id: string) => {
+    paramsRef.current.onError("");
+    try {
+      const { fileName, json } = await exportBrowserProjectBundle(id);
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      paramsRef.current.onNotice(`Exported "${fileName}"`);
+    } catch (err) {
+      paramsRef.current.onError(errorMessage(err, "Failed to export project file."));
+    }
+  }, []);
+
+  const handleImportProjectFile = useCallback(
+    async (file: File) => {
+      paramsRef.current.onError("");
+      try {
+        const text = await file.text();
+        const loaded = await importBrowserProjectBundle(text);
+        applyLoadedProject(loaded);
+        setProjectsOpen(false);
+        void refreshProjectsList();
+      } catch (err) {
+        paramsRef.current.onError(errorMessage(err, "Failed to import project file."));
+      }
+    },
+    [applyLoadedProject, refreshProjectsList]
+  );
+
   return {
     activeProjectId,
     activeProjectName,
@@ -401,6 +440,8 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
     handleOpenProject,
     handleDuplicateProject,
     handleDeleteProject,
+    handleExportProjectFile,
+    handleImportProjectFile,
     handleNewBlankProject,
   };
 }

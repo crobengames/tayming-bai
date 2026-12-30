@@ -3,6 +3,7 @@ import {
   Bookmark,
   ChevronDown,
   ChevronRight,
+  Database,
   Loader2,
   RotateCcw,
   Save,
@@ -11,6 +12,7 @@ import {
 } from "lucide-react";
 import type { AspectRatio, PresetApplyOptions, PresetSummary } from "../shared/types";
 import { DEFAULT_PRESET_APPLY_OPTIONS } from "../shared/presets";
+import { isStaticWebMode } from "../runtime/environment";
 import { FolderLocationBar } from "./FolderLocationBar";
 import { PresetCard } from "./PresetCard";
 
@@ -252,18 +254,25 @@ export function PresetsModal({
         </div>
 
         {/* Presets Folder Location Selector */}
-        <FolderLocationBar
-          label="Presets Folder"
-          currentDir={presetsDir}
-          defaultDir={defaultPresetsDir}
-          defaultShortLabel="presets/"
-          recentDirs={recentDirs}
-          placeholder="Folder path for saved presets..."
-          isBrowsing={isBrowsingDir}
-          onChangeDir={onChangePresetsDir}
-          onBrowseDir={onBrowsePresetsDir}
-          onResetDir={onResetPresetsDir}
-        />
+        {isStaticWebMode() ? (
+          <div className="flex items-center gap-2 border-b border-[#434343] bg-[#1b1b1b] px-4 py-2 text-[11px] text-neutral-400">
+            <Database className="h-3.5 w-3.5 shrink-0 text-[#3771C8]" />
+            <span>Custom presets are saved locally in this browser (IndexedDB).</span>
+          </div>
+        ) : (
+          <FolderLocationBar
+            label="Presets Folder"
+            currentDir={presetsDir}
+            defaultDir={defaultPresetsDir}
+            defaultShortLabel="presets/"
+            recentDirs={recentDirs}
+            placeholder="Folder path for saved presets..."
+            isBrowsing={isBrowsingDir}
+            onChangeDir={onChangePresetsDir}
+            onBrowseDir={onBrowsePresetsDir}
+            onResetDir={onResetPresetsDir}
+          />
+        )}
 
         {/* Save Current Studio as Preset */}
         <form
