@@ -155,6 +155,26 @@ describe("particleRenderer", () => {
       renderH: 540,
       isScaled: true,
     });
+    expect(getParticleExportRenderSize(1920, 1080, "light-rays")).toEqual({
+      renderW: 960,
+      renderH: 540,
+      isScaled: true,
+    });
+    expect(getParticleExportRenderSize(1920, 1080, "warp")).toEqual({
+      renderW: 960,
+      renderH: 540,
+      isScaled: true,
+    });
+    expect(getParticleExportRenderSize(1920, 1080, "hearts")).toEqual({
+      renderW: 1920,
+      renderH: 1080,
+      isScaled: false,
+    });
+    expect(getParticleExportRenderSize(1920, 1080, "notes")).toEqual({
+      renderW: 1920,
+      renderH: 1080,
+      isScaled: false,
+    });
     expect(getParticleExportRenderSize(1920, 1080, "bubbles")).toEqual({
       renderW: 1920,
       renderH: 1080,

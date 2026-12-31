@@ -56,7 +56,8 @@ describe("particleConfig", () => {
     expect(cfg.opacity).toBe(0.05);
     expect(cfg.colorMode).toBe("preset");
     expect(cfg.color).toBe("#ffe87c");
-    expect(cfg.secondaryColor).toBe("#aabbcc");
+    expect(cfg.secondaryColor).toBe("#b8f55a");
+    expect(cfg.gradientColors).toEqual(["#ffe87c", "#b8f55a", "#ffb703"]);
     expect(cfg.audioReactivity).toBe(1);
     // bgHeatWarp is stripped whenever effect is not super-heat
     expect(cfg.bgHeatWarp).toBe(false);
@@ -66,9 +67,27 @@ describe("particleConfig", () => {
     expect(lowCount.count).toBe(PARTICLE_COUNT_MIN);
   });
 
-  it("supports all 12 particle presets including bubbles, fireworks, and fog and migrates legacy dust cleanly", () => {
-    expect(PARTICLE_EFFECT_OPTIONS).toHaveLength(12);
+  it("supports all 24 particle presets and migrates legacy dust and dual modes cleanly", () => {
+    expect(PARTICLE_EFFECT_OPTIONS).toHaveLength(24);
     expect(normalizeParticlesConfig({ effect: "dust" as never }).effect).toBe("fireworks");
+
+    const migratedDual = normalizeParticlesConfig({
+      colorMode: "dual" as never,
+      color: "#112233",
+      secondaryColor: "#ff6600",
+    });
+    expect(migratedDual.colorMode).toBe("gradient");
+    expect(migratedDual.gradientDirection).toBe("per-particle");
+    expect(migratedDual.gradientColors).toEqual(["#112233", "#ff6600"]);
+
+    const customGrad = normalizeParticlesConfig({
+      colorMode: "gradient",
+      gradientDirection: "horizontal",
+      gradientColors: ["#ff0000", "#00ff00", "#0000ff", "#ffff00"],
+    });
+    expect(customGrad.colorMode).toBe("gradient");
+    expect(customGrad.gradientDirection).toBe("horizontal");
+    expect(customGrad.gradientColors).toEqual(["#ff0000", "#00ff00", "#0000ff", "#ffff00"]);
     const base = normalizeParticlesConfig({
       enabled: true,
       effect: "fireflies",

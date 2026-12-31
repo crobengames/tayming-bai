@@ -1,15 +1,21 @@
 import { useState } from "react";
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Dices,
   Eye,
   EyeOff,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import {
+  MAX_PARTICLE_GRADIENT_COLORS,
+  PARTICLE_CATEGORY_LABELS,
   PARTICLE_COUNT_MAX,
   PARTICLE_COUNT_MIN,
   PARTICLE_EFFECT_OPTIONS,
@@ -17,6 +23,7 @@ import {
   PARTICLE_HEAT_WARP_MIN,
   PARTICLE_OPACITY_MAX,
   PARTICLE_OPACITY_MIN,
+  PARTICLE_PRESET_DEFAULTS,
   PARTICLE_SEED_MAX,
   PARTICLE_SEED_MIN,
   PARTICLE_SIZE_MAX,
@@ -28,10 +35,23 @@ import {
   generateRandomParticleSeed,
   type ParticleColorMode,
   type ParticleEffectType,
+  type ParticleGradientDirection,
   type ParticlesConfig,
 } from "../shared/types";
+import { buildLinearGradientCss } from "../shared/colorUtils";
 import { SliderInput } from "./SliderInput";
 import { ColorHexInput } from "./ui/ColorHexInput";
+
+const PARTICLE_GRADIENT_PRESETS: ReadonlyArray<{ label: string; colors: string[] }> = [
+  { label: "Brand", colors: ["#3771c8", "#00aa00", "#ff6600"] },
+  { label: "Sunset", colors: ["#ff512f", "#f09819", "#ff0080"] },
+  { label: "Neon", colors: ["#00f5d4", "#00bbf9", "#9b5de5", "#f15bb5"] },
+  { label: "Pastel", colors: ["#ffb7c5", "#fde68a", "#a8e6ff", "#d8b4fe"] },
+  {
+    label: "Rainbow",
+    colors: ["#ff0000", "#ff7f00", "#ffff00", "#00cc00", "#0099ff", "#6633ff", "#cc33ff"],
+  },
+];
 
 interface ParticleControlsProps {
   particles: ParticlesConfig;
@@ -73,8 +93,46 @@ export function ParticleControls({
     onChangeParticles({ seed: generateRandomParticleSeed() });
   };
 
-  const activeEffectMeta =
-    PARTICLE_EFFECT_OPTIONS.find((opt) => opt.id === particles.effect) ?? PARTICLE_EFFECT_OPTIONS[0];
+  const activeIdx = Math.max(
+    0,
+    PARTICLE_EFFECT_OPTIONS.findIndex((opt) => opt.id === particles.effect)
+  );
+  const activeEffectMeta = PARTICLE_EFFECT_OPTIONS[activeIdx] ?? PARTICLE_EFFECT_OPTIONS[0];
+
+  const handleStepEffect = (delta: -1 | 1) => {
+    const nextIdx =
+      (activeIdx + delta + PARTICLE_EFFECT_OPTIONS.length) % PARTICLE_EFFECT_OPTIONS.length;
+    onSelectEffect(PARTICLE_EFFECT_OPTIONS[nextIdx].id);
+  };
+
+  const effectDefaultGrad = PARTICLE_PRESET_DEFAULTS[particles.effect].gradientColors;
+  const gradColors =
+    particles.gradientColors && particles.gradientColors.length >= 2
+      ? particles.gradientColors
+      : effectDefaultGrad;
+
+  const updateGradStop = (idx: number, hex: string) => {
+    const next = [...gradColors];
+    next[idx] = hex;
+    onChangeParticles({ gradientColors: next, secondaryColor: next[1] ?? particles.secondaryColor });
+  };
+
+  const addGradStop = () => {
+    if (gradColors.length >= MAX_PARTICLE_GRADIENT_COLORS) return;
+    const last = gradColors[gradColors.length - 1] || "#ff6600";
+    onChangeParticles({ gradientColors: [...gradColors, last] });
+  };
+
+  const removeGradStop = (idx: number) => {
+    if (gradColors.length <= 2) return;
+    const next = gradColors.filter((_, i) => i !== idx);
+    onChangeParticles({ gradientColors: next, secondaryColor: next[1] ?? particles.secondaryColor });
+  };
+
+  const previewGradientCss = buildLinearGradientCss(
+    gradColors,
+    particles.gradientDirection === "vertical" ? "vertical" : "horizontal"
+  );
 
   return (
     <section className="rounded-lg border border-[#434343] bg-[#282828] p-3">
@@ -140,27 +198,51 @@ export function ParticleControls({
 
       {!particles.enabled ? (
         <p className="mt-1.5 text-[11px] leading-snug text-neutral-500">
-          Add seeded midground particles (fireflies, embers, rain, snow, super heat, leaves, bubbles, fireworks, fog &amp; more).
+          Add seeded midground particles ({PARTICLE_EFFECT_OPTIONS.length} presets: fireflies, hearts, petals, notes, fireworks, lightning, warp &amp; more).
         </p>
       ) : (
         <div className="mt-2.5 space-y-2.5">
-          {/* Effect Preset Grid (2x6) */}
-          <div className="grid grid-cols-2 gap-1">
-            {PARTICLE_EFFECT_OPTIONS.map((opt) => (
+          {/* Categorized Effect Selector + Quick Cycle */}
+          <div className="space-y-1">
+            <div className="flex items-center gap-1">
               <button
-                key={opt.id}
                 type="button"
-                onClick={() => onSelectEffect(opt.id)}
-                title={opt.description}
-                className={`truncate rounded border px-2 py-1 text-[11px] font-medium transition ${
-                  particles.effect === opt.id
-                    ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                    : "border-[#434343] bg-[#1c1c1c] text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
-                }`}
+                onClick={() => handleStepEffect(-1)}
+                className="rounded border border-[#434343] bg-[#1c1c1c] p-1 text-neutral-300 transition hover:border-[#3771C8] hover:text-white"
+                title="Previous particle effect"
+                aria-label="Previous particle effect"
               >
-                {opt.label}
+                <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-            ))}
+              <select
+                value={particles.effect}
+                onChange={(e) => onSelectEffect(e.target.value as ParticleEffectType)}
+                aria-label="Particle Effect Preset"
+                className="min-w-0 flex-1 rounded border border-[#434343] bg-[#161616] px-2 py-1 text-xs font-medium text-neutral-100 focus:border-[#3771C8] focus:outline-none"
+              >
+                {PARTICLE_CATEGORY_LABELS.map((cat) => (
+                  <optgroup key={cat.id} label={cat.label}>
+                    {PARTICLE_EFFECT_OPTIONS.filter((opt) => opt.category === cat.id).map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => handleStepEffect(1)}
+                className="rounded border border-[#434343] bg-[#1c1c1c] p-1 text-neutral-300 transition hover:border-[#3771C8] hover:text-white"
+                title="Next particle effect"
+                aria-label="Next particle effect"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="text-[10px] leading-snug text-neutral-400">
+              {activeEffectMeta.description}
+            </p>
           </div>
 
           {/* Seed & Randomization Box */}
@@ -325,7 +407,7 @@ export function ParticleControls({
             />
           </div>
 
-          {/* Color Mode */}
+          {/* Color Mode: Preset | Solid | Multi-Stop Gradient */}
           <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#202020] p-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
@@ -336,7 +418,7 @@ export function ParticleControls({
                   [
                     { id: "preset", label: "Preset" },
                     { id: "solid", label: "Solid" },
-                    { id: "dual", label: "Dual" },
+                    { id: "gradient", label: "Gradient" },
                   ] as Array<{ id: ParticleColorMode; label: string }>
                 ).map((mode) => (
                   <button
@@ -364,25 +446,101 @@ export function ParticleControls({
               />
             )}
 
-            {particles.colorMode === "dual" && (
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <span className="text-[10px] text-neutral-400">Color A</span>
-                  <ColorHexInput
-                    value={particles.color}
-                    fallback="#ffffff"
-                    onChange={(color) => onChangeParticles({ color })}
-                    title="Primary particle color"
-                  />
+            {particles.colorMode === "gradient" && (
+              <div className="space-y-2">
+                <div
+                  className="h-2.5 w-full rounded border border-[#434343]"
+                  style={{ background: previewGradientCss }}
+                />
+
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <div className="flex overflow-hidden rounded border border-[#434343]">
+                    {(
+                      [
+                        { id: "vertical", label: "Vert" },
+                        { id: "horizontal", label: "Horiz" },
+                        { id: "per-particle", label: "Per-Item" },
+                      ] as Array<{ id: ParticleGradientDirection; label: string }>
+                    ).map((dir) => (
+                      <button
+                        key={dir.id}
+                        type="button"
+                        onClick={() => onChangeParticles({ gradientDirection: dir.id })}
+                        title={
+                          dir.id === "vertical"
+                            ? "Map gradient top-to-bottom across the stage"
+                            : dir.id === "horizontal"
+                              ? "Map gradient left-to-right across the stage"
+                              : "Assign each particle a seeded color along the gradient"
+                        }
+                        className={`px-1.5 py-0.5 ${
+                          particles.gradientDirection === dir.id
+                            ? "bg-[#3771C8] text-white"
+                            : "bg-[#161616] text-neutral-400 hover:text-neutral-200"
+                        }`}
+                      >
+                        {dir.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={gradColors.length >= MAX_PARTICLE_GRADIENT_COLORS}
+                    onClick={addGradStop}
+                    className="flex items-center gap-0.5 rounded border border-[#434343] bg-[#2a2a2a] px-1.5 py-0.5 text-neutral-200 hover:border-[#3771C8] disabled:opacity-40"
+                    title="Add gradient color stop"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                    <span>
+                      {gradColors.length}/{MAX_PARTICLE_GRADIENT_COLORS}
+                    </span>
+                  </button>
                 </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] text-neutral-400">Color B</span>
-                  <ColorHexInput
-                    value={particles.secondaryColor}
-                    fallback="#ff6600"
-                    onChange={(secondaryColor) => onChangeParticles({ secondaryColor })}
-                    title="Secondary particle color"
-                  />
+
+                <div className="grid grid-cols-4 gap-1">
+                  {gradColors.map((hex, idx) => (
+                    <div
+                      key={`pstop-${idx}-${gradColors.length}`}
+                      className="flex items-center justify-between rounded border border-[#434343] bg-[#161616] p-0.5"
+                    >
+                      <input
+                        type="color"
+                        value={hex}
+                        onChange={(e) => updateGradStop(idx, e.target.value)}
+                        className="h-5 w-7 rounded"
+                        title={`Gradient stop #${idx + 1}`}
+                      />
+                      {gradColors.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => removeGradStop(idx)}
+                          className="p-0.5 text-neutral-500 hover:text-red-400"
+                          title="Remove gradient stop"
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {PARTICLE_GRADIENT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        onChangeParticles({
+                          gradientColors: [...preset.colors],
+                          secondaryColor: preset.colors[1],
+                        })
+                      }
+                      className="rounded border border-[#434343] bg-[#161616] px-1.5 py-0.5 text-[10px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

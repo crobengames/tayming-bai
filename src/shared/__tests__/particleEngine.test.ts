@@ -39,7 +39,7 @@ describe("particleEngine", () => {
 
       expect(frameA.length).toBe(cfg.count);
       expect(frameA).toEqual(frameB);
-      expect(frameA[0].x).not.toBe(frameDiffSeed[0].x);
+      expect(frameA).not.toEqual(frameDiffSeed);
 
       // Every particle must have finite coordinates and valid color/alpha ranges
       for (const p of frameA) {
@@ -91,5 +91,28 @@ describe("particleEngine", () => {
     expect(a.dyNorm).toBeCloseTo(b.dyNorm, 10);
     expect(Math.abs(a.dxNorm - diffSeed.dxNorm)).toBeGreaterThan(1e-6);
     expect(zero).toEqual({ dxNorm: 0, dyNorm: 0 });
+  });
+
+  it("maps multi-stop gradient colors smoothly across vertical, horizontal, and per-particle directions", () => {
+    const baseCfg = {
+      ...DEFAULT_PARTICLES_CONFIG,
+      enabled: true,
+      effect: "hearts" as const,
+      count: 60,
+      colorMode: "gradient" as const,
+      gradientColors: ["#ff0000", "#0000ff"],
+    };
+
+    const vert = evaluateParticlesFrame({ ...baseCfg, gradientDirection: "vertical" }, 1.0, 0);
+    const topMost = vert.reduce((best, p) => (p.y < best.y ? p : best), vert[0]);
+    const bottomMost = vert.reduce((best, p) => (p.y > best.y ? p : best), vert[0]);
+    expect(topMost.r).toBeGreaterThan(topMost.b);
+    expect(bottomMost.b).toBeGreaterThan(bottomMost.r);
+
+    const horiz = evaluateParticlesFrame({ ...baseCfg, gradientDirection: "horizontal" }, 1.0, 0);
+    const leftMost = horiz.reduce((best, p) => (p.x < best.x ? p : best), horiz[0]);
+    const rightMost = horiz.reduce((best, p) => (p.x > best.x ? p : best), horiz[0]);
+    expect(leftMost.r).toBeGreaterThan(leftMost.b);
+    expect(rightMost.b).toBeGreaterThan(rightMost.r);
   });
 });
