@@ -497,11 +497,121 @@ function createNeonWavePreset(): PresetData {
   };
 }
 
+function createPhVideokePreset(): PresetData {
+  const logo16x9 = getLogoPos("16:9", 0.11, "top-right");
+  const logo9x16 = getLogoPos("9:16", 0.16, "safe-top-right");
+  const logo1x1 = getLogoPos("1:1", 0.13, "top-right");
+
+  const view16x9 = makeSavedView({
+    customized: true,
+    background: {
+      mode: "image",
+      color: "#071024",
+      fit: "cover",
+      overlayMode: "dim",
+      overlayColor: "#000818",
+      overlayOpacity: 0.42,
+    },
+    logo: { enabled: true, widthPct: 0.11, opacity: 0.85, ...logo16x9 },
+    style: {
+      enabled: true,
+      displayMode: "videoke-2line",
+      transitionEffect: "scroll",
+      transitionMs: 240,
+      inactiveOpacity: 0.85,
+      fontFamily: "Segoe UI",
+      fontSizePx: 58,
+      bold: true,
+      textColorMode: "solid",
+      textColor: "#ffffff",
+      outlineColor: "#001433",
+      outlineWidth: 4.5,
+      shadowColor: "#000000",
+      shadowDepth: 4,
+      boxEnabled: false,
+      x: 0.5,
+      y: 0.72,
+      maxWidthPct: 0.86,
+      karaokeEnabled: true,
+      karaokeMode: "wipe",
+      karaokeUnit: "syllable",
+      karaokeHighlightColor: "#00b4ff",
+      karaokeHighlightColorMode: "solid",
+      karaokeHighlightGradientColors: ["#00b4ff", "#00e5ff", "#ffd400"],
+      karaokeHighlightGradientDirection: "horizontal",
+      karaokeLeadInMs: 80,
+      karaokeCountdownEnabled: true,
+      karaokeCountdownColor: "#ffd400",
+    },
+    visualizer: {
+      enabled: false,
+      style: "led-bars",
+      detailMode: "detailed",
+      colorMode: "gradient",
+      gradientColors: ["#00b4ff", "#00e5ff", "#ffd400"],
+      gradientDirection: "horizontal",
+      widthPct: 0.65,
+      heightPct: 0.1,
+      opacity: 0.8,
+      x: 0.5,
+      y: 0.91,
+    },
+  });
+
+  const view9x16 = makeSavedView({
+    customized: true,
+    background: {
+      ...view16x9.background,
+      fit: "blur-fill",
+    },
+    logo: { enabled: true, widthPct: 0.16, opacity: 0.85, ...logo9x16 },
+    style: {
+      ...view16x9.style,
+      fontSizePx: 50,
+      x: 0.5,
+      y: 0.56,
+      maxWidthPct: 0.88,
+    },
+    visualizer: view16x9.visualizer,
+  });
+
+  const view1x1 = makeSavedView({
+    customized: false,
+    background: view16x9.background,
+    logo: { enabled: true, widthPct: 0.13, opacity: 0.85, ...logo1x1 },
+    style: {
+      ...view16x9.style,
+      fontSizePx: 54,
+      x: 0.5,
+      y: 0.68,
+    },
+    visualizer: view16x9.visualizer,
+  });
+
+  return {
+    id: `${BUILTIN_PRESET_PREFIX}ph-videoke`,
+    name: "PH Videoke Classic",
+    description:
+      "1080p • Classic 2-line alternating videoke, smooth syllable blue wipe, ● ● ● countdown",
+    builtIn: true,
+    createdAt: BUILTIN_TIMESTAMP,
+    updatedAt: BUILTIN_TIMESTAMP,
+    resolution: "1080p",
+    aspectRatio: "16:9",
+    views: {
+      "16:9": view16x9,
+      "9:16": view9x16,
+      "1:1": view1x1,
+    },
+  };
+}
+
 export const BUILTIN_PRESETS: readonly PresetData[] = [
   createBrandDefaultPreset(),
   createReelsSafePreset(),
   createMinimalKaraokePreset(),
   createNeonWavePreset(),
+  createPhVideokePreset(),
 ];
 
 export function getBuiltInPresetById(id: string): PresetData | undefined {

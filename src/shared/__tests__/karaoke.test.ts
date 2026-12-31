@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_LYRICS_STYLE, normalizeLyricsStyleConfig, type LyricCue } from "../types";
+import { syllabifyWord } from "../syllabifier";
+import {
+  areCueWordsAligned,
+  buildKaraokeCountdowns,
+  buildKaraokeLinesForCue,
+  buildVideokeTwoLineTracks,
+  estimateWordTimings,
+  evaluateCountdownAtTime,
+  evaluateKaraokeCueAtTime,
+  evaluateVideokeTracksAtTime,
+} from "../karaoke";
+
+describe("syllabifyWord", () => {
+  it("syllabifies Cebuano and Tagalog words phonetically while preserving ng digraph and hiatus", () => {
+    expect(syllabifyWord("higugma")).toEqual(["hi", "gug", "ma"]);
+    expect(syllabifyWord("salamat")).toEqual(["sa", "la", "mat"]);
+    expect(syllabifyWord("kaibigan")).toEqual(["ka", "i", "bi", "gan"]);
+    expect(syllabifyWord("paalam")).toEqual(["pa", "a", "lam"]);
+    expect(syllabifyWord("bangon")).toEqual(["ba", "ngon"]);
+    expect(syllabifyWord("pag-ibig")).toEqual(["pag-", "i", "big"]);
+    expect(syllabifyWord("kalibutan")).toEqual(["ka", "li", "bu", "tan"]);
+  });
+
+  it("handles English words, silent trailing e, punctuation, and emojis verbatim", () => {
+    expect(syllabifyWord("love")).toEqual(["love"]);
+    expect(syllabifyWord("shine")).toEqual(["shine"]);
+    expect(syllabifyWord("little")).toEqual(["lit", "tle"]);
+    expect(syllabifyWord("video")).toEqual(["vi", "de", "o"]);
+    expect(syllabifyWord("forever,")).toEqual(["fo", "re", "ver,"]);
+    expect(syllabifyWord("🎶higugma!")).toEqual(["🎶", "hi", "gug", "ma!"]);
+
+    // Strict concatenation invariant across diverse inputs
+    const samples = [
+      "Higugmaon",
+      "ma-ngi-ta",
+      "don't",
+      "wa'y",
+      "(Chorus)",
+      "\"Salamat!\"",
+      "🔥🎉",
+      "beautiful",
+      "together",
+    ];
+    for (const w of samples) {
+      expect(syllabifyWord(w).join("")).toBe(w);
+    }
+  });
+});
+
+describe("karaoke timing & evaluation", () => {
+  it("keeps all karaoke defaults disabled off by default in DEFAULT_LYRICS_STYLE and normalizer", () => {
+    expect(DEFAULT_LYRICS_STYLE.karaokeEnabled).toBe(false);
+    expect(DEFAULT_LYRICS_STYLE.karaokeLeadInMs).toBe(0);
+    expect(DEFAULT_LYRICS_STYLE.karaokeCountdownEnabled).toBe(false);
+    expect(DEFAULT_LYRICS_STYLE.displayMode).toBe("three-line");
+
+    const legacyNormalized = normalizeLyricsStyleConfig({ textColor: "#ffffff" });
+    expect(legacyNormalized.karaokeEnabled).toBe(false);
+    expect(legacyNormalized.karaokeMode).toBe("wipe");
+    expect(legacyNormalized.karaokeUnit).toBe("syllable");
+    expect(legacyNormalized.karaokeLeadInMs).toBe(0);
+    expect(legacyNormalized.karaokeCountdownEnabled).toBe(false);
+  });
+
+  it("auto-estimates monotonic word timings with punctuation weighting", () => {
+    const words = estimateWordTimings("Ikaw, ang akong kalibutan.", 10, 14);
+    expect(words).toHaveLength(4);
+    expect(words[0].startSec).toBeCloseTo(10, 2);
+    expect(words[words.length - 1].endSec).toBeCloseTo(14, 2);
+    for (let i = 1; i < words.length; i++) {
+      expect(words[i].startSec).toBeGreaterThanOrEqual(words[i - 1].startSec);
+    }
+  });
+
+  it("uses custom cue.words when aligned and falls back to auto-estimation when cue.text diverges", () => {
+    const cueWithWords: LyricCue = {
+      id: "c1",
+      startSec: 2,
+      endSec: 6,
+      text: "Ikaw gihapon",
+      words: [
+        { text: "Ikaw", startSec: 2.0, endSec: 3.0 },
+        { text: "gihapon", startSec: 3.2, endSec: 5.8 },
+      ],
+    };
+
+    expect(areCueWordsAligned(cueWithWords.text, cueWithWords.words)).toBe(true);
+
+    const wordLines = buildKaraokeLinesForCue({
+      cue: cueWithWords,
+      wrappedLines: ["Ikaw gihapon"],
+      unit: "word",
+    });
+    expect(wordLines[0].tokens.map((t) => t.text).join("")).toBe("Ikaw gihapon");
+    const nonWs = wordLines[0].tokens.filter((t) => !t.isWhitespace);
+    expect(nonWs[0]).toMatchObject({ text: "Ikaw", startSec: 2, endSec: 3 });
+    expect(nonWs[1]).toMatchObject({ text: "gihapon", startSec: 3.2, endSec: 5.8 });
+
+    // Syllable mode subdivides "gihapon" within its exact [3.2, 5.8] window
+    const sylLines = buildKaraokeLinesForCue({
+      cue: cueWithWords,
+      wrappedLines: ["Ikaw gihapon"],
+      unit: "syllable",
+    });
+    expect(sylLines[0].tokens.map((t) => t.text).join("")).toBe("Ikaw gihapon");
+    const gihaponSyls = sylLines[0].tokens.filter(
+      (t) => !t.isWhitespace && t.startSec >= 3.19
+    );
+    expect(gihaponSyls.length).toBeGreaterThanOrEqual(3);
+    expect(gihaponSyls[0].startSec).toBeCloseTo(3.2, 2);
+    expect(gihaponSyls[gihaponSyls.length - 1].endSec).toBeCloseTo(5.8, 2);
+
+    // Edited text diverges from stale words -> gracefully auto-estimates
+    const editedCue: LyricCue = { ...cueWithWords, text: "Salamat kaayo bai" };
+    expect(areCueWordsAligned(editedCue.text, editedCue.words)).toBe(false);
+    const fallbackLines = buildKaraokeLinesForCue({
+      cue: editedCue,
+      wrappedLines: ["Salamat kaayo bai"],
+      unit: "word",
+    });
+    expect(fallbackLines[0].tokens.map((t) => t.text).join("")).toBe("Salamat kaayo bai");
+  });
+
+  it("evaluates smooth wipe vs discrete step highlight and applies anticipation lead-in", () => {
+    const cue: LyricCue = {
+      id: "c2",
+      startSec: 10,
+      endSec: 12,
+      text: "Hello world",
+      words: [
+        { text: "Hello", startSec: 10, endSec: 11 },
+        { text: "world", startSec: 11, endSec: 12 },
+      ],
+    };
+
+    const lines = buildKaraokeLinesForCue({
+      cue,
+      wrappedLines: ["Hello world"],
+      unit: "word",
+      leadInMs: 100, // shifts 0.1s earlier -> Hello is [9.9, 10.9], world is [10.9, 11.9]
+    });
+
+    // At 10.4s: halfway through "Hello" in wipe mode, fully lit in step mode
+    const wipeAt104 = evaluateKaraokeCueAtTime(lines, 10.4, "wipe");
+    expect(wipeAt104[0].tokens[0].progress).toBeCloseTo(0.5, 2);
+    expect(wipeAt104[0].tokens[2].progress).toBe(0);
+
+    const stepAt104 = evaluateKaraokeCueAtTime(lines, 10.4, "step");
+    expect(stepAt104[0].tokens[0].progress).toBe(1);
+    expect(stepAt104[0].tokens[2].progress).toBe(0);
+
+    // At 9.95s (50ms BEFORE nominal cue start 10.0s), anticipation has already started coloring!
+    const anticipation = evaluateKaraokeCueAtTime(lines, 9.95, "wipe");
+    expect(anticipation[0].tokens[0].progress).toBeCloseTo(0.05, 2);
+  });
+});
+
+describe("videoke 2-line alternating layout & countdown dots", () => {
+  const cues: LyricCue[] = [
+    { id: "1", startSec: 5.0, endSec: 8.0, text: "Line one top" },
+    { id: "2", startSec: 8.2, endSec: 11.0, text: "Line two bottom" },
+    { id: "3", startSec: 11.3, endSec: 14.0, text: "Line three top" },
+    { id: "4", startSec: 20.0, endSec: 23.0, text: "After long instrumental break" },
+  ];
+  const wrapped = cues.map((cue) => ({ cue, lineCount: 1 }));
+
+  it("assigns alternating Top/Bottom fixed lanes with early verse preview", () => {
+    const tracks = buildVideokeTwoLineTracks(wrapped, 240);
+    expect(tracks.map((t) => t.lane)).toEqual([0, 1, 0, 1]);
+
+    // At 3.0s (2s before cue 1 starts at 5.0s), BOTH Line 1 (Top) and Line 2 (Bottom) are visible
+    const previewSlots = evaluateVideokeTracksAtTime(tracks, 3.0);
+    expect(previewSlots).toHaveLength(2);
+    expect(previewSlots[0].cueIndex).toBe(0);
+    expect(previewSlots[0].lane).toBe(0);
+    expect(previewSlots[0].isSinging).toBe(false);
+    expect(previewSlots[1].cueIndex).toBe(1);
+    expect(previewSlots[1].lane).toBe(1);
+
+    // At 9.0s while Line 2 is singing on Bottom, Top has swapped to Line 3 ready ahead of time
+    const midVerseSlots = evaluateVideokeTracksAtTime(tracks, 9.0);
+    expect(midVerseSlots.map((s) => s.cueIndex).sort()).toEqual([1, 2]);
+    const singing = midVerseSlots.find((s) => s.cueIndex === 1)!;
+    expect(singing.isSinging).toBe(true);
+  });
+
+  it("builds 3-beat countdown windows before song intro and after >=4s instrumental breaks", () => {
+    const windows = buildKaraokeCountdowns(wrapped, { displayMode: "videoke-2line" });
+    expect(windows).toHaveLength(2); // Before cue 0 (5s intro) and cue 3 (6s break)
+    expect(windows[0].cueIndex).toBe(0);
+    expect(windows[0].endSec).toBeCloseTo(5.0, 2);
+    expect(windows[1].cueIndex).toBe(3);
+    expect(windows[1].endSec).toBeCloseTo(20.0, 2);
+
+    // Evaluate 3 -> 2 -> 1 countdown progression
+    expect(evaluateCountdownAtTime(windows, 2.8)?.activeDots).toBe(3);
+    expect(evaluateCountdownAtTime(windows, 3.6)?.activeDots).toBe(2);
+    expect(evaluateCountdownAtTime(windows, 4.5)?.activeDots).toBe(1);
+    expect(evaluateCountdownAtTime(windows, 5.1)).toBeNull();
+  });
+});

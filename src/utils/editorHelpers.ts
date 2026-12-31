@@ -235,6 +235,10 @@ export const STYLE_CONTINUOUS_KEYS: ReadonlySet<keyof LyricsStyleConfig> = new S
   "shadowDepth",
   "boxColor",
   "boxOpacity",
+  "karaokeHighlightColor",
+  "karaokeHighlightGradientColors",
+  "karaokeLeadInMs",
+  "karaokeCountdownColor",
 ]);
 
 export const VIZ_CONTINUOUS_KEYS: ReadonlySet<keyof VisualizerConfig> = new Set([

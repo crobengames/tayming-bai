@@ -249,11 +249,21 @@ export function computeLyricsPositionPresets(params: {
     const activeHalfPx = (activeLines * ACTIVE_LINE_HEIGHT_MULT * fontPx) / 2;
     const contextExtraPx =
       SLOT_GAP_MULT * fontPx + contextLines * INACTIVE_LINE_HEIGHT_MULT * fontPx;
+    const videokeHalfPx =
+      activeLines * ACTIVE_LINE_HEIGHT_MULT * fontPx + (SLOT_GAP_MULT * fontPx) / 2;
 
     const topExtentPx =
-      params.displayMode === "three-line" ? activeHalfPx + contextExtraPx : activeHalfPx;
+      params.displayMode === "videoke-2line"
+        ? videokeHalfPx
+        : params.displayMode === "three-line"
+          ? activeHalfPx + contextExtraPx
+          : activeHalfPx;
     const bottomExtentPx =
-      params.displayMode === "single" ? activeHalfPx : activeHalfPx + contextExtraPx;
+      params.displayMode === "videoke-2line"
+        ? videokeHalfPx
+        : params.displayMode === "single"
+          ? activeHalfPx
+          : activeHalfPx + contextExtraPx;
 
     const safeTopY = Number(
       Math.min(

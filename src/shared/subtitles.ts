@@ -1,4 +1,4 @@
-import type { LyricCue } from "./types.js";
+import type { LyricCue, LyricWordTiming } from "./types.js";
 import { round3 } from "./colorUtils.js";
 
 const SECTION_KEYWORDS =
@@ -34,8 +34,34 @@ export function stripSectionHeaders(rawText: string): string[] {
     });
 }
 
+function sanitizeWordTimings(
+  words: LyricWordTiming[] | undefined,
+  cueStartSec: number,
+  cueEndSec: number
+): LyricWordTiming[] | undefined {
+  if (!Array.isArray(words) || words.length === 0) return undefined;
+  const cleaned: LyricWordTiming[] = [];
+  for (const w of words) {
+    const text = String(w?.text ?? "").trim();
+    if (!text) continue;
+    const rawStart = Number.isFinite(w.startSec) ? w.startSec : cueStartSec;
+    const rawEnd = Number.isFinite(w.endSec) ? w.endSec : rawStart + 0.1;
+    const startSec = round3(Math.max(cueStartSec, Math.min(cueEndSec - 0.02, rawStart)));
+    const endSec = round3(Math.max(startSec + 0.02, Math.min(cueEndSec, rawEnd)));
+    cleaned.push({ text, startSec, endSec });
+  }
+  if (cleaned.length === 0) return undefined;
+  cleaned.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+  for (let i = 0; i < cleaned.length - 1; i++) {
+    if (cleaned[i].endSec > cleaned[i + 1].startSec) {
+      cleaned[i].endSec = round3(Math.max(cleaned[i].startSec + 0.02, cleaned[i + 1].startSec));
+    }
+  }
+  return cleaned;
+}
+
 /**
- * Shifts cues by global offsetMs and clamps safely to [0, maxDurationSec].
+ * Shifts cues (and optional per-word timings) by global offsetMs and clamps safely to [0, maxDurationSec].
  */
 export function applyOffset(
   cues: LyricCue[],
@@ -63,20 +89,42 @@ export function applyOffset(
         endSec = Math.max(startSec + 0.15, endSec);
       }
 
+      const nextStart = round3(startSec);
+      const nextEnd = round3(endSec);
+      const shiftedWords = cue.words
+        ? sanitizeWordTimings(
+            cue.words.map((w) => ({
+              text: w.text,
+              startSec: w.startSec + delta,
+              endSec: w.endSec + delta,
+            })),
+            nextStart,
+            nextEnd
+          )
+        : undefined;
+
       return {
         ...cue,
-        startSec: round3(startSec),
-        endSec: round3(endSec),
+        startSec: nextStart,
+        endSec: nextEnd,
+        ...(shiftedWords ? { words: shiftedWords } : {}),
       };
     })
     .filter((cue): cue is LyricCue => cue !== null);
 }
 
 /**
- * Ensures cues are sorted, non-empty, monotonic, clamped, and free of negative durations.
+ * Ensures cues (and optional per-word timings) are sorted, non-empty, monotonic, clamped,
+ * and free of negative durations.
  */
 export function sanitizeCues(
-  cues: Array<{ id?: string; startSec: number; endSec: number; text: string }>,
+  cues: Array<{
+    id?: string;
+    startSec: number;
+    endSec: number;
+    text: string;
+    words?: LyricWordTiming[];
+  }>,
   maxDurationSec?: number
 ): LyricCue[] {
   const cleaned = cues
@@ -88,11 +136,15 @@ export function sanitizeCues(
       const startSec = Number.isFinite(c.startSec) ? Math.max(0, c.startSec) : 0;
       const rawEnd = Number.isFinite(c.endSec) ? c.endSec : startSec + 2;
       const endSec = Math.max(startSec + 0.15, rawEnd);
+      const normStart = round3(startSec);
+      const normEnd = round3(endSec);
+      const words = sanitizeWordTimings(c.words, normStart, normEnd);
       return {
         id: c.id || createCueId(),
-        startSec: round3(startSec),
-        endSec: round3(endSec),
+        startSec: normStart,
+        endSec: normEnd,
         text,
+        ...(words ? { words } : {}),
       };
     })
     .filter((c) => c.text.length > 0)
@@ -109,6 +161,11 @@ export function sanitizeCues(
     if (maxDurationSec !== undefined && maxDurationSec > 0) {
       curr.startSec = round3(Math.min(curr.startSec, Math.max(0, maxDurationSec - 0.15)));
       curr.endSec = round3(Math.min(maxDurationSec, Math.max(curr.startSec + 0.15, curr.endSec)));
+    }
+    if (curr.words) {
+      const reSanitized = sanitizeWordTimings(curr.words, curr.startSec, curr.endSec);
+      if (reSanitized) curr.words = reSanitized;
+      else delete curr.words;
     }
   }
 
@@ -240,7 +297,8 @@ export function parseSrt(content: string): LyricCue[] {
 
 /**
  * Parses LRC synced lyrics content into LyricCue[].
- * Handles both standard [mm:ss.xx] and legacy colon-centisecond [mm:ss:xx] formats.
+ * Handles standard [mm:ss.xx], legacy colon-centisecond [mm:ss:xx], AND Enhanced LRC
+ * per-word timestamps `<mm:ss.xx>word <mm:ss.xx>word`.
  */
 export function parseLrc(content: string): LyricCue[] {
   const lines = content
@@ -249,20 +307,21 @@ export function parseLrc(content: string): LyricCue[] {
     .replace(/\r/g, "\n")
     .split("\n");
 
-  const entries: Array<{ startSec: number; text: string }> = [];
+  const entries: Array<{ startSec: number; rawBody: string }> = [];
   const tagRe = /\[(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]/g;
+  const wordTagRe = /<(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)>/g;
 
   for (const rawLine of lines) {
     const matches = [...rawLine.matchAll(tagRe)];
     if (matches.length === 0) continue;
 
-    const text = rawLine.replace(tagRe, "").trim();
+    const rawBody = rawLine.replace(tagRe, "").trim();
     for (const match of matches) {
       // Convert LRC [mm:ss:xx] centisecond colon to decimal point so it isn't misparsed as HH:MM:SS
       const normalizedTag = match[1].replace(/^(\d{1,3}:\d{2}):(\d{1,3})$/, "$1.$2");
       const startSec = parseTimestamp(normalizedTag);
       if (startSec !== null) {
-        entries.push({ startSec, text });
+        entries.push({ startSec, rawBody });
       }
     }
   }
@@ -272,14 +331,68 @@ export function parseLrc(content: string): LyricCue[] {
   const cues: LyricCue[] = [];
   for (let i = 0; i < entries.length; i++) {
     const curr = entries[i];
-    if (!curr.text) continue; // Empty timestamp line acts as end marker for previous line
+    if (!curr.rawBody) continue; // Empty timestamp line acts as end marker for previous line
     const next = entries[i + 1];
-    const endSec = next ? Math.max(curr.startSec + 0.3, next.startSec - 0.05) : curr.startSec + 4;
+    const defaultEndSec = next
+      ? Math.max(curr.startSec + 0.3, next.startSec - 0.05)
+      : curr.startSec + 4;
+
+    const wordMatches = [...curr.rawBody.matchAll(wordTagRe)];
+    if (wordMatches.length === 0) {
+      cues.push({
+        id: createCueId(),
+        startSec: round3(curr.startSec),
+        endSec: round3(defaultEndSec),
+        text: curr.rawBody,
+      });
+      continue;
+    }
+
+    // Parse Enhanced LRC inline `<mm:ss.xx>token` pairs
+    const parsedWords: Array<{ startSec: number; text: string }> = [];
+    for (let w = 0; w < wordMatches.length; w++) {
+      const m = wordMatches[w];
+      const tagStart = m.index ?? 0;
+      const contentStart = tagStart + m[0].length;
+      const contentEnd = w + 1 < wordMatches.length ? (wordMatches[w + 1].index ?? curr.rawBody.length) : curr.rawBody.length;
+      const normalizedWTag = m[1].replace(/^(\d{1,3}:\d{2}):(\d{1,3})$/, "$1.$2");
+      const wTime = parseTimestamp(normalizedWTag);
+      const tokenText = curr.rawBody.slice(contentStart, contentEnd).trim();
+      if (wTime !== null) {
+        parsedWords.push({ startSec: wTime, text: tokenText });
+      }
+    }
+
+    const words: LyricWordTiming[] = [];
+    for (let w = 0; w < parsedWords.length; w++) {
+      const item = parsedWords[w];
+      if (!item.text) continue; // Trailing end-timestamp marker `<mm:ss.xx>`
+      const nextItem = parsedWords[w + 1];
+      const wEnd = nextItem ? Math.max(item.startSec + 0.04, nextItem.startSec) : Math.max(item.startSec + 0.25, defaultEndSec);
+      words.push({
+        text: item.text,
+        startSec: round3(item.startSec),
+        endSec: round3(wEnd),
+      });
+    }
+
+    const plainText = curr.rawBody.replace(wordTagRe, " ").replace(/\s+/g, " ").trim();
+    if (!plainText) continue;
+
+    const lastMarker = parsedWords[parsedWords.length - 1];
+    const cueEndSec =
+      lastMarker && !lastMarker.text && lastMarker.startSec > curr.startSec + 0.1
+        ? lastMarker.startSec
+        : words.length > 0
+          ? Math.max(defaultEndSec, words[words.length - 1].endSec)
+          : defaultEndSec;
+
     cues.push({
       id: createCueId(),
       startSec: round3(curr.startSec),
-      endSec: round3(endSec),
-      text: curr.text,
+      endSec: round3(cueEndSec),
+      text: plainText,
+      ...(words.length > 0 ? { words } : {}),
     });
   }
 
@@ -302,12 +415,22 @@ export function formatSrt(cues: LyricCue[], offsetMs = 0, maxDurationSec?: numbe
 
 /**
  * Formats cues (with optional offset) as an LRC lyric string.
+ * When cues include per-word karaoke timings, outputs Enhanced LRC (`<mm:ss.xx>word`) tags.
  */
 export function formatLrc(cues: LyricCue[], offsetMs = 0, maxDurationSec?: number): string {
   const shifted = applyOffset(sanitizeCues(cues, maxDurationSec), offsetMs, maxDurationSec);
   return (
     shifted
-      .map((cue) => `[${toLrcTime(cue.startSec)}]${cue.text.replace(/\s*\n+\s*/g, " ").trim()}`)
+      .map((cue) => {
+        if (cue.words && cue.words.length > 0) {
+          const body = cue.words
+            .map((w) => `<${toLrcTime(w.startSec)}>${w.text.replace(/\s+/g, " ").trim()}`)
+            .join(" ");
+          const lastEnd = cue.words[cue.words.length - 1].endSec;
+          return `[${toLrcTime(cue.startSec)}]${body}<${toLrcTime(Math.max(cue.endSec, lastEnd))}>`;
+        }
+        return `[${toLrcTime(cue.startSec)}]${cue.text.replace(/\s*\n+\s*/g, " ").trim()}`;
+      })
       .join("\n") + (shifted.length > 0 ? "\n" : "")
   );
 }

@@ -63,7 +63,7 @@ describe("presetStore", () => {
 
   it("lists built-in presets by default and saves, loads, updates, renames, duplicates, and deletes user presets with bundled media", async () => {
     const initialList = await listPresets();
-    expect(initialList.presets.length).toBe(4);
+    expect(initialList.presets.length).toBe(5);
     expect(initialList.presets.every((p) => p.builtIn)).toBe(true);
     expect(initialList.defaultPresetId).toBeNull();
 

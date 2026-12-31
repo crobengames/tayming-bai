@@ -262,10 +262,19 @@ export function clipCuesToRange(
       const nextStart = round3(Math.max(0, cue.startSec - safeStart));
       const nextEnd = round3(Math.min(clipDuration, cue.endSec - safeStart));
       if (nextEnd - nextStart < 0.08) return null;
+      const clippedWords = cue.words
+        ? cue.words
+            .map((w) => {
+              const ws = round3(Math.max(nextStart, Math.min(nextEnd - 0.02, w.startSec - safeStart)));
+              const we = round3(Math.max(ws + 0.02, Math.min(nextEnd, w.endSec - safeStart)));
+              return { text: w.text, startSec: ws, endSec: we };
+            })
+        : undefined;
       return {
         ...cue,
         startSec: nextStart,
         endSec: nextEnd,
+        ...(clippedWords && clippedWords.length > 0 ? { words: clippedWords } : {}),
       };
     })
     .filter((cue): cue is LyricCue => cue !== null);

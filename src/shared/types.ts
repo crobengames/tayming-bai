@@ -2,8 +2,10 @@ import { clampNumber, normalizeHexColor } from "./colorUtils.js";
 
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
-export type DisplayMode = "single" | "current-next" | "three-line";
+export type DisplayMode = "single" | "current-next" | "three-line" | "videoke-2line";
 export type TransitionEffect = "fade" | "scroll" | "none";
+export type KaraokeEffectMode = "wipe" | "step";
+export type KaraokeTimingUnit = "syllable" | "word";
 export type BackgroundFit = "cover" | "contain" | "blur-fill";
 export type BackgroundOverlayMode = "none" | "dim" | "vignette";
 export type BackgroundEffect =
@@ -162,11 +164,19 @@ export interface ExportJobProgress {
   downloadUrl?: string;
 }
 
+export interface LyricWordTiming {
+  text: string;
+  startSec: number;
+  endSec: number;
+}
+
 export interface LyricCue {
   id: string;
   startSec: number;
   endSec: number;
   text: string;
+  /** Optional per-word or per-syllable timed tokens (Gemini Word Sync, Enhanced LRC, or manual edits). */
+  words?: LyricWordTiming[];
 }
 
 export interface MediaAsset {
@@ -244,6 +254,16 @@ export interface LyricsStyleConfig {
   boxColor: string;
   boxOpacity: number; // 0..1
   fadeMs: number; // kept in sync with transitionMs for backwards compatibility
+  karaokeEnabled: boolean;
+  karaokeMode: KaraokeEffectMode;
+  karaokeUnit: KaraokeTimingUnit;
+  karaokeHighlightColor: string;
+  karaokeHighlightColorMode: "solid" | "gradient";
+  karaokeHighlightGradientColors: string[];
+  karaokeHighlightGradientDirection: GradientDirection;
+  karaokeLeadInMs: number; // 0..300ms anticipation offset (0 = disabled/exact beat)
+  karaokeCountdownEnabled: boolean;
+  karaokeCountdownColor: string;
 }
 
 export interface VisualizerConfig {
@@ -640,6 +660,16 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   boxColor: "#000000",
   boxOpacity: 0.55,
   fadeMs: 280,
+  karaokeEnabled: false,
+  karaokeMode: "wipe",
+  karaokeUnit: "syllable",
+  karaokeHighlightColor: "#00b4ff",
+  karaokeHighlightColorMode: "solid",
+  karaokeHighlightGradientColors: ["#00b4ff", "#00e5ff", "#ffd400"],
+  karaokeHighlightGradientDirection: "horizontal",
+  karaokeLeadInMs: 0,
+  karaokeCountdownEnabled: false,
+  karaokeCountdownColor: "#ffd400",
 };
 
 export const DEFAULT_VISUALIZER_CONFIG: VisualizerConfig = {
@@ -771,7 +801,8 @@ export function normalizeLyricsStyleConfig(
   const displayMode: DisplayMode =
     src.displayMode === "single" ||
     src.displayMode === "current-next" ||
-    src.displayMode === "three-line"
+    src.displayMode === "three-line" ||
+    src.displayMode === "videoke-2line"
       ? src.displayMode
       : DEFAULT_LYRICS_STYLE.displayMode;
   const transitionEffect: TransitionEffect =
@@ -850,6 +881,34 @@ export function normalizeLyricsStyleConfig(
       0,
       1,
       DEFAULT_LYRICS_STYLE.boxOpacity
+    ),
+    karaokeEnabled: Boolean(src.karaokeEnabled),
+    karaokeMode: src.karaokeMode === "step" ? "step" : "wipe",
+    karaokeUnit: src.karaokeUnit === "word" ? "word" : "syllable",
+    karaokeHighlightColor: normalizeHexColor(
+      src.karaokeHighlightColor,
+      DEFAULT_LYRICS_STYLE.karaokeHighlightColor
+    ),
+    karaokeHighlightColorMode:
+      src.karaokeHighlightColorMode === "gradient" ? "gradient" : "solid",
+    karaokeHighlightGradientColors: cloneGradientColors(
+      src.karaokeHighlightGradientColors,
+      DEFAULT_LYRICS_STYLE.karaokeHighlightGradientColors
+    ),
+    karaokeHighlightGradientDirection:
+      src.karaokeHighlightGradientDirection === "vertical" ? "vertical" : "horizontal",
+    karaokeLeadInMs: Math.round(
+      clampNumber(
+        src.karaokeLeadInMs ?? DEFAULT_LYRICS_STYLE.karaokeLeadInMs,
+        0,
+        300,
+        DEFAULT_LYRICS_STYLE.karaokeLeadInMs
+      )
+    ),
+    karaokeCountdownEnabled: Boolean(src.karaokeCountdownEnabled),
+    karaokeCountdownColor: normalizeHexColor(
+      src.karaokeCountdownColor,
+      DEFAULT_LYRICS_STYLE.karaokeCountdownColor
     ),
   };
 }

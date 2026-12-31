@@ -136,6 +136,34 @@ describe("SRT & LRC round trips", () => {
     expect(parsedColon[1].startSec).toBeCloseTo(87.1, 2);
   });
 
+  it("round-trips Enhanced LRC per-word karaoke timestamps and shifts cue.words on applyOffset & clipCuesToRange", () => {
+    const cues = [
+      {
+        id: "k1",
+        startSec: 10.0,
+        endSec: 13.0,
+        text: "Ikaw gihapon bai",
+        words: [
+          { text: "Ikaw", startSec: 10.0, endSec: 11.0 },
+          { text: "gihapon", startSec: 11.0, endSec: 12.2 },
+          { text: "bai", startSec: 12.2, endSec: 13.0 },
+        ],
+      },
+    ];
+    const enhanced = formatLrc(cues, 500);
+    expect(enhanced).toContain("[00:10.50]<00:10.50>Ikaw <00:11.50>gihapon <00:12.70>bai<00:13.50>");
+
+    const parsed = parseLrc(enhanced);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].text).toBe("Ikaw gihapon bai");
+    expect(parsed[0].words).toHaveLength(3);
+    expect(parsed[0].words?.[1].startSec).toBeCloseTo(11.5, 2);
+
+    const clipped = clipCuesToRange(cues, 5.0, 20.0);
+    expect(clipped[0].words?.[0].startSec).toBeCloseTo(5.0, 2);
+    expect(clipped[0].words?.[2].endSec).toBeCloseTo(8.0, 2);
+  });
+
   it("parses flexible timestamp inputs", () => {
     expect(parseTimestamp("14.5")).toBeCloseTo(14.5, 3);
     expect(parseTimestamp("01:05.25")).toBeCloseTo(65.25, 3);

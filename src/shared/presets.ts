@@ -95,6 +95,7 @@ function mergePresetViewIntoSnapshot(
   let nextStyle: LyricsStyleConfig = {
     ...currentView.style,
     textGradientColors: [...currentView.style.textGradientColors],
+    karaokeHighlightGradientColors: [...currentView.style.karaokeHighlightGradientColors],
   };
   let nextVisualizer: VisualizerConfig = {
     ...currentView.visualizer,
@@ -115,6 +116,7 @@ function mergePresetViewIntoSnapshot(
     nextStyle = {
       ...normalized,
       textGradientColors: [...normalized.textGradientColors],
+      karaokeHighlightGradientColors: [...normalized.karaokeHighlightGradientColors],
     };
   }
 

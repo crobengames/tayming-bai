@@ -177,8 +177,8 @@ function makeCustomLoadedPreset(params?: {
 }
 
 describe("presets shared module", () => {
-  it("provides 4 valid built-in starter presets", () => {
-    expect(BUILTIN_PRESETS).toHaveLength(4);
+  it("provides 5 valid built-in starter presets including PH Videoke Classic", () => {
+    expect(BUILTIN_PRESETS).toHaveLength(5);
     for (const preset of BUILTIN_PRESETS) {
       expect(isBuiltInPresetId(preset.id)).toBe(true);
       expect(preset.builtIn).toBe(true);
@@ -196,6 +196,14 @@ describe("presets shared module", () => {
     expect(brandDefault.views["16:9"].visualizer.detailMode).toBe("detailed");
     expect(brandDefault.views["9:16"].visualizer.style).toBe("led-bars");
     expect(brandDefault.views["9:16"].visualizer.detailMode).toBe("detailed");
+    expect(brandDefault.views["16:9"].style.karaokeEnabled).toBe(false);
+
+    const phVideoke = getBuiltInPresetById("builtin:ph-videoke")!;
+    expect(phVideoke.views["16:9"].style.displayMode).toBe("videoke-2line");
+    expect(phVideoke.views["16:9"].style.karaokeEnabled).toBe(true);
+    expect(phVideoke.views["16:9"].style.karaokeMode).toBe("wipe");
+    expect(phVideoke.views["16:9"].style.karaokeUnit).toBe("syllable");
+    expect(phVideoke.views["16:9"].style.karaokeCountdownEnabled).toBe(true);
 
     expect(DEFAULT_LYRICS_STYLE.transitionEffect).toBe("scroll");
     for (const preset of BUILTIN_PRESETS) {
