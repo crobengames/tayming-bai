@@ -1,7 +1,24 @@
-import { memo, useEffect, useMemo, useRef } from "react";
-import { Download, Eye, EyeOff, Plus, Scissors, Trash2 } from "lucide-react";
-import { stripMp4Extension, type LyricCue } from "../shared/types";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Eye,
+  EyeOff,
+  Loader2,
+  Plus,
+  Scissors,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import {
+  stripMp4Extension,
+  type KaraokeTimingUnit,
+  type LyricCue,
+  type LyricWordTiming,
+} from "../shared/types";
 import { round3 } from "../shared/colorUtils";
+import { areCueWordsAligned } from "../shared/karaoke";
 import {
   applyOffset,
   createCueId,
@@ -12,6 +29,7 @@ import {
 } from "../shared/subtitles";
 import { useEditableDraft } from "../hooks/useEditableDraft";
 import { useActiveCueIndex, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
+import { CueWordTimingDrawer } from "./CueWordTimingDrawer";
 
 interface CueEditorProps {
   cues: LyricCue[];
@@ -20,9 +38,14 @@ interface CueEditorProps {
   duration: number;
   outputName: string;
   lyricsVisible: boolean;
+  karaokeUnit?: KaraokeTimingUnit;
+  hasAudio?: boolean;
+  isProcessingLyrics?: boolean;
   onToggleLyricsVisible: () => void;
   onChangeCues: (cues: LyricCue[]) => void;
   onSeek: (sec: number) => void;
+  onPlayFrom?: (sec: number) => void;
+  onAlignWords?: () => void;
 }
 
 function triggerDownload(content: string, filename: string, mime: string) {
@@ -88,10 +111,16 @@ export const CueEditor = memo(function CueEditor({
   duration,
   outputName,
   lyricsVisible,
+  karaokeUnit = "syllable",
+  hasAudio = false,
+  isProcessingLyrics = false,
   onToggleLyricsVisible,
   onChangeCues,
   onSeek,
+  onPlayFrom,
+  onAlignWords,
 }: CueEditorProps) {
+  const [expandedCueId, setExpandedCueId] = useState<string | null>(null);
   const shifted = useMemo(
     () => applyOffset(cues, offsetMs, duration > 0 ? duration : undefined),
     [cues, offsetMs, duration]
@@ -111,8 +140,33 @@ export const CueEditor = memo(function CueEditor({
 
   const updateCue = (id: string, patch: Partial<LyricCue>) => {
     const next = cues
-      .map((c) => (c.id === id ? { ...c, ...patch } : c))
+      .map((c) => {
+        if (c.id !== id) return c;
+        const merged: LyricCue = { ...c, ...patch };
+        // Clear stale word timings automatically if user edited text so words diverge
+        if (
+          patch.text !== undefined &&
+          patch.words === undefined &&
+          merged.words &&
+          !areCueWordsAligned(merged.text, merged.words)
+        ) {
+          delete merged.words;
+        }
+        return merged;
+      })
       .sort((a, b) => a.startSec - b.startSec);
+    onChangeCues(next);
+  };
+
+  const updateCueWords = (id: string, words: LyricWordTiming[] | undefined) => {
+    const next = cues.map((c) => {
+      if (c.id !== id) return c;
+      if (!words || words.length === 0) {
+        const { words: _dropped, ...rest } = c;
+        return rest;
+      }
+      return { ...c, words };
+    });
     onChangeCues(next);
   };
 
@@ -196,6 +250,22 @@ export const CueEditor = memo(function CueEditor({
             <Plus className="h-3 w-3" />
             Add
           </button>
+          {onAlignWords && cues.length > 0 && (
+            <button
+              type="button"
+              disabled={!hasAudio || isProcessingLyrics}
+              onClick={onAlignWords}
+              className="flex items-center gap-1 rounded border border-[#3771C8]/60 bg-[#3771C8]/20 px-2 py-1 text-[11px] font-medium text-sky-200 hover:bg-[#3771C8]/35 disabled:cursor-not-allowed disabled:opacity-45"
+              title="Use Gemini AI to detect exact per-word karaoke timestamps for all lines"
+            >
+              {isProcessingLyrics ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3 text-[#FF6600]" />
+              )}
+              <span>Sync Words</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={cues.length === 0}
@@ -346,6 +416,46 @@ export const CueEditor = memo(function CueEditor({
                     </button>
                   </div>
                 </div>
+
+                {/* Inline Word/Syllable Timing Drawer toggle */}
+                <div className="mt-1.5 flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedCueId((prev) => (prev === cue.id ? null : cue.id))
+                    }
+                    className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition ${
+                      areCueWordsAligned(cue.text, cue.words)
+                        ? "bg-[#3771C8]/20 text-sky-300 hover:bg-[#3771C8]/30"
+                        : "text-neutral-400 hover:bg-[#333] hover:text-neutral-200"
+                    }`}
+                    title="Edit per-word / syllable karaoke timing or Tap-to-Sync"
+                  >
+                    {expandedCueId === cue.id ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                    <span>
+                      Karaoke Timing:{" "}
+                      {areCueWordsAligned(cue.text, cue.words)
+                        ? `${cue.words?.length} custom`
+                        : "Auto"}
+                    </span>
+                  </button>
+                </div>
+
+                {expandedCueId === cue.id && (
+                  <CueWordTimingDrawer
+                    cue={cue}
+                    offsetMs={offsetMs}
+                    karaokeUnit={karaokeUnit}
+                    playbackStore={playbackStore}
+                    onUpdateWords={(words) => updateCueWords(cue.id, words)}
+                    onSeek={onSeek}
+                    onPlayFrom={onPlayFrom}
+                  />
+                )}
               </div>
             );
           })}

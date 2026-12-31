@@ -42,40 +42,48 @@ export function useLyricsJobs(params: UseLyricsJobsParams) {
     };
   }, []);
 
-  const callGeminiLyrics = useCallback(async (mode: "generate" | "align") => {
-    const p = paramsRef.current;
-    if (!p.audioAsset) return;
-    subRef.current?.close();
-    subRef.current = null;
-    setIsProcessingLyrics(true);
-    p.onError("");
-    setLyricsStatusMessage("");
-    setLyricsJob({
-      jobId: "",
-      status: "running",
-      stage: "uploading",
-      progress: 5,
-      message:
-        mode === "align"
-          ? "Starting alignment job..."
-          : "Starting transcription job...",
-      activeModel: p.model,
-    });
+  const callGeminiLyrics = useCallback(
+    async (
+      mode: "generate" | "align" | "align-words",
+      options?: { wordLevelTiming?: boolean; existingCues?: LyricCue[] }
+    ) => {
+      const p = paramsRef.current;
+      if (!p.audioAsset) return;
+      subRef.current?.close();
+      subRef.current = null;
+      setIsProcessingLyrics(true);
+      p.onError("");
+      setLyricsStatusMessage("");
+      setLyricsJob({
+        jobId: "",
+        status: "running",
+        stage: "uploading",
+        progress: 5,
+        message:
+          mode === "align-words"
+            ? "Starting word-level karaoke sync..."
+            : mode === "align"
+              ? "Starting alignment job..."
+              : "Starting transcription job...",
+        activeModel: p.model,
+      });
 
-    try {
-      const { jobId } = await startLyricsJob(
-        {
-          mode,
-          audioAssetId: p.audioAsset.id,
-          languageCode: p.languageCode,
-          customLanguage: p.customLanguage,
-          model: p.model,
-          speed: p.speed,
-          enableFallback: p.enableFallback,
-          pastedLyrics: mode === "align" ? p.pastedLyrics : undefined,
-        },
-        p.apiKey
-      );
+      try {
+        const { jobId } = await startLyricsJob(
+          {
+            mode,
+            audioAssetId: p.audioAsset.id,
+            languageCode: p.languageCode,
+            customLanguage: p.customLanguage,
+            model: p.model,
+            speed: p.speed,
+            enableFallback: p.enableFallback,
+            pastedLyrics: mode === "align" ? p.pastedLyrics : undefined,
+            existingCues: mode === "align-words" ? options?.existingCues : undefined,
+            wordLevelTiming: Boolean(options?.wordLevelTiming || mode === "align-words"),
+          },
+          p.apiKey
+        );
 
       setLyricsJob((prev) =>
         prev

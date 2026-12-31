@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import {
   LANGUAGE_OPTIONS,
   type AlignmentSpeed,
+  type LyricCue,
   type LyricJobProgress,
 } from "../../src/shared/types.js";
 import { CancelledError, generateOrAlignLyrics } from "./geminiService.js";
@@ -34,11 +35,13 @@ export function resolveSpeed(value: unknown): AlignmentSpeed {
 
 export function startLyricJob(params: {
   asset: StoredAsset;
-  mode: "generate" | "align";
+  mode: "generate" | "align" | "align-words";
   languageCode?: string;
   customLanguage?: string;
   model?: string;
   pastedLyrics?: string;
+  existingCues?: LyricCue[];
+  wordLevelTiming?: boolean;
   speed?: unknown;
   enableFallback?: boolean;
   apiKey?: string;
@@ -78,6 +81,8 @@ export function startLyricJob(params: {
     apiKey: params.apiKey,
     model: params.model,
     pastedLyrics: params.mode === "align" ? String(params.pastedLyrics ?? "") : undefined,
+    existingCues: params.mode === "align-words" ? params.existingCues : undefined,
+    wordLevelTiming: Boolean(params.wordLevelTiming || params.mode === "align-words"),
     speed: resolveSpeed(params.speed),
     enableFallback: params.enableFallback !== false,
     signal: controller.signal,

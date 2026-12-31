@@ -1,4 +1,4 @@
-import type { AlignmentSpeed, LyricJobProgress } from "../shared/types";
+import type { AlignmentSpeed, LyricCue, LyricJobProgress } from "../shared/types";
 import { isStaticWebMode } from "../runtime/environment";
 import {
   cancelBrowserLyricsJob,
@@ -8,7 +8,7 @@ import {
 import { apiJson, openSseStream, type SseSubscription } from "./client";
 
 export interface StartLyricsJobPayload {
-  mode: "generate" | "align";
+  mode: "generate" | "align" | "align-words";
   audioAssetId: string;
   languageCode: string;
   customLanguage: string;
@@ -16,6 +16,8 @@ export interface StartLyricsJobPayload {
   speed: AlignmentSpeed;
   enableFallback: boolean;
   pastedLyrics?: string;
+  existingCues?: LyricCue[];
+  wordLevelTiming?: boolean;
 }
 
 export function startLyricsJob(

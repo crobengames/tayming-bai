@@ -5,6 +5,7 @@ import {
   type AlignmentSpeed,
   type LyricCue,
   type LyricJobStage,
+  type LyricWordTiming,
 } from "../../src/shared/types.js";
 import { sanitizeCues, stripSectionHeaders } from "../../src/shared/subtitles.js";
 import type { StoredAsset } from "./mediaStore.js";
@@ -40,6 +41,49 @@ const CUES_JSON_SCHEMA = {
   required: ["cues"],
 };
 
+const CUES_WITH_WORDS_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    cues: {
+      type: "array",
+      description:
+        "Ordered list of timed lyric lines with per-word timestamps using compact keys {t, s, e}.",
+      items: {
+        type: "object",
+        properties: {
+          startSec: {
+            type: "number",
+            description: "Exact start time in seconds when the singer begins this line.",
+          },
+          endSec: {
+            type: "number",
+            description: "Exact end time in seconds when the singer finishes this line.",
+          },
+          text: {
+            type: "string",
+            description: "The full lyric line text.",
+          },
+          words: {
+            type: "array",
+            description: "Ordered word timestamps for every word in this line.",
+            items: {
+              type: "object",
+              properties: {
+                t: { type: "string", description: "Exact word text." },
+                s: { type: "number", description: "Word start time in seconds." },
+                e: { type: "number", description: "Word end time in seconds." },
+              },
+              required: ["t", "s", "e"],
+            },
+          },
+        },
+        required: ["startSec", "endSec", "text", "words"],
+      },
+    },
+  },
+  required: ["cues"],
+};
+
 export class CancelledError extends Error {
   constructor(message = "Lyric timing was cancelled.") {
     super(message);
@@ -66,6 +110,8 @@ export interface GeminiLyricRequest {
   apiKey?: string;
   model?: string;
   pastedLyrics?: string;
+  existingCues?: LyricCue[];
+  wordLevelTiming?: boolean;
   speed?: AlignmentSpeed;
   enableFallback?: boolean;
   signal?: AbortSignal;
@@ -110,7 +156,13 @@ export function resolveThinkingLevel(
   return isFlashLite ? "minimal" : "low";
 }
 
-export function resolveAttemptTimeoutMs(speed: AlignmentSpeed = "fast"): number {
+export function resolveAttemptTimeoutMs(
+  speed: AlignmentSpeed = "fast",
+  wordLevelTiming = false
+): number {
+  if (wordLevelTiming) {
+    return speed === "accurate" ? 150_000 : 90_000;
+  }
   return speed === "accurate" ? 120_000 : 60_000;
 }
 
@@ -201,7 +253,7 @@ async function waitForFileActive(
   throw new Error("Timed out waiting for Gemini Files API to process the audio file.");
 }
 
-function parseCuesFromJsonText(text: string, durationSec?: number): LyricCue[] {
+export function parseCuesFromJsonText(text: string, durationSec?: number): LyricCue[] {
   const trimmed = text.trim();
   const jsonText = trimmed
     .replace(/^```(?:json)?\s*/i, "")
@@ -221,7 +273,25 @@ function parseCuesFromJsonText(text: string, durationSec?: number): LyricCue[] {
       const startSec = Number(obj?.startSec ?? obj?.start ?? 0);
       const endSec = Number(obj?.endSec ?? obj?.end ?? startSec + 2);
       const lineText = String(obj?.text ?? obj?.line ?? "").trim();
-      return { startSec, endSec, text: lineText };
+
+      let words: LyricWordTiming[] | undefined;
+      if (Array.isArray(obj?.words) && obj.words.length > 0) {
+        const parsedWords: LyricWordTiming[] = [];
+        for (const rw of obj.words) {
+          const wObj = rw as Record<string, unknown>;
+          const wText = String(wObj?.t ?? wObj?.text ?? "").trim();
+          const wStart = Number(wObj?.s ?? wObj?.startSec ?? wObj?.start);
+          const wEnd = Number(wObj?.e ?? wObj?.endSec ?? wObj?.end);
+          if (wText && Number.isFinite(wStart) && Number.isFinite(wEnd)) {
+            parsedWords.push({ text: wText, startSec: wStart, endSec: wEnd });
+          }
+        }
+        if (parsedWords.length > 0) {
+          words = parsedWords;
+        }
+      }
+
+      return { startSec, endSec, text: lineText, ...(words ? { words } : {}) };
     })
     .filter((c) => c.text.length > 0 && Number.isFinite(c.startSec) && Number.isFinite(c.endSec));
 
@@ -241,9 +311,14 @@ interface WordLike {
   endSec: number;
 }
 
-function groupWordsIntoCues(words: WordLike[], maxDurationSec?: number): LyricCue[] {
+export function groupWordsIntoCues(words: WordLike[], maxDurationSec?: number): LyricCue[] {
   if (words.length === 0) return [];
-  const cues: Array<{ startSec: number; endSec: number; text: string }> = [];
+  const cues: Array<{
+    startSec: number;
+    endSec: number;
+    text: string;
+    words?: LyricWordTiming[];
+  }> = [];
   let current: WordLike[] = [];
 
   const flush = () => {
@@ -258,6 +333,11 @@ function groupWordsIntoCues(words: WordLike[], maxDurationSec?: number): LyricCu
         startSec: current[0].startSec,
         endSec: Math.max(current[0].startSec + 0.3, current[current.length - 1].endSec),
         text,
+        words: current.map((w) => ({
+          text: w.text,
+          startSec: w.startSec,
+          endSec: Math.max(w.startSec + 0.03, w.endSec),
+        })),
       });
     }
     current = [];
@@ -386,9 +466,18 @@ function buildLyricPrompt(params: {
   languageLabel: string;
   durationSec?: number;
   pastedLyrics?: string;
+  existingCues?: LyricCue[];
   isAlignMode: boolean;
+  wordLevelTiming: boolean;
 }): { prompt: string; rawLineCount?: number } {
-  const { languageLabel, durationSec, pastedLyrics, isAlignMode } = params;
+  const {
+    languageLabel,
+    durationSec,
+    pastedLyrics,
+    existingCues,
+    isAlignMode,
+    wordLevelTiming,
+  } = params;
 
   const durationNote = durationSec
     ? `Total audio duration is EXACTLY ${durationSec.toFixed(2)} seconds (${Math.floor(durationSec / 60)}m ${(durationSec % 60).toFixed(1)}s). Every timestamp must be between 0 and ${durationSec.toFixed(2)}.`
@@ -398,6 +487,45 @@ function buildLyricPrompt(params: {
     languageLabel && languageLabel !== "Auto-detect"
       ? `The primary language of the audio is ${languageLabel}.`
       : "Detect the language(s) spoken or sung automatically.";
+
+  const wordRules = wordLevelTiming
+    ? [
+        '- For EVERY cue, also populate "words": [{ "t": string, "s": number, "e": number }] with exact per-word start (`s`) and end (`e`) seconds matching when each word is sung.',
+        "- Keep every word inside [startSec, endSec], strictly monotonic (s < e), matching the exact wording of `text`.",
+      ]
+    : [];
+
+  const schemaNote = wordLevelTiming
+    ? '- Return valid JSON matching the required schema: { "cues": [{ "startSec": number, "endSec": number, "text": string, "words": [{ "t": string, "s": number, "e": number }] }] }.'
+    : '- Return valid JSON matching the required schema: { "cues": [{ "startSec": number, "endSec": number, "text": string }] }.';
+
+  if (existingCues && existingCues.length > 0) {
+    const numbered = existingCues
+      .map(
+        (c, i) =>
+          `${i + 1}. [${c.startSec.toFixed(2)}s -> ${c.endSec.toFixed(2)}s] ${c.text.replace(/\s*\n+\s*/g, " ")}`
+      )
+      .join("\n");
+    return {
+      rawLineCount: existingCues.length,
+      prompt: [
+        "You are an expert karaoke word-level audio-to-lyric forced aligner.",
+        langInstruction,
+        durationNote,
+        "",
+        "Task: Listen carefully to the entire audio track and produce accurate per-word karaoke timestamps for EVERY line below, using the existing line time windows as a guide (and refining line startSec/endSec slightly if needed to match the true vocal rhythm).",
+        "",
+        "Critical rules:",
+        "- Preserve the exact wording, spelling, and line order of all provided lines (do NOT rewrite or translate).",
+        "- For EVERY line, return every word in order in `words: [{ t, s, e }]` with decimal seconds reflecting true sung rhythm (held notes get longer duration, quick pickups get shorter duration).",
+        "- Strictly monotonic timestamps with startSec <= first word s and last word e <= endSec.",
+        schemaNote,
+        "",
+        `Lines to word-sync (${existingCues.length} total):`,
+        numbered,
+      ].join("\n"),
+    };
+  }
 
   if (isAlignMode && pastedLyrics) {
     const lines = stripSectionHeaders(pastedLyrics);
@@ -421,7 +549,8 @@ function buildLyricPrompt(params: {
         "- Output all lines in exact order, accounting for instrumental intros, pauses, choruses, bridges, and outros.",
         "- Do NOT start line 1 at 0.0 unless singing/speaking genuinely starts at 0.0. Detect the true vocal entry time.",
         "- Return decimal seconds (e.g. 14.35, 18.90), strictly monotonic with startSec < endSec.",
-        '- Return valid JSON matching the required schema: { "cues": [{ "startSec": number, "endSec": number, "text": string }] }.',
+        ...wordRules,
+        schemaNote,
         "",
         `Lines to align (${lines.length} total):`,
         numberedLines,
@@ -443,7 +572,8 @@ function buildLyricPrompt(params: {
       "- Detect the true vocal entry time for each line; do not invent lyrics during instrumental sections.",
       "- Keep each line concise (roughly 3–12 words) so it displays cleanly as a video subtitle.",
       "- Use decimal seconds (e.g. 12.40, 16.85), strictly monotonic with startSec < endSec.",
-      '- Return valid JSON matching the required schema: { "cues": [{ "startSec": number, "endSec": number, "text": string }] }.',
+      ...wordRules,
+      schemaNote,
     ].join("\n"),
   };
 }
@@ -452,6 +582,7 @@ async function streamInteractionAttempt(params: {
   ai: GoogleGenAI;
   model: string;
   prompt: string;
+  wordLevelTiming: boolean;
   uploadedUri: string;
   mimeType: string;
   speed: AlignmentSpeed;
@@ -468,6 +599,7 @@ async function streamInteractionAttempt(params: {
     ai,
     model,
     prompt,
+    wordLevelTiming,
     uploadedUri,
     mimeType,
     speed,
@@ -499,7 +631,7 @@ async function streamInteractionAttempt(params: {
       response_format: {
         type: "text",
         mime_type: "application/json",
-        schema: CUES_JSON_SCHEMA,
+        schema: wordLevelTiming ? CUES_WITH_WORDS_JSON_SCHEMA : CUES_JSON_SCHEMA,
       },
       stream: true,
     },
@@ -565,16 +697,21 @@ export async function generateOrAlignLyrics(req: GeminiLyricRequest): Promise<Ge
   const apiKey = resolveApiKey(req.apiKey);
   const speed: AlignmentSpeed = req.speed || "fast";
   const enableFallback = req.enableFallback !== false;
-  const isAlignMode = Boolean(req.pastedLyrics && req.pastedLyrics.trim().length > 0);
+  const hasExistingCues = Boolean(req.existingCues && req.existingCues.length > 0);
+  const isAlignMode =
+    hasExistingCues || Boolean(req.pastedLyrics && req.pastedLyrics.trim().length > 0);
+  const wordLevelTiming = Boolean(req.wordLevelTiming || hasExistingCues);
   const durationSec = req.asset.durationSec;
 
   const modelChain = buildModelFallbackChain(req.model, enableFallback, isAlignMode);
-  const timeoutMs = resolveAttemptTimeoutMs(speed);
+  const timeoutMs = resolveAttemptTimeoutMs(speed, wordLevelTiming);
   const { prompt, rawLineCount } = buildLyricPrompt({
     languageLabel: req.languageLabel,
     durationSec,
     pastedLyrics: req.pastedLyrics,
+    existingCues: req.existingCues,
     isAlignMode,
+    wordLevelTiming,
   });
 
   checkCancelled(req.signal);
@@ -661,6 +798,7 @@ export async function generateOrAlignLyrics(req: GeminiLyricRequest): Promise<Ge
                 ai,
                 model: currentModel,
                 prompt,
+                wordLevelTiming,
                 uploadedUri: uploaded.uri,
                 mimeType: effectiveMime,
                 speed,
