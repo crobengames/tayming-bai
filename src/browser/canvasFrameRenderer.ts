@@ -63,6 +63,7 @@ import {
   type TitleCardLayoutMetrics,
 } from "../shared/titleCard";
 import { sampleParticleAudioEnergy } from "../shared/particleEngine";
+import { getParticleExportRenderSize } from "../shared/particleRenderer";
 import {
   createVisualizerFrame,
   sampleVisualizerFrameAtTime,
@@ -175,14 +176,15 @@ export function createCanvasFrameRenderer(params: {
     hasBgImageVisible;
   let heatWarpScratch: HeatWarpScratch | null = null;
 
-  // 1b. Pre-allocate offscreen particle canvas + pooled RGBA surface when enabled
+  // 1b. Pre-allocate offscreen particle canvas + pooled RGBA surface at optimal render scale
+  const particleSize = getParticleExportRenderSize(width, height, normalizedParticles.effect);
   let particleCanvas: HTMLCanvasElement | null = null;
   let particleCtx: CanvasRenderingContext2D | null = null;
   let particleSurface: ParticleCanvasSurface | null = null;
   if (normalizedParticles.enabled) {
     particleCanvas = document.createElement("canvas");
-    particleCanvas.width = width;
-    particleCanvas.height = height;
+    particleCanvas.width = particleSize.renderW;
+    particleCanvas.height = particleSize.renderH;
     particleCtx = particleCanvas.getContext("2d");
   }
 
@@ -320,7 +322,12 @@ export function createCanvasFrameRenderer(params: {
       });
       audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceTimeSec, audioGain);
     }
-    particleSurface = ensureParticleCanvasSurface(particleCtx, particleSurface, width, height);
+    particleSurface = ensureParticleCanvasSurface(
+      particleCtx,
+      particleSurface,
+      particleSize.renderW,
+      particleSize.renderH
+    );
     drawParticlesToCanvas({
       ctx: particleCtx,
       surface: particleSurface,
@@ -328,7 +335,15 @@ export function createCanvasFrameRenderer(params: {
       timeSec: sourceTimeSec,
       audioEnergy,
     });
-    ctx.drawImage(particleCanvas, 0, 0);
+    if (particleSize.isScaled) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(particleCanvas, 0, 0, width, height);
+      ctx.restore();
+    } else {
+      ctx.drawImage(particleCanvas, 0, 0);
+    }
   };
 
   const drawLogoLayer = () => {

@@ -9,7 +9,8 @@ export type ParticleEffectType =
   | "leaves"
   | "bokeh"
   | "confetti"
-  | "starfield";
+  | "starfield"
+  | "bubbles";
 
 export type ParticleColorMode = "preset" | "solid" | "dual";
 
@@ -120,8 +121,14 @@ export const PARTICLE_EFFECT_OPTIONS: ReadonlyArray<{
   {
     id: "starfield",
     label: "Starfield",
-    shortLabel: "Stars",
+    shortLabel: "Starfield",
     description: "Twinkling cosmic stars with sparkle glints and shooting streaks",
+  },
+  {
+    id: "bubbles",
+    label: "Bubbles",
+    shortLabel: "Bubbles",
+    description: "Rising translucent soap bubbles with glossy highlights and iridescent rims",
   },
 ] as const;
 
@@ -135,6 +142,7 @@ export const PARTICLE_PRESET_PALETTES: Record<ParticleEffectType, readonly strin
   bokeh: ["#ffe4b5", "#b8dcff", "#ffd1dc", "#fff5d6", "#c8f0e8"],
   confetti: ["#ff4d6d", "#ffb703", "#00b4d8", "#06d6a0", "#9b5de5", "#ff6600", "#ffd166"],
   starfield: ["#ffffff", "#cfe4ff", "#fff1cc", "#b8d4ff", "#ffd9b3"],
+  bubbles: ["#a8e6ff", "#d8b4fe", "#99f6e4", "#fbcfe8", "#bae6fd"],
 };
 
 export interface ParticleEffectDefaults {
@@ -258,6 +266,18 @@ export const PARTICLE_PRESET_DEFAULTS: Record<ParticleEffectType, ParticleEffect
     opacity: 0.88,
     color: "#ffffff",
     secondaryColor: "#b8d4ff",
+  },
+  bubbles: {
+    count: 55,
+    speed: 0.75,
+    size: 1.15,
+    sizeVariance: 0.65,
+    wind: 0.06,
+    turbulence: 0.55,
+    randomness: 0.6,
+    opacity: 0.78,
+    color: "#a8e6ff",
+    secondaryColor: "#f0abfc",
   },
 };
 

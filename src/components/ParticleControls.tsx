@@ -140,25 +140,25 @@ export function ParticleControls({
 
       {!particles.enabled ? (
         <p className="mt-1.5 text-[11px] leading-snug text-neutral-500">
-          Add seeded midground particles (fireflies, embers, rain, snow, super heat, falling leaves &amp; more).
+          Add seeded midground particles (fireflies, embers, rain, snow, super heat, falling leaves, bubbles &amp; more).
         </p>
       ) : (
         <div className="mt-2.5 space-y-2.5">
-          {/* Effect Preset Grid (3x3) */}
-          <div className="grid grid-cols-3 gap-1">
+          {/* Effect Preset Grid (2x5) */}
+          <div className="grid grid-cols-2 gap-1">
             {PARTICLE_EFFECT_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => onSelectEffect(opt.id)}
                 title={opt.description}
-                className={`truncate rounded border px-1.5 py-1 text-[11px] font-medium transition ${
+                className={`truncate rounded border px-2 py-1 text-[11px] font-medium transition ${
                   particles.effect === opt.id
                     ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
                     : "border-[#434343] bg-[#1c1c1c] text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
                 }`}
               >
-                {opt.shortLabel}
+                {opt.label}
               </button>
             ))}
           </div>

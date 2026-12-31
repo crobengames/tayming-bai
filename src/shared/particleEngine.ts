@@ -86,7 +86,8 @@ export type ParticleShapeKind =
   | "leaf"
   | "confetti"
   | "star-glint"
-  | "heat-wisp";
+  | "heat-wisp"
+  | "bubble";
 
 export interface EvaluatedParticle {
   /** Normalized X coordinate (0..1 is visible stage, margin allowed outside). */
@@ -139,6 +140,8 @@ function effectSalt(effect: ParticleEffectType): number {
       return 809;
     case "starfield":
       return 907;
+    case "bubbles":
+      return 1009;
   }
 }
 
@@ -564,6 +567,30 @@ export function evaluateParticlesFrame(
           shape = isGlint ? "star-glint" : "glow-orb";
           additive = true;
         }
+        break;
+      }
+
+      case "bubbles": {
+        const riseSpeed = (0.042 + d.depth * 0.075) * speedFactor;
+        const wobbleFreq = (0.75 + d.freqA * 0.85) * Math.max(0.4, speedMult);
+        const wobbleX =
+          Math.sin(safeTime * wobbleFreq + d.phaseA) * (0.015 + turb * 0.055) * (0.5 + d.depth * 0.5) +
+          Math.cos(safeTime * wobbleFreq * 0.5 + d.phaseB) * (0.006 + turb * 0.018);
+        const driftX = wind * 0.16 * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + wobbleX + driftX, -0.1, 1.1);
+        y = wrapRange(d.y0 - riseSpeed * safeTime, -0.12, 1.12);
+
+        // Gentle buoyant fade-in near bottom and pop/fade near top
+        const life = clamp01((1.12 - y) / 1.24);
+        const env = Math.min(1, life * 6.0) * Math.min(1, (1 - life) * 7.0);
+        // Subtle organic bubble wobble angle for specular shimmer
+        angle = d.phaseB + Math.sin(safeTime * (1.2 + d.freqB) + d.phaseA) * 0.25;
+        radiusRefPx = (10 + d.depth * 24) * sizeFactor * (1 + safeEnergy * 0.22);
+        lengthRefPx = radiusRefPx;
+        softness = 0.22;
+        alpha = clamp01((0.42 + d.depth * 0.48) * env * energyAlphaBoost * layerOpacity);
+        shape = "bubble";
+        additive = false;
         break;
       }
     }
