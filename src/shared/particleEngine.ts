@@ -87,7 +87,8 @@ export type ParticleShapeKind =
   | "confetti"
   | "star-glint"
   | "heat-wisp"
-  | "bubble";
+  | "bubble"
+  | "fog-cloud";
 
 export interface EvaluatedParticle {
   /** Normalized X coordinate (0..1 is visible stage, margin allowed outside). */
@@ -142,6 +143,10 @@ function effectSalt(effect: ParticleEffectType): number {
       return 907;
     case "bubbles":
       return 1009;
+    case "dust":
+      return 1103;
+    case "fog":
+      return 1213;
   }
 }
 
@@ -590,6 +595,60 @@ export function evaluateParticlesFrame(
         softness = 0.22;
         alpha = clamp01((0.42 + d.depth * 0.48) * env * energyAlphaBoost * layerOpacity);
         shape = "bubble";
+        additive = false;
+        break;
+      }
+
+      case "dust": {
+        // Weightless lazy floating dust motes swirling in gentle air currents
+        const eddyX =
+          Math.sin(t * 0.32 * speedFactor * d.freqA + d.phaseA) * (0.025 + turb * 0.085) +
+          Math.cos(t * 0.19 * speedFactor * d.freqB + d.phaseB) * (0.012 + turb * 0.04);
+        const eddyY =
+          Math.cos(t * 0.28 * speedFactor * d.freqB + d.phaseB) * (0.02 + turb * 0.07) +
+          Math.sin(t * 0.15 * speedFactor * d.freqA + d.phaseA) * (0.01 + turb * 0.03);
+        const driftX = (wind * 0.1 + (d.variant - 0.5) * 0.02 * randSpread) * speedFactor * d.depth * safeTime;
+        const driftY = ((d.aspect - 1.0) * 0.018) * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + eddyX + driftX, -0.05, 1.05);
+        y = wrapRange(d.y0 + eddyY + driftY, -0.05, 1.05);
+
+        // Subtle sunlight beam glint as specks rotate in air
+        const glint =
+          0.22 +
+          0.78 *
+            Math.pow(
+              0.5 + 0.5 * Math.sin(t * (0.7 + d.freqB * 1.1) * Math.max(0.35, speedMult) + d.phaseB),
+              2.2
+            );
+        radiusRefPx = (1.3 + d.depth * 3.1) * sizeFactor * energySizeBoost;
+        lengthRefPx = radiusRefPx;
+        softness = d.depth > 0.72 ? 0.75 : 0.45;
+        alpha = clamp01((0.24 + d.depth * 0.52) * glint * energyAlphaBoost * layerOpacity);
+        shape = "glow-orb";
+        additive = true;
+        break;
+      }
+
+      case "fog": {
+        // Layered drifting atmospheric fog banks & rolling mist clouds
+        const dirWind = Math.abs(wind) > 0.02 ? wind : 0.15;
+        const driftX = dirWind * (0.055 + d.depth * 0.09) * speedFactor * safeTime;
+        const rollY =
+          Math.sin(t * 0.22 * speedFactor * d.freqA + d.phaseA) * (0.015 + turb * 0.055) * d.depth;
+        x = wrapRange(d.x0 + driftX, -0.35, 1.35);
+        // Bias fog gently toward the lower & mid portions of the frame while still allowing upper haze
+        const baseY = 0.22 + d.y0 * 0.86;
+        y = wrapRange(baseY + rollY, -0.15, 1.18);
+
+        const breathe =
+          0.72 + 0.28 * Math.sin(t * (0.35 + d.freqB * 0.4) * Math.max(0.3, speedMult) + d.phaseB);
+        // Wide horizontal wispy cloud puffs
+        radiusRefPx = (78 + d.depth * 115) * sizeFactor * (1 + safeEnergy * 0.18);
+        lengthRefPx = radiusRefPx * (1.75 + d.aspect * 0.65);
+        angle = Math.sin(t * 0.15 * d.freqA + d.phaseA) * 0.14 * (0.4 + turb);
+        softness = 0.96;
+        alpha = clamp01((0.12 + (1 - d.depth * 0.3) * 0.16) * breathe * energyAlphaBoost * layerOpacity);
+        shape = "fog-cloud";
         additive = false;
         break;
       }

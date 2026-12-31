@@ -10,7 +10,9 @@ export type ParticleEffectType =
   | "bokeh"
   | "confetti"
   | "starfield"
-  | "bubbles";
+  | "bubbles"
+  | "dust"
+  | "fog";
 
 export type ParticleColorMode = "preset" | "solid" | "dual";
 
@@ -108,9 +110,9 @@ export const PARTICLE_EFFECT_OPTIONS: ReadonlyArray<{
   },
   {
     id: "bokeh",
-    label: "Dust / Bokeh",
+    label: "Bokeh",
     shortLabel: "Bokeh",
-    description: "Dreamy out-of-focus luminous orbs and floating dust motes",
+    description: "Dreamy out-of-focus luminous lens orbs",
   },
   {
     id: "confetti",
@@ -130,6 +132,18 @@ export const PARTICLE_EFFECT_OPTIONS: ReadonlyArray<{
     shortLabel: "Bubbles",
     description: "Rising translucent soap bubbles with glossy highlights and iridescent rims",
   },
+  {
+    id: "dust",
+    label: "Dust",
+    shortLabel: "Dust",
+    description: "Weightless sunlit dust motes lazily drifting and glinting in air currents",
+  },
+  {
+    id: "fog",
+    label: "Fog",
+    shortLabel: "Fog",
+    description: "Soft billowing layers of drifting atmospheric fog and mist",
+  },
 ] as const;
 
 export const PARTICLE_PRESET_PALETTES: Record<ParticleEffectType, readonly string[]> = {
@@ -143,6 +157,8 @@ export const PARTICLE_PRESET_PALETTES: Record<ParticleEffectType, readonly strin
   confetti: ["#ff4d6d", "#ffb703", "#00b4d8", "#06d6a0", "#9b5de5", "#ff6600", "#ffd166"],
   starfield: ["#ffffff", "#cfe4ff", "#fff1cc", "#b8d4ff", "#ffd9b3"],
   bubbles: ["#a8e6ff", "#d8b4fe", "#99f6e4", "#fbcfe8", "#bae6fd"],
+  dust: ["#fff6e0", "#f5e6c8", "#e6d5b8", "#ffffff", "#dcd4c6"],
+  fog: ["#dce6f2", "#c8d6e5", "#e8eef5", "#b8c7d9", "#f0f4f8"],
 };
 
 export interface ParticleEffectDefaults {
@@ -278,6 +294,30 @@ export const PARTICLE_PRESET_DEFAULTS: Record<ParticleEffectType, ParticleEffect
     opacity: 0.78,
     color: "#a8e6ff",
     secondaryColor: "#f0abfc",
+  },
+  dust: {
+    count: 150,
+    speed: 0.45,
+    size: 0.85,
+    sizeVariance: 0.7,
+    wind: 0.06,
+    turbulence: 0.6,
+    randomness: 0.75,
+    opacity: 0.72,
+    color: "#fff6e0",
+    secondaryColor: "#dcd4c6",
+  },
+  fog: {
+    count: 32,
+    speed: 0.5,
+    size: 1.4,
+    sizeVariance: 0.6,
+    wind: 0.22,
+    turbulence: 0.35,
+    randomness: 0.55,
+    opacity: 0.58,
+    color: "#dce6f2",
+    secondaryColor: "#b8c7d9",
   },
 };
 

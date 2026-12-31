@@ -145,6 +145,16 @@ describe("particleRenderer", () => {
       renderH: 360,
       isScaled: true,
     });
+    expect(getParticleExportRenderSize(1920, 1080, "fog")).toEqual({
+      renderW: 960,
+      renderH: 540,
+      isScaled: true,
+    });
+    expect(getParticleExportRenderSize(1920, 1080, "dust")).toEqual({
+      renderW: 1920,
+      renderH: 1080,
+      isScaled: false,
+    });
     expect(getParticleExportRenderSize(1920, 1080, "bubbles")).toEqual({
       renderW: 1920,
       renderH: 1080,

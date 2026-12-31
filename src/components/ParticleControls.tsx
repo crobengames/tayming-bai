@@ -140,11 +140,11 @@ export function ParticleControls({
 
       {!particles.enabled ? (
         <p className="mt-1.5 text-[11px] leading-snug text-neutral-500">
-          Add seeded midground particles (fireflies, embers, rain, snow, super heat, falling leaves, bubbles &amp; more).
+          Add seeded midground particles (fireflies, embers, rain, snow, super heat, leaves, bubbles, dust, fog &amp; more).
         </p>
       ) : (
         <div className="mt-2.5 space-y-2.5">
-          {/* Effect Preset Grid (2x5) */}
+          {/* Effect Preset Grid (2x6) */}
           <div className="grid grid-cols-2 gap-1">
             {PARTICLE_EFFECT_OPTIONS.map((opt) => (
               <button

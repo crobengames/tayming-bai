@@ -91,6 +91,7 @@ const SOFT_GLOW_EFFECTS = new Set<ParticleEffectType>([
   "super-heat",
   "bokeh",
   "snow",
+  "fog",
 ]);
 
 /**
@@ -365,6 +366,56 @@ function drawBubbleOrb(
       const pb = Math.min(255, Math.max(0, b - irid * 42 * rim + (255 - b) * whiteMix));
 
       blendPixel(rgba, rowOff + x * 4, pr, pg, pb, sa, false);
+    }
+  }
+}
+
+/**
+ * Draws a soft horizontal billowing fog/mist cloud puff using translucent source-over
+ * compositing and the precomputed `SOFT_GLOW_LUT` (ultra-smooth veil with zero harsh blowout).
+ */
+function drawFogCloud(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  length: number,
+  angle: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const rx = Math.max(10, Math.min(260, length * 0.5));
+  const ry = Math.max(8, Math.min(180, radius * 0.5));
+  const bound = Math.max(rx, ry) + 2;
+  const x0 = Math.max(0, Math.floor(cx - bound));
+  const x1 = Math.min(w - 1, Math.ceil(cx + bound));
+  const y0 = Math.max(0, Math.floor(cy - bound));
+  const y1 = Math.min(h - 1, Math.ceil(cy + bound));
+  if (x1 < x0 || y1 < y0) return;
+
+  const cosA = Math.cos(-angle);
+  const sinA = Math.sin(-angle);
+  const invRx = 1 / rx;
+  const invRy = 1 / ry;
+
+  for (let y = y0; y <= y1; y++) {
+    const py = y + 0.5 - cy;
+    const rowOff = y * w * 4;
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5 - cx;
+      const lx = (px * cosA - py * sinA) * invRx;
+      const ly = (px * sinA + py * cosA) * invRy;
+      const d2 = lx * lx + ly * ly;
+      if (d2 >= 1) continue;
+      // Subtle wispy billow modulation so clouds feel organic rather than uniform ovals
+      const billow = 0.86 + 0.14 * Math.sin(lx * 3.2 + ly * 2.1);
+      const sa = alpha * SOFT_GLOW_LUT[(d2 * LUT_MAX_IDX) | 0] * billow;
+      if (sa <= 0.002) continue;
+      blendPixel(rgba, rowOff + x * 4, r, g, b, sa, false);
     }
   }
 }
@@ -709,6 +760,9 @@ export function renderParticlesToRgba(
         break;
       case "bubble":
         drawBubbleOrb(rgba, safeW, safeH, cx, cy, rad, p.angle, p.r, p.g, p.b, p.alpha);
+        break;
+      case "fog-cloud":
+        drawFogCloud(rgba, safeW, safeH, cx, cy, rad, len, p.angle, p.r, p.g, p.b, p.alpha);
         break;
       case "heat-wisp":
         drawHeatWisp(rgba, safeW, safeH, cx, cy, rad, len, p.angle, p.r, p.g, p.b, p.alpha);
