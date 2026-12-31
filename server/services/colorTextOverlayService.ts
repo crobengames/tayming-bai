@@ -17,6 +17,7 @@ import type {
   ColorEmojiCardSprites,
   ColorEmojiLyricsSprites,
   RenderedTextSprite,
+  SpriteLineRect,
 } from "../../src/shared/colorEmojiSprites.js";
 import { clipCuesToRange } from "../../src/shared/exportTiming.js";
 import {
@@ -31,6 +32,12 @@ import {
   evaluateScrollTracksAtTime,
   INACTIVE_SCALE,
 } from "../../src/shared/lyricTimeline.js";
+import {
+  buildKaraokeLinesForCue,
+  buildVideokeTwoLineTracks,
+  evaluateKaraokeCueAtTime,
+  evaluateVideokeTracksAtTime,
+} from "../../src/shared/karaoke.js";
 import { applyOffset, findActiveCueIndex, sanitizeCues } from "../../src/shared/subtitles.js";
 import {
   computeTitleCardLayout,
@@ -47,6 +54,7 @@ export interface DecodedRgbaSprite {
   anchorOffsetX: number;
   anchorOffsetY: number;
   data: Uint8Array;
+  lineRects?: SpriteLineRect[];
 }
 
 export interface RenderedColorOverlayMovie {
@@ -200,6 +208,7 @@ function decodeSprite(sprite: RenderedTextSprite | undefined): DecodedRgbaSprite
     anchorOffsetX: sprite.anchorOffsetX,
     anchorOffsetY: sprite.anchorOffsetY,
     data: decoded.data,
+    lineRects: sprite.lineRects,
   };
 }
 
@@ -218,9 +227,21 @@ export function blitRgbaSprite(params: {
   centerY: number;
   scale: number;
   opacity: number;
+  srcClipRect?: { x: number; y: number; width: number; height: number };
 }): void {
-  const { dst, dstWidth, dstHeight, cropX, cropY, sprite, anchorX, centerY, scale, opacity } =
-    params;
+  const {
+    dst,
+    dstWidth,
+    dstHeight,
+    cropX,
+    cropY,
+    sprite,
+    anchorX,
+    centerY,
+    scale,
+    opacity,
+    srcClipRect,
+  } = params;
   if (opacity <= 0.002 || scale <= 0.01) return;
 
   const clampedOp = Math.max(0, Math.min(1, opacity));
@@ -228,17 +249,23 @@ export function blitRgbaSprite(params: {
   const sh = sprite.height;
   const src = sprite.data;
 
+  const clipMinX = srcClipRect ? Math.max(0, srcClipRect.x) : 0;
+  const clipMinY = srcClipRect ? Math.max(0, srcClipRect.y) : 0;
+  const clipMaxX = srcClipRect ? Math.min(sw, srcClipRect.x + srcClipRect.width) : sw;
+  const clipMaxY = srcClipRect ? Math.min(sh, srcClipRect.y + srcClipRect.height) : sh;
+  if (clipMinX >= clipMaxX || clipMinY >= clipMaxY) return;
+
   const localAnchorX = anchorX - cropX;
   const localCenterY = centerY - cropY;
 
   const left = localAnchorX - sprite.anchorOffsetX * scale;
   const top = localCenterY - sprite.anchorOffsetY * scale;
-  const right = left + sw * scale;
-  const bottom = top + sh * scale;
+  const right = left + clipMaxX * scale;
+  const bottom = top + clipMaxY * scale;
 
-  const minX = Math.max(0, Math.floor(left));
+  const minX = Math.max(0, Math.floor(left + clipMinX * scale));
   const maxX = Math.min(dstWidth - 1, Math.ceil(right) - 1);
-  const minY = Math.max(0, Math.floor(top));
+  const minY = Math.max(0, Math.floor(top + clipMinY * scale));
   const maxY = Math.min(dstHeight - 1, Math.ceil(bottom) - 1);
   if (minX > maxX || minY > maxY) return;
 
@@ -250,12 +277,12 @@ export function blitRgbaSprite(params: {
     const oy = Math.round(top);
     for (let dy = minY; dy <= maxY; dy++) {
       const sy = dy - oy;
-      if (sy < 0 || sy >= sh) continue;
+      if (sy < clipMinY || sy >= clipMaxY) continue;
       const srcRow = sy * sw * 4;
       const dstRow = dy * dstWidth * 4;
       for (let dx = minX; dx <= maxX; dx++) {
         const sx = dx - ox;
-        if (sx < 0 || sx >= sw) continue;
+        if (sx < clipMinX || sx >= clipMaxX) continue;
         const sp = srcRow + sx * 4;
         const saRaw = src[sp + 3];
         if (saRaw === 0) continue;
@@ -279,7 +306,7 @@ export function blitRgbaSprite(params: {
 
   for (let dy = minY; dy <= maxY; dy++) {
     const syF = (dy - top + 0.5) * invScale - 0.5;
-    if (syF <= -1 || syF >= sh) continue;
+    if (syF <= clipMinY - 1 || syF >= clipMaxY) continue;
     const y0 = Math.max(0, Math.min(sh - 1, Math.floor(syF)));
     const y1 = Math.max(0, Math.min(sh - 1, y0 + 1));
     const wy = Math.max(0, Math.min(1, syF - y0));
@@ -381,6 +408,7 @@ interface DrawItem {
   centerY: number;
   scale: number;
   opacity: number;
+  srcClipRect?: { x: number; y: number; width: number; height: number };
 }
 
 async function encodeRgbaOverlayMovie(params: {
@@ -480,7 +508,7 @@ async function encodeRgbaOverlayMovie(params: {
             const sig = items
               .map(
                 (it) =>
-                  `${it.key}:${Math.round(it.anchorX * 2)}:${Math.round(it.centerY * 2)}:${Math.round(it.scale * 500)}:${Math.round(it.opacity * 255)}`
+                  `${it.key}:${Math.round(it.anchorX * 2)}:${Math.round(it.centerY * 2)}:${Math.round(it.scale * 500)}:${Math.round(it.opacity * 255)}:${it.srcClipRect ? `${it.srcClipRect.x},${it.srcClipRect.y},${it.srcClipRect.width},${it.srcClipRect.height}` : ""}`
               )
               .join("|");
 
@@ -500,6 +528,7 @@ async function encodeRgbaOverlayMovie(params: {
                   centerY: it.centerY,
                   scale: it.scale,
                   opacity: it.opacity,
+                  srcClipRect: it.srcClipRect,
                 });
               }
               cachedSignature = sig;
@@ -585,21 +614,44 @@ export async function renderLyricsColorOverlayMovie(params: {
     const lines = wrapLyricText(cue.text, maxCharsPerLine);
     return {
       cue: { ...cue, text: lines.join("\n") },
+      lines,
       lineCount: Math.max(1, lines.length),
     };
   });
 
   const activeMap = new Map<string, DecodedRgbaSprite>();
+  const sungMap = new Map<string, DecodedRgbaSprite>();
   const contextMap = new Map<string, DecodedRgbaSprite>();
   for (const [text, sp] of Object.entries(sprites.activeByText)) {
     const decoded = decodeSprite(sp);
     if (decoded) activeMap.set(text, decoded);
+  }
+  for (const [text, sp] of Object.entries(sprites.sungByText ?? {})) {
+    const decoded = decodeSprite(sp);
+    if (decoded) sungMap.set(text, decoded);
   }
   for (const [text, sp] of Object.entries(sprites.contextByText)) {
     const decoded = decodeSprite(sp);
     if (decoded) contextMap.set(text, decoded);
   }
   if (activeMap.size === 0) return null;
+
+  const karaokeEnabled = Boolean(normalizedStyle.karaokeEnabled) && sungMap.size > 0;
+  const karaokeMode = normalizedStyle.karaokeMode ?? "wipe";
+  const karaokeUnit = normalizedStyle.karaokeUnit ?? "syllable";
+  const karaokeLeadInMs = normalizedStyle.karaokeLeadInMs ?? 0;
+  const isVideokeTwoLine = normalizedStyle.displayMode === "videoke-2line";
+
+  const karaokeLinesByCue = karaokeEnabled
+    ? wrappedCues.map((w) =>
+        buildKaraokeLinesForCue({
+          cue: w.cue,
+          wrappedLines: w.lines,
+          unit: karaokeUnit,
+          leadInMs: karaokeLeadInMs,
+        })
+      )
+    : [];
 
   const anchorX = getAlignedAnchorX(
     width,
@@ -610,7 +662,7 @@ export async function renderLyricsColorOverlayMovie(params: {
   const centerY = normalizedStyle.y * height;
 
   const scrollTracks =
-    normalizedStyle.transitionEffect === "scroll"
+    !isVideokeTwoLine && normalizedStyle.transitionEffect === "scroll"
       ? buildScrollSlotTracks(
           buildLyricWindows(wrappedCues.map((w) => w.cue)),
           normalizedStyle.displayMode,
@@ -619,6 +671,13 @@ export async function renderLyricsColorOverlayMovie(params: {
           wrappedCues.map((w) => w.lineCount)
         )
       : [];
+
+  const videokeTracks = isVideokeTwoLine
+    ? buildVideokeTwoLineTracks(
+        wrappedCues,
+        normalizedStyle.transitionMs ?? normalizedStyle.fadeMs ?? 240
+      )
+    : [];
 
   // Compute tight bounding box across all sprite placements
   let minX = width;
@@ -634,7 +693,12 @@ export async function renderLyricsColorOverlayMovie(params: {
     maxY = Math.max(maxY, t + sp.height * sc);
   };
 
-  if (normalizedStyle.transitionEffect === "scroll") {
+  if (isVideokeTwoLine) {
+    for (const tr of videokeTracks) {
+      const sp = activeMap.get(tr.text);
+      if (sp) expandFor(sp, centerY + tr.yUnits * activeFontSize, 1);
+    }
+  } else if (normalizedStyle.transitionEffect === "scroll") {
     for (const tr of scrollTracks) {
       const sp =
         tr.role === "active"
@@ -680,6 +744,39 @@ export async function renderLyricsColorOverlayMovie(params: {
   const totalFrames = Math.max(1, Math.ceil(clipDurationSec * fps) + 1);
   const transitionMs = normalizedStyle.transitionMs ?? normalizedStyle.fadeMs ?? 280;
 
+  const pushKaraokeSungItems = (
+    items: DrawItem[],
+    keyPrefix: string,
+    cueIdx: number,
+    text: string,
+    t: number,
+    ax: number,
+    cy: number,
+    scale: number,
+    opacity: number
+  ) => {
+    if (!karaokeEnabled || cueIdx < 0 || cueIdx >= karaokeLinesByCue.length) return;
+    const sungSp = sungMap.get(text);
+    if (!sungSp || !sungSp.lineRects || sungSp.lineRects.length === 0) return;
+
+    const evalLines = evaluateKaraokeCueAtTime(karaokeLinesByCue[cueIdx], t, karaokeMode);
+    for (let li = 0; li < evalLines.length; li++) {
+      const rect = sungSp.lineRects[li];
+      const frac = evalLines[li].sweepFraction;
+      if (!rect || frac <= 0.002) continue;
+      const clipW = Math.max(1, Math.round(rect.width * Math.min(1, frac)));
+      items.push({
+        key: `${keyPrefix}_k${li}`,
+        sprite: sungSp,
+        anchorX: ax,
+        centerY: cy,
+        scale,
+        opacity,
+        srcClipRect: { x: rect.x, y: rect.y, width: clipW, height: rect.height },
+      });
+    }
+  };
+
   await encodeRgbaOverlayMovie({
     jobDir,
     fileName,
@@ -691,6 +788,27 @@ export async function renderLyricsColorOverlayMovie(params: {
       const t = frameIndex / fps;
       const items: DrawItem[] = [];
 
+      if (isVideokeTwoLine) {
+        const waitingOp = Math.max(0.55, normalizedStyle.inactiveOpacity ?? 0.85);
+        const slots = evaluateVideokeTracksAtTime(videokeTracks, t, waitingOp);
+        for (const slot of slots) {
+          const sp = activeMap.get(slot.text);
+          if (!sp || slot.opacity <= 0.002) continue;
+          const ax = anchorX - crop.x;
+          const cy = centerY + slot.yUnits * activeFontSize - crop.y;
+          items.push({
+            key: `vk:${slot.key}`,
+            sprite: sp,
+            anchorX: ax,
+            centerY: cy,
+            scale: 1,
+            opacity: slot.opacity,
+          });
+          pushKaraokeSungItems(items, `vk:${slot.key}`, slot.cueIndex, slot.text, t, ax, cy, 1, slot.opacity);
+        }
+        return items;
+      }
+
       if (normalizedStyle.transitionEffect === "scroll") {
         const slots = evaluateScrollTracksAtTime(scrollTracks, t);
         for (const slot of slots) {
@@ -699,14 +817,20 @@ export async function renderLyricsColorOverlayMovie(params: {
             ? activeMap.get(slot.text)
             : contextMap.get(slot.text) ?? activeMap.get(slot.text);
           if (!sprite || slot.opacity <= 0.002) continue;
+          const ax = anchorX - crop.x;
+          const cy = centerY + slot.yUnits * activeFontSize - crop.y;
           items.push({
             key: `${isActive ? "a" : "c"}:${slot.key}`,
             sprite,
-            anchorX: anchorX - crop.x,
-            centerY: centerY + slot.yUnits * activeFontSize - crop.y,
+            anchorX: ax,
+            centerY: cy,
             scale: slot.scale,
             opacity: slot.opacity,
           });
+          if (isActive && slot.key.startsWith("act_")) {
+            const cueIdx = Number.parseInt(slot.key.slice(4), 10);
+            pushKaraokeSungItems(items, `a:${slot.key}`, cueIdx, slot.text, t, ax, cy, slot.scale, slot.opacity);
+          }
         }
         return items;
       }
@@ -752,14 +876,17 @@ export async function renderLyricsColorOverlayMovie(params: {
 
       const activeSprite = activeMap.get(curr.cue.text);
       if (activeSprite) {
+        const ax = anchorX - crop.x;
+        const cy = centerY - crop.y;
         items.push({
           key: `a:${activeIdx}`,
           sprite: activeSprite,
-          anchorX: anchorX - crop.x,
-          centerY: centerY - crop.y,
+          anchorX: ax,
+          centerY: cy,
           scale: 1,
           opacity: fadeAlpha,
         });
+        pushKaraokeSungItems(items, `a:${activeIdx}`, activeIdx, curr.cue.text, t, ax, cy, 1, fadeAlpha);
       }
 
       if (showNext) {

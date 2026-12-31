@@ -502,3 +502,127 @@ describe("generateEndCardAss", () => {
     expect(titleAss).toContain("Sub {\\fnNoto Emoji}❤{\\fnArial}");
   });
 });
+
+describe("generateAssSubtitle karaoke & videoke modes", () => {
+  const cues: LyricCue[] = [
+    {
+      id: "k1",
+      startSec: 5.0,
+      endSec: 8.0,
+      text: "Ikaw gihapon",
+      words: [
+        { text: "Ikaw", startSec: 5.0, endSec: 6.0 },
+        { text: "gihapon", startSec: 6.0, endSec: 8.0 },
+      ],
+    },
+    {
+      id: "k2",
+      startSec: 8.3,
+      endSec: 11.0,
+      text: "Ang akong kalibutan",
+    },
+  ];
+
+  it("emits ASS \\kf smooth wipe tags and maps PrimaryColour=sung, SecondaryColour=unsung", () => {
+    const ass = generateAssSubtitle({
+      cues,
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        displayMode: "single",
+        transitionEffect: "none",
+        textColor: "#ffffff",
+        karaokeEnabled: true,
+        karaokeMode: "wipe",
+        karaokeUnit: "word",
+        karaokeHighlightColor: "#00b4ff",
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+
+    // PrimaryColour = &H00FFB400 (#00b4ff), SecondaryColour = &H00FFFFFF (#ffffff)
+    expect(ass).toContain("&H00FFB400,&H00FFFFFF,");
+    expect(ass).toContain("{\\kf100}Ikaw {\\kf200}gihapon");
+  });
+
+  it("emits ASS \\k step tags in syllable mode and supports dual-pass gradient karaoke masks", () => {
+    const stepAss = generateAssSubtitle({
+      cues,
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        displayMode: "single",
+        transitionEffect: "none",
+        karaokeEnabled: true,
+        karaokeMode: "step",
+        karaokeUnit: "syllable",
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    expect(stepAss).toMatch(/\{\\k\d+\}gi\{\\k\d+\}ha\{\\k\d+\}pon/);
+
+    const baseAss = generateAssSubtitle({
+      cues,
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        displayMode: "single",
+        transitionEffect: "none",
+        karaokeEnabled: true,
+        karaokeMode: "wipe",
+        karaokeHighlightColorMode: "gradient",
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      renderPass: "gradient-base",
+    });
+    const maskAss = generateAssSubtitle({
+      cues,
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        displayMode: "single",
+        transitionEffect: "none",
+        karaokeEnabled: true,
+        karaokeMode: "wipe",
+        karaokeHighlightColorMode: "gradient",
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      renderPass: "gradient-mask",
+    });
+
+    // Base keeps solid unsung text without \kf tags; Mask uses transparent SecondaryColour (&HFF000000) + \kf
+    expect(baseAss).not.toContain("\\kf");
+    expect(baseAss).toContain("Ikaw gihapon");
+    expect(maskAss).toContain("&H00FFFFFF,&HFF000000,");
+    expect(maskAss).toContain("\\kf");
+  });
+
+  it("emits fixed 2-line videoke alternating dialogues with pre-delay \\k and 3-beat countdown dots", () => {
+    const ass = generateAssSubtitle({
+      cues,
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        displayMode: "videoke-2line",
+        karaokeEnabled: true,
+        karaokeMode: "wipe",
+        karaokeUnit: "word",
+        karaokeCountdownEnabled: true,
+        karaokeCountdownColor: "#ffd400",
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+
+    // Countdown 3 -> 2 -> 1 events before 5.0s intro
+    expect(ass).toContain(",Countdown,,0,0,0,,{\\fad(160,0)\\pos(");
+    expect(ass).toContain("● ● ●");
+    expect(ass).toContain("● ●");
+    // Early-preview dialogue prepends {\k...} pre-delay before the first {\kf...} token
+    expect(ass).toMatch(/\{\\k\d+\}\{\\kf100\}Ikaw/);
+  });
+});

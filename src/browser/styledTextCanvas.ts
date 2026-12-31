@@ -8,6 +8,7 @@ import {
   toMonochromeEmojiText,
 } from "../shared/emoji";
 import { ACTIVE_LINE_HEIGHT_MULT } from "../shared/lyricLayout";
+import type { KaraokeEvaluatedLine } from "../shared/karaoke";
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -428,6 +429,220 @@ export function drawStyledMultilineText(params: DrawStyledMultilineTextParams): 
 
       cursorX += seg.width;
     }
+  }
+
+  ctx.restore();
+}
+
+export interface DrawKaraokeMultilineTextParams extends DrawStyledMultilineTextParams {
+  karaokeLines: KaraokeEvaluatedLine[];
+  highlightColor: string;
+  highlightGradientColors?: string[];
+  highlightGradientDirection?: GradientDirection;
+}
+
+/**
+ * Draws karaoke-styled multiline text onto a 2D canvas with 1:1 parity against CSS preview & libass:
+ * 1. Renders box, drop shadow, outline, and unsung fill via `drawStyledMultilineText`.
+ * 2. Clips each wrapped line to the exact horizontal sweep width (wipe) or highlighted token rects (step)
+ *    and overpaints the sung fill (solid or gradient) cleanly while keeping native color emojis un-tinted.
+ */
+export function drawKaraokeMultilineText(params: DrawKaraokeMultilineTextParams): void {
+  const {
+    ctx,
+    karaokeLines,
+    anchorX,
+    centerY,
+    align,
+    fontFamily,
+    monochromeEmoji = true,
+    fontSizePx,
+    bold,
+    highlightColor,
+    highlightGradientColors,
+    highlightGradientDirection = "horizontal",
+    opacity,
+    scale = 1,
+  } = params;
+
+  if (karaokeLines.length === 0 || opacity <= 0.001) return;
+
+  // Pass 1: Draw full unsung text with box, outline, and drop shadow
+  drawStyledMultilineText({
+    ...params,
+    lines: karaokeLines.map((l) => l.text),
+    gradientColors: undefined,
+  });
+
+  // Pass 2: Overpaint sung fill cleanly clipped per line / per token
+  const primaryFont = buildPrimaryFont(fontFamily, fontSizePx, bold);
+  const monoFont = buildMonoEmojiFont(fontSizePx, bold);
+  const colorFont = buildColorEmojiFont(fontSizePx);
+
+  const measureTokenWidth = (tokenText: string): number => {
+    if (!containsEmoji(tokenText)) {
+      ctx.font = primaryFont;
+      return ctx.measureText(tokenText).width;
+    }
+    let w = 0;
+    for (const run of splitEmojiRuns(tokenText)) {
+      const font = !run.isEmoji ? primaryFont : monochromeEmoji ? monoFont : colorFont;
+      const renderText = run.isEmoji && monochromeEmoji ? toMonochromeEmojiText(run.text) : run.text;
+      ctx.font = font;
+      w += ctx.measureText(renderText).width;
+    }
+    return w;
+  };
+
+  ctx.save();
+  ctx.globalAlpha *= clamp(opacity, 0, 1);
+  ctx.translate(anchorX, centerY);
+  if (Math.abs(scale - 1) > 0.001) {
+    ctx.scale(scale, scale);
+  }
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+
+  const { lineLayouts, maxLineWidth, lineHeight, totalHeight } = measureStyledMultilineText({
+    ctx,
+    lines: karaokeLines.map((l) => l.text),
+    fontFamily,
+    monochromeEmoji,
+    fontSizePx,
+    bold,
+  });
+
+  const boxLeft = align === "left" ? 0 : align === "right" ? -maxLineWidth : -maxLineWidth / 2;
+  const boxTop = -totalHeight / 2;
+  const useHighlightGradient =
+    Array.isArray(highlightGradientColors) && highlightGradientColors.length >= 2;
+  const sungFill: string | CanvasGradient = useHighlightGradient
+    ? buildTextGradient(
+        ctx,
+        highlightGradientColors,
+        highlightGradientDirection,
+        boxLeft,
+        boxTop,
+        maxLineWidth,
+        totalHeight
+      )
+    : highlightColor;
+
+  for (let i = 0; i < karaokeLines.length; i++) {
+    const kLine = karaokeLines[i];
+    const layout = lineLayouts[i];
+    if (!layout) continue;
+
+    const ly = -totalHeight / 2 + (i + 0.5) * lineHeight;
+    const lineStartX =
+      align === "left" ? 0 : align === "right" ? -layout.lineWidth : -layout.lineWidth / 2;
+
+    // Collect highlighted horizontal clip spans [x0, x1] on this line
+    const clipSpans: Array<[number, number]> = [];
+    let tokCursorX = lineStartX;
+    for (const tok of kLine.tokens) {
+      const tw = measureTokenWidth(tok.text);
+      if (tok.progress > 0.001) {
+        const spanEnd = tokCursorX + tw * Math.min(1, tok.progress);
+        const prev = clipSpans[clipSpans.length - 1];
+        if (prev && Math.abs(prev[1] - tokCursorX) <= 1.5) {
+          prev[1] = spanEnd;
+        } else {
+          clipSpans.push([tokCursorX, spanEnd]);
+        }
+      }
+      tokCursorX += tw;
+    }
+
+    if (clipSpans.length === 0) continue;
+
+    const clipY = ly - lineHeight * 0.65;
+    const clipH = lineHeight * 1.3;
+
+    ctx.save();
+    ctx.beginPath();
+    for (const [x0, x1] of clipSpans) {
+      ctx.rect(x0, clipY, Math.max(0, x1 - x0), clipH);
+    }
+    ctx.clip();
+
+    let segX = lineStartX;
+    for (const seg of layout.segments) {
+      if (!seg.renderText) continue;
+      if (!seg.isEmoji || monochromeEmoji) {
+        ctx.font = seg.font;
+        ctx.fillStyle = sungFill;
+        ctx.fillText(seg.renderText, segX, ly);
+      }
+      segX += seg.width;
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws classic Philippine videoke countdown dots (`● ● ●` -> `● ●` -> `●`) on a 2D canvas.
+ */
+export function drawCountdownDots(params: {
+  ctx: CanvasRenderingContext2D;
+  anchorX: number;
+  centerY: number;
+  align: TextAlign;
+  activeFontSize: number;
+  activeDots: number;
+  totalDots: number;
+  dotColor: string;
+  dimColor: string;
+  outlineColor: string;
+  outlineWidth: number;
+  opacity: number;
+}): void {
+  const {
+    ctx,
+    anchorX,
+    centerY,
+    align,
+    activeFontSize,
+    activeDots,
+    totalDots,
+    dotColor,
+    dimColor,
+    outlineColor,
+    outlineWidth,
+    opacity,
+  } = params;
+  if (totalDots <= 0 || opacity <= 0.005) return;
+
+  const diameter = Math.max(6, activeFontSize * 0.28);
+  const radius = diameter / 2;
+  const gap = Math.max(4, diameter * 0.75);
+  const totalWidth = totalDots * diameter + Math.max(0, totalDots - 1) * gap;
+
+  const startX =
+    align === "left"
+      ? anchorX + radius
+      : align === "right"
+        ? anchorX - totalWidth + radius
+        : anchorX - totalWidth / 2 + radius;
+
+  ctx.save();
+  ctx.globalAlpha *= clamp(opacity, 0, 1);
+
+  for (let i = 0; i < totalDots; i++) {
+    const cx = startX + i * (diameter + gap);
+    const isLit = i < activeDots;
+
+    ctx.beginPath();
+    ctx.arc(cx, centerY, radius, 0, Math.PI * 2);
+    ctx.fillStyle = isLit ? dotColor : hexToRgba(dimColor, 0.22);
+    ctx.fill();
+
+    const strokeW = Math.max(1, outlineWidth * 0.65);
+    ctx.lineWidth = strokeW;
+    ctx.strokeStyle = outlineColor || "#000000";
+    ctx.stroke();
   }
 
   ctx.restore();

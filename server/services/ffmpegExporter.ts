@@ -242,7 +242,9 @@ export function getLyricsGradientSpan(
   style: LyricsStyleConfig,
   maxActiveLines = 1
 ): { start: number; end: number } {
-  const direction = style.textGradientDirection || "horizontal";
+  const direction = style.karaokeEnabled
+    ? style.karaokeHighlightGradientDirection || "horizontal"
+    : style.textGradientDirection || "horizontal";
   if (direction === "vertical") {
     const scaleFactor = Math.min(width, height) / 1080;
     const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
@@ -1140,8 +1142,11 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   const useLyricsGradient =
     lyricsEnabled &&
     !useColorLyricsOverlay &&
-    params.style.textColorMode === "gradient" &&
-    (params.style.textGradientColors?.length ?? 0) >= 2;
+    (params.style.karaokeEnabled
+      ? params.style.karaokeHighlightColorMode === "gradient" &&
+        (params.style.karaokeHighlightGradientColors?.length ?? 0) >= 2
+      : params.style.textColorMode === "gradient" &&
+        (params.style.textGradientColors?.length ?? 0) >= 2);
 
   const assFileName =
     lyricsEnabled && !useColorLyricsOverlay
@@ -1232,11 +1237,17 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       1
     );
     const span = getLyricsGradientSpan(width, height, params.style, maxActiveLines);
+    const lyricGradColors = params.style.karaokeEnabled
+      ? params.style.karaokeHighlightGradientColors
+      : params.style.textGradientColors;
+    const lyricGradDir = params.style.karaokeEnabled
+      ? params.style.karaokeHighlightGradientDirection || "horizontal"
+      : params.style.textGradientDirection || "horizontal";
     const lyricPpm = generateGradientPpmBuffer(
       width,
       height,
-      params.style.textGradientColors,
-      params.style.textGradientDirection || "horizontal",
+      lyricGradColors,
+      lyricGradDir,
       span
     );
     pendingWrites.push(writeFile(path.join(jobDir, lyricsGradientFileName), lyricPpm));

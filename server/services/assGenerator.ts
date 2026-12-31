@@ -1,6 +1,7 @@
 import type {
   CardVisualStyleConfig,
   EndCardConfig,
+  KaraokeEffectMode,
   LyricCue,
   LyricsStyleConfig,
   TextAlign,
@@ -21,6 +22,12 @@ import {
   buildScrollSlotTracks,
   INACTIVE_SCALE,
 } from "../../src/shared/lyricTimeline.js";
+import {
+  buildKaraokeCountdowns,
+  buildKaraokeLinesForCue,
+  buildVideokeTwoLineTracks,
+  type KaraokeWrappedLine,
+} from "../../src/shared/karaoke.js";
 import {
   computeTitleCardLayout,
   resolveEndCardTiming,
@@ -110,6 +117,57 @@ export function formatAssTextWithEmoji(
       return `{\\fn${MONOCHROME_EMOJI_FONT_FAMILY}}${mono}{\\fn${safeFont}}`;
     })
     .join("");
+}
+
+/**
+ * Formats pre-wrapped karaoke lines into ASS karaoke override tags (`\kf` smooth wipe or `\k` step)
+ * using cumulative centisecond rounding so multi-syllable lines never accumulate rounding drift.
+ * Prepends an initial `{\k<preDelayCs>}` when the ASS dialogue begins earlier than the first token.
+ */
+export function formatAssKaraokeText(params: {
+  karaokeLines: KaraokeWrappedLine[];
+  mode: KaraokeEffectMode;
+  dialogueStartSec: number;
+  fontFamily: string;
+  monochromeEmoji: boolean;
+}): string {
+  const { karaokeLines, mode, dialogueStartSec, fontFamily, monochromeEmoji } = params;
+  const kTag = mode === "step" ? "\\k" : "\\kf";
+  let prevCs = 0;
+  let emittedAny = false;
+  const lineStrings: string[] = [];
+
+  for (const line of karaokeLines) {
+    let lineOut = "";
+    for (const tok of line.tokens) {
+      const escapedTok = formatAssTextWithEmoji(tok.text, fontFamily, monochromeEmoji);
+      if (tok.isWhitespace) {
+        lineOut += escapedTok;
+        continue;
+      }
+
+      const startCs = Math.max(prevCs, Math.round((tok.startSec - dialogueStartSec) * 100));
+      if (!emittedAny && startCs > 0) {
+        // Hold unsung SecondaryColour cleanly until first syllable begins
+        lineOut += `{\\k${startCs}}`;
+        prevCs = startCs;
+      } else if (emittedAny && startCs > prevCs) {
+        // Pause briefly between tokens (e.g. mid-line breath or punctuation pause)
+        lineOut += `{\\k${startCs - prevCs}}`;
+        prevCs = startCs;
+      }
+
+      const endCs = Math.max(prevCs + 1, Math.round((tok.endSec - dialogueStartSec) * 100));
+      const durCs = Math.max(1, endCs - prevCs);
+      prevCs = endCs;
+      emittedAny = true;
+
+      lineOut += `{${kTag}${durCs}}${escapedTok}`;
+    }
+    lineStrings.push(lineOut);
+  }
+
+  return lineStrings.join("\\N");
 }
 
 function getAlignmentCode(align: TextAlign): number {
@@ -206,13 +264,33 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const transitionEffect = style.transitionEffect ?? "scroll";
   const transitionMs = Math.max(0, Math.round(style.transitionMs ?? style.fadeMs ?? 280));
   const monochromeEmoji = style.monochromeEmoji !== false;
+  const karaokeEnabled = Boolean(style.karaokeEnabled);
+  const karaokeMode: KaraokeEffectMode = style.karaokeMode === "step" ? "step" : "wipe";
+  const karaokeUnit = style.karaokeUnit === "word" ? "word" : "syllable";
+  const karaokeLeadInMs = Math.max(0, Math.min(300, style.karaokeLeadInMs ?? 0));
+  const karaokeCountdownEnabled = karaokeEnabled && Boolean(style.karaokeCountdownEnabled);
+  const isVideokeTwoLine = style.displayMode === "videoke-2line";
 
   const solidPrimaryColor = hexToAssColor(style.textColor, 1);
+  const karaokeSungColor = hexToAssColor(style.karaokeHighlightColor || "#00b4ff", 1);
   const activePrimaryColor = isGradientMask
     ? hexToAssColor("#FFFFFF", 1)
     : isGradientBase
-      ? hexToAssColor("#000000", 0)
-      : solidPrimaryColor;
+      ? karaokeEnabled
+        ? solidPrimaryColor
+        : hexToAssColor("#000000", 0)
+      : karaokeEnabled
+        ? karaokeSungColor
+        : solidPrimaryColor;
+  const activeSecondaryColor = isGradientMask
+    ? karaokeEnabled
+      ? hexToAssColor("#000000", 0) // Fully transparent unsung mask so gradient only reveals on sung sweep
+      : hexToAssColor("#FFFFFF", 1)
+    : isGradientBase
+      ? activePrimaryColor
+      : karaokeEnabled
+        ? solidPrimaryColor // Unsung color before \kf / \k sweeps into PrimaryColour
+        : activePrimaryColor;
   const dimColor = hexToAssColor(style.textColor, inactiveOp);
   const outlineColor = isGradientMask
     ? hexToAssColor("#000000", 0)
@@ -225,13 +303,16 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const backColor = isGradientMask
     ? hexToAssColor("#000000", 0)
     : hexToAssColor(style.shadowColor || "#000000", 0.7);
+  const countdownColor = hexToAssColor(style.karaokeCountdownColor || "#ffd400", 1);
+  const countdownOutlineColor = hexToAssColor(style.outlineColor || "#000000", 1);
+  const assCountdownFontSize = Math.max(12, Math.round(assActiveFontSize * 0.55));
 
   const borderStyle = isGradientMask ? 1 : style.boxEnabled ? 3 : 1;
   const effectiveOutline = isGradientMask ? 0 : style.boxEnabled ? boxPadding : outlinePx;
   const effectiveShadow = isGradientMask ? 0 : style.boxEnabled ? 0 : shadowPx;
   const boldFlag = style.bold ? -1 : 0;
   const alignCode = getAlignmentCode(style.align);
-  const hasBaseActiveDecoration = style.boxEnabled || outlinePx > 0 || shadowPx > 0;
+  const hasBaseActiveDecoration = karaokeEnabled || style.boxEnabled || outlinePx > 0 || shadowPx > 0;
 
   const anchorX = getAnchorX(width, style);
   const anchorY = Math.round(height * style.y);
@@ -250,10 +331,35 @@ export function generateAssSubtitle(opts: AssOptions): string {
     const lines = wrapLyricText(cue.text, maxChars);
     return {
       cue: { ...cue, text: lines.join("\n") },
+      lines,
       lineCount: Math.max(1, lines.length),
     };
   });
   const lineCounts = wrappedCues.map((w) => w.lineCount);
+  const karaokeLinesByCue = karaokeEnabled
+    ? wrappedCues.map((entry) =>
+        buildKaraokeLinesForCue({
+          cue: entry.cue,
+          wrappedLines: entry.lines,
+          unit: karaokeUnit,
+          leadInMs: karaokeLeadInMs,
+        })
+      )
+    : [];
+
+  const formatActiveDialogueText = (cueIdx: number, fallbackText: string, dialogueStartSec: number): string => {
+    // In gradient-base pass with karaoke, draw solid unsung base text without \kf tags
+    if (!karaokeEnabled || isGradientBase || cueIdx < 0 || cueIdx >= karaokeLinesByCue.length) {
+      return formatAssTextWithEmoji(fallbackText, style.fontFamily, monochromeEmoji);
+    }
+    return formatAssKaraokeText({
+      karaokeLines: karaokeLinesByCue[cueIdx],
+      mode: karaokeMode,
+      dialogueStartSec,
+      fontFamily: style.fontFamily,
+      monochromeEmoji,
+    });
+  };
 
   const header = [
     "[Script Info]",
@@ -267,15 +373,61 @@ export function generateAssSubtitle(opts: AssOptions): string {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Active,${style.fontFamily},${assActiveFontSize},${activePrimaryColor},${activePrimaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: Active,${style.fontFamily},${assActiveFontSize},${activePrimaryColor},${activeSecondaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
     `Style: ScrollContext,${style.fontFamily},${assActiveFontSize},${solidPrimaryColor},${solidPrimaryColor},${outlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
     `Style: Context,${style.fontFamily},${assDimFontSize},${dimColor},${dimColor},${dimOutlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${Math.max(0, borderStyle === 3 ? Math.round(boxPadding * 0.7) : Number((outlinePx * 0.75).toFixed(2)))},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: Countdown,${style.fontFamily},${assCountdownFontSize},${countdownColor},${countdownColor},${countdownOutlineColor},${backColor},-1,0,0,0,100,100,4,0,1,${Math.max(1, Number((outlinePx * 0.65).toFixed(2)))},${Math.max(1, Number((shadowPx * 0.65).toFixed(2)))},${alignCode},20,20,20,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
   ];
 
   const events: string[] = [];
+
+  // Optional Philippine videoke 3-beat countdown dots (skipped in gradient-mask pass)
+  if (karaokeCountdownEnabled && !isGradientMask) {
+    const countdowns = buildKaraokeCountdowns(wrappedCues, {
+      displayMode: style.displayMode,
+      leadInMs: karaokeLeadInMs,
+    });
+    for (const cd of countdowns) {
+      const cdY = Math.max(16, Math.min(height - 16, Math.round(anchorY + cd.yUnits * activeFontSize)));
+      for (let beat = 0; beat < cd.totalDots; beat++) {
+        const segStart = cd.startSec + beat * cd.beatSec;
+        const segEnd = beat === cd.totalDots - 1 ? cd.endSec : cd.startSec + (beat + 1) * cd.beatSec;
+        if (segEnd <= segStart + 0.02) continue;
+        const litCount = cd.totalDots - beat;
+        const dots = Array.from({ length: litCount }, () => "●").join(" ");
+        const fad = beat === 0 ? "\\fad(160,0)" : "";
+        events.push(
+          `Dialogue: 3,${formatAssTime(segStart)},${formatAssTime(segEnd)},Countdown,,0,0,0,,{${fad}\\pos(${anchorX},${cdY})}${dots}`
+        );
+      }
+    }
+  }
+
+  // Classic 2-Line Alternating Videoke Layout
+  if (isVideokeTwoLine) {
+    const tracks = buildVideokeTwoLineTracks(wrappedCues, transitionMs);
+    for (const tr of tracks) {
+      if (isGradientBase && !hasBaseActiveDecoration) continue;
+
+      const start = formatAssTime(tr.displayStartSec);
+      const end = formatAssTime(tr.displayEndSec);
+      const yPos = Math.max(16, Math.min(height - 16, Math.round(anchorY + tr.yUnits * activeFontSize)));
+      const fadeInMs = Math.round(tr.fadeInSec * 1000);
+      const fadeOutMs = Math.round(tr.fadeOutSec * 1000);
+      const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
+      const body = formatActiveDialogueText(tr.cueIndex, tr.text, tr.displayStartSec);
+      const layer = tr.lane === 0 ? 2 : 1;
+
+      events.push(
+        `Dialogue: ${layer},${start},${end},Active,,0,0,0,,{${fadTag}\\pos(${anchorX},${yPos})}${body}`
+      );
+    }
+
+    return `${header.join("\n")}\n${events.join("\n")}\n`;
+  }
 
   if (transitionEffect === "scroll") {
     const windows = buildLyricWindows(wrappedCues.map((w) => w.cue));
@@ -308,18 +460,27 @@ export function generateAssSubtitle(opts: AssOptions): string {
       const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
 
       const layer = isActiveTrack ? 2 : tr.role === "context" ? 1 : 0;
-      const wrapped = formatAssTextWithEmoji(tr.text, style.fontFamily, monochromeEmoji);
+      const cueIdx = isActiveTrack && tr.key.startsWith("act_") ? Number.parseInt(tr.key.slice(4), 10) : -1;
+      const wrapped = isActiveTrack
+        ? formatActiveDialogueText(cueIdx, tr.text, tr.startSec)
+        : formatAssTextWithEmoji(tr.text, style.fontFamily, monochromeEmoji);
 
       const moveTag =
         y1 === y2 ? `\\pos(${anchorX},${y2})` : `\\move(${anchorX},${y1},${anchorX},${y2},0,${animMs})`;
 
       let transformTag: string;
-      if (isGradientBase && isActiveTrack) {
+      if (isGradientBase && isActiveTrack && !karaokeEnabled) {
         // Keep primary fill transparent (\1a&HFF&) while animating stroke/box (\3a) & shadow (\4a)
         transformTag =
           scale1 === scale2 && alpha1 === alpha2
             ? `\\fscx${scale2}\\fscy${scale2}\\1a&HFF&\\3a&H${alpha2}&\\4a&H${alpha2}&`
             : `\\fscx${scale1}\\fscy${scale1}\\1a&HFF&\\3a&H${alpha1}&\\4a&H${alpha1}&\\t(0,${animMs},\\fscx${scale2}\\fscy${scale2}\\3a&H${alpha2}&\\4a&H${alpha2}&)`;
+      } else if (isGradientMask && isActiveTrack && karaokeEnabled) {
+        // In karaoke gradient mask, keep SecondaryAlpha (\2a) fully transparent (&HFF&) while animating \1a & scale
+        transformTag =
+          scale1 === scale2 && alpha1 === alpha2
+            ? `\\fscx${scale2}\\fscy${scale2}\\1a&H${alpha2}&\\2a&HFF&`
+            : `\\fscx${scale1}\\fscy${scale1}\\1a&H${alpha1}&\\2a&HFF&\\t(0,${animMs},\\fscx${scale2}\\fscy${scale2}\\1a&H${alpha2}&)`;
       } else {
         transformTag =
           scale1 === scale2 && alpha1 === alpha2
@@ -348,7 +509,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
     const end = formatAssTime(curr.cue.endSec);
 
     if (!isGradientBase || hasBaseActiveDecoration) {
-      const activeWrapped = formatAssTextWithEmoji(curr.cue.text, style.fontFamily, monochromeEmoji);
+      const activeWrapped = formatActiveDialogueText(i, curr.cue.text, curr.cue.startSec);
       events.push(
         `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})}${activeWrapped}`
       );

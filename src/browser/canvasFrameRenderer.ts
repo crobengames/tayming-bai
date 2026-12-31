@@ -40,6 +40,15 @@ import {
   INACTIVE_SCALE,
   type ScrollSlotTrack,
 } from "../shared/lyricTimeline";
+import {
+  buildKaraokeCountdowns,
+  buildKaraokeLinesForCue,
+  buildVideokeTwoLineTracks,
+  evaluateCountdownAtTime,
+  evaluateKaraokeCueAtTime,
+  evaluateVideokeTracksAtTime,
+  type KaraokeWrappedLine,
+} from "../shared/karaoke";
 import { findActiveCueIndex } from "../shared/subtitles";
 import {
   computeTitleCardLayout,
@@ -62,7 +71,11 @@ import {
   ensureVisualizerMaskSurface,
   type VisualizerMaskSurface,
 } from "../utils/visualizerCanvas";
-import { drawStyledMultilineText } from "./styledTextCanvas";
+import {
+  drawCountdownDots,
+  drawKaraokeMultilineText,
+  drawStyledMultilineText,
+} from "./styledTextCanvas";
 
 export interface PreparedFrameRenderer {
   width: number;
@@ -176,8 +189,26 @@ export function createCanvasFrameRenderer(params: {
     };
   });
 
+  const karaokeEnabled = Boolean(normalizedStyle.karaokeEnabled);
+  const karaokeMode = normalizedStyle.karaokeMode ?? "wipe";
+  const karaokeUnit = normalizedStyle.karaokeUnit ?? "syllable";
+  const karaokeLeadInMs = normalizedStyle.karaokeLeadInMs ?? 0;
+  const karaokeCountdownEnabled = karaokeEnabled && Boolean(normalizedStyle.karaokeCountdownEnabled);
+  const isVideokeTwoLine = normalizedStyle.displayMode === "videoke-2line";
+
+  const karaokeLinesByCue: KaraokeWrappedLine[][] = karaokeEnabled
+    ? wrappedCues.map((entry) =>
+        buildKaraokeLinesForCue({
+          cue: entry.cue,
+          wrappedLines: entry.lines,
+          unit: karaokeUnit,
+          leadInMs: karaokeLeadInMs,
+        })
+      )
+    : [];
+
   const scrollTracks: ScrollSlotTrack[] =
-    normalizedStyle.enabled && normalizedStyle.transitionEffect === "scroll"
+    normalizedStyle.enabled && !isVideokeTwoLine && normalizedStyle.transitionEffect === "scroll"
       ? buildScrollSlotTracks(
           buildLyricWindows(wrappedCues.map((w) => w.cue)),
           normalizedStyle.displayMode,
@@ -185,6 +216,22 @@ export function createCanvasFrameRenderer(params: {
           normalizedStyle.inactiveOpacity ?? 0.42,
           wrappedCues.map((w) => w.lineCount)
         )
+      : [];
+
+  const videokeTracks =
+    normalizedStyle.enabled && isVideokeTwoLine
+      ? buildVideokeTwoLineTracks(
+          wrappedCues,
+          normalizedStyle.transitionMs ?? normalizedStyle.fadeMs ?? 240
+        )
+      : [];
+
+  const countdownWindows =
+    normalizedStyle.enabled && karaokeCountdownEnabled
+      ? buildKaraokeCountdowns(wrappedCues, {
+          displayMode: normalizedStyle.displayMode,
+          leadInMs: karaokeLeadInMs,
+        })
       : [];
 
   // 4. Pre-compute Title Card & End Card timing and layout on clipped timeline (clipStartSec = 0)
@@ -276,36 +323,148 @@ export function createCanvasFrameRenderer(params: {
     );
     const centerY = normalizedStyle.y * height;
     const useGradient =
+      !karaokeEnabled &&
       normalizedStyle.textColorMode === "gradient" &&
       (normalizedStyle.textGradientColors?.length ?? 0) >= 2;
+    const useKaraokeGradient =
+      karaokeEnabled &&
+      normalizedStyle.karaokeHighlightColorMode === "gradient" &&
+      (normalizedStyle.karaokeHighlightGradientColors?.length ?? 0) >= 2;
+
+    if (karaokeCountdownEnabled) {
+      const cd = evaluateCountdownAtTime(countdownWindows, clipTimeSec);
+      if (cd) {
+        drawCountdownDots({
+          ctx,
+          anchorX,
+          centerY: centerY + cd.yUnits * activeFontSize,
+          align: normalizedStyle.align,
+          activeFontSize,
+          activeDots: cd.activeDots,
+          totalDots: cd.totalDots,
+          dotColor: normalizedStyle.karaokeCountdownColor || "#ffd400",
+          dimColor: normalizedStyle.textColor,
+          outlineColor: normalizedStyle.outlineColor,
+          outlineWidth: Math.max(1.5 * scaleFactor, scaledOutline),
+          opacity: cd.opacity,
+        });
+      }
+    }
+
+    const drawActiveCueLines = (
+      cueIdx: number,
+      lines: string[],
+      cy: number,
+      opacity: number,
+      scale = 1
+    ) => {
+      if (karaokeEnabled && cueIdx >= 0 && cueIdx < karaokeLinesByCue.length) {
+        drawKaraokeMultilineText({
+          ctx,
+          lines,
+          karaokeLines: evaluateKaraokeCueAtTime(karaokeLinesByCue[cueIdx], clipTimeSec, karaokeMode),
+          anchorX,
+          centerY: cy,
+          align: normalizedStyle.align,
+          fontFamily: normalizedStyle.fontFamily,
+          monochromeEmoji: normalizedStyle.monochromeEmoji,
+          fontSizePx: activeFontSize,
+          bold: normalizedStyle.bold,
+          fillColor: normalizedStyle.textColor,
+          highlightColor: normalizedStyle.karaokeHighlightColor || "#00b4ff",
+          highlightGradientColors: useKaraokeGradient
+            ? normalizedStyle.karaokeHighlightGradientColors
+            : undefined,
+          highlightGradientDirection: normalizedStyle.karaokeHighlightGradientDirection,
+          opacity,
+          outlineWidth: scaledOutline,
+          outlineColor: normalizedStyle.outlineColor,
+          shadowDepth: scaledShadow,
+          shadowColor: normalizedStyle.shadowColor || "#000000",
+          boxEnabled: normalizedStyle.boxEnabled,
+          boxColor: normalizedStyle.boxColor,
+          boxOpacity: normalizedStyle.boxOpacity,
+          scale,
+        });
+        return;
+      }
+
+      drawStyledMultilineText({
+        ctx,
+        lines,
+        anchorX,
+        centerY: cy,
+        align: normalizedStyle.align,
+        fontFamily: normalizedStyle.fontFamily,
+        monochromeEmoji: normalizedStyle.monochromeEmoji,
+        fontSizePx: activeFontSize,
+        bold: normalizedStyle.bold,
+        fillColor: normalizedStyle.textColor,
+        gradientColors: useGradient ? normalizedStyle.textGradientColors : undefined,
+        gradientDirection: normalizedStyle.textGradientDirection,
+        opacity,
+        outlineWidth: scaledOutline,
+        outlineColor: normalizedStyle.outlineColor,
+        shadowDepth: scaledShadow,
+        shadowColor: normalizedStyle.shadowColor || "#000000",
+        boxEnabled: normalizedStyle.boxEnabled,
+        boxColor: normalizedStyle.boxColor,
+        boxOpacity: normalizedStyle.boxOpacity,
+        scale,
+      });
+    };
+
+    if (isVideokeTwoLine) {
+      const waitingOp = Math.max(0.55, normalizedStyle.inactiveOpacity ?? 0.85);
+      const slots = evaluateVideokeTracksAtTime(videokeTracks, clipTimeSec, waitingOp);
+      for (const slot of slots) {
+        drawActiveCueLines(
+          slot.cueIndex,
+          slot.text.split("\n"),
+          centerY + slot.yUnits * activeFontSize,
+          slot.opacity,
+          1
+        );
+      }
+      return;
+    }
 
     if (normalizedStyle.transitionEffect === "scroll") {
       const slots = evaluateScrollTracksAtTime(scrollTracks, clipTimeSec);
       for (const slot of slots) {
         const isActive = slot.role === "active";
-        drawStyledMultilineText({
-          ctx,
-          lines: slot.text.split("\n"),
-          anchorX,
-          centerY: centerY + slot.yUnits * activeFontSize,
-          align: normalizedStyle.align,
-          fontFamily: normalizedStyle.fontFamily,
-          monochromeEmoji: normalizedStyle.monochromeEmoji,
-          fontSizePx: activeFontSize,
-          bold: Boolean(normalizedStyle.bold && isActive),
-          fillColor: normalizedStyle.textColor,
-          gradientColors: isActive && useGradient ? normalizedStyle.textGradientColors : undefined,
-          gradientDirection: normalizedStyle.textGradientDirection,
-          opacity: slot.opacity,
-          outlineWidth: isActive ? scaledOutline : 0,
-          outlineColor: normalizedStyle.outlineColor,
-          shadowDepth: isActive ? scaledShadow : 1.5 * scaleFactor,
-          shadowColor: normalizedStyle.shadowColor || "#000000",
-          boxEnabled: normalizedStyle.boxEnabled,
-          boxColor: normalizedStyle.boxColor,
-          boxOpacity: normalizedStyle.boxOpacity,
-          scale: slot.scale,
-        });
+        if (isActive) {
+          const cueIdx = slot.key.startsWith("act_") ? Number.parseInt(slot.key.slice(4), 10) : -1;
+          drawActiveCueLines(
+            cueIdx,
+            slot.text.split("\n"),
+            centerY + slot.yUnits * activeFontSize,
+            slot.opacity,
+            slot.scale
+          );
+        } else {
+          drawStyledMultilineText({
+            ctx,
+            lines: slot.text.split("\n"),
+            anchorX,
+            centerY: centerY + slot.yUnits * activeFontSize,
+            align: normalizedStyle.align,
+            fontFamily: normalizedStyle.fontFamily,
+            monochromeEmoji: normalizedStyle.monochromeEmoji,
+            fontSizePx: activeFontSize,
+            bold: false,
+            fillColor: normalizedStyle.textColor,
+            opacity: slot.opacity,
+            outlineWidth: 0,
+            outlineColor: normalizedStyle.outlineColor,
+            shadowDepth: 1.5 * scaleFactor,
+            shadowColor: normalizedStyle.shadowColor || "#000000",
+            boxEnabled: normalizedStyle.boxEnabled,
+            boxColor: normalizedStyle.boxColor,
+            boxOpacity: normalizedStyle.boxOpacity,
+            scale: slot.scale,
+          });
+        }
       }
       return;
     }
@@ -359,28 +518,7 @@ export function createCanvasFrameRenderer(params: {
       });
     }
 
-    drawStyledMultilineText({
-      ctx,
-      lines: activeEntry.lines,
-      anchorX,
-      centerY,
-      align: normalizedStyle.align,
-      fontFamily: normalizedStyle.fontFamily,
-      monochromeEmoji: normalizedStyle.monochromeEmoji,
-      fontSizePx: activeFontSize,
-      bold: normalizedStyle.bold,
-      fillColor: normalizedStyle.textColor,
-      gradientColors: useGradient ? normalizedStyle.textGradientColors : undefined,
-      gradientDirection: normalizedStyle.textGradientDirection,
-      opacity: fadeAlpha,
-      outlineWidth: scaledOutline,
-      outlineColor: normalizedStyle.outlineColor,
-      shadowDepth: scaledShadow,
-      shadowColor: normalizedStyle.shadowColor || "#000000",
-      boxEnabled: normalizedStyle.boxEnabled,
-      boxColor: normalizedStyle.boxColor,
-      boxOpacity: normalizedStyle.boxOpacity,
-    });
+    drawActiveCueLines(activeIdx, activeEntry.lines, centerY, fadeAlpha, 1);
 
     if (showNext && nextEntry) {
       const nextOffset =

@@ -42,7 +42,7 @@ function renderSpriteFromLines(
   const mctx = measureCanvas.getContext("2d");
   if (!mctx) return undefined;
 
-  const { maxLineWidth, totalHeight } = measureStyledMultilineText({
+  const { lineLayouts, maxLineWidth, lineHeight, totalHeight } = measureStyledMultilineText({
     ctx: mctx,
     lines: params.lines,
     fontFamily: params.fontFamily,
@@ -80,6 +80,22 @@ function renderSpriteFromLines(
   const anchorOffsetX = Math.round(marginX - boxLeft);
   const anchorOffsetY = Math.round(height / 2);
 
+  const lineRects = lineLayouts.map((layout, idx) => {
+    const lineStartX =
+      params.align === "left"
+        ? anchorOffsetX
+        : params.align === "right"
+          ? anchorOffsetX - layout.lineWidth
+          : anchorOffsetX - layout.lineWidth / 2;
+    const ly = anchorOffsetY - totalHeight / 2 + idx * lineHeight;
+    return {
+      x: Math.max(0, Math.floor(lineStartX)),
+      y: Math.max(0, Math.floor(ly - lineHeight * 0.15)),
+      width: Math.max(1, Math.ceil(layout.lineWidth)),
+      height: Math.max(1, Math.ceil(lineHeight * 1.3)),
+    };
+  });
+
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -104,6 +120,7 @@ function renderSpriteFromLines(
     height,
     anchorOffsetX,
     anchorOffsetY,
+    lineRects,
   };
 }
 
@@ -233,9 +250,15 @@ export async function buildColorEmojiOverlaySprites(params: {
     const activeFontSize = Math.max(10, normalizedStyle.fontSizePx * scaleFactor);
     const scaledOutline = Math.max(0, normalizedStyle.outlineWidth * scaleFactor);
     const scaledShadow = Math.max(0, normalizedStyle.shadowDepth * scaleFactor);
+    const karaokeEnabled = Boolean(normalizedStyle.karaokeEnabled);
     const useGradient =
+      !karaokeEnabled &&
       normalizedStyle.textColorMode === "gradient" &&
       (normalizedStyle.textGradientColors?.length ?? 0) >= 2;
+    const useKaraokeGradient =
+      karaokeEnabled &&
+      normalizedStyle.karaokeHighlightColorMode === "gradient" &&
+      (normalizedStyle.karaokeHighlightGradientColors?.length ?? 0) >= 2;
     const maxCharsPerLine = computeMaxCharsPerLine({
       width,
       height,
@@ -246,8 +269,10 @@ export async function buildColorEmojiOverlaySprites(params: {
     });
 
     const activeByText: Record<string, RenderedTextSprite> = {};
+    const sungByText: Record<string, RenderedTextSprite> = {};
     const contextByText: Record<string, RenderedTextSprite> = {};
-    const needsContextSprites = normalizedStyle.displayMode !== "single";
+    const needsContextSprites =
+      normalizedStyle.displayMode !== "single" && normalizedStyle.displayMode !== "videoke-2line";
 
     for (const cue of params.cues) {
       const lines = wrapLyricText(cue.text, maxCharsPerLine);
@@ -277,6 +302,33 @@ export async function buildColorEmojiOverlaySprites(params: {
         activeByText[wrappedKey] = activeSprite;
       }
 
+      if (karaokeEnabled) {
+        const sungSprite = renderSpriteFromLines({
+          lines,
+          align: normalizedStyle.align,
+          fontFamily: normalizedStyle.fontFamily,
+          monochromeEmoji: false,
+          fontSizePx: activeFontSize,
+          bold: normalizedStyle.bold,
+          fillColor: normalizedStyle.karaokeHighlightColor || "#00b4ff",
+          gradientColors: useKaraokeGradient
+            ? normalizedStyle.karaokeHighlightGradientColors
+            : undefined,
+          gradientDirection: normalizedStyle.karaokeHighlightGradientDirection,
+          opacity: 1,
+          outlineWidth: scaledOutline,
+          outlineColor: normalizedStyle.outlineColor,
+          shadowDepth: scaledShadow,
+          shadowColor: normalizedStyle.shadowColor || "#000000",
+          boxEnabled: normalizedStyle.boxEnabled,
+          boxColor: normalizedStyle.boxColor,
+          boxOpacity: normalizedStyle.boxOpacity,
+        });
+        if (sungSprite) {
+          sungByText[wrappedKey] = sungSprite;
+        }
+      }
+
       if (needsContextSprites) {
         const contextSprite = renderSpriteFromLines({
           lines,
@@ -302,7 +354,11 @@ export async function buildColorEmojiOverlaySprites(params: {
     }
 
     if (Object.keys(activeByText).length > 0) {
-      const lyricsSprites: ColorEmojiLyricsSprites = { activeByText, contextByText };
+      const lyricsSprites: ColorEmojiLyricsSprites = {
+        activeByText,
+        ...(Object.keys(sungByText).length > 0 ? { sungByText } : {}),
+        contextByText,
+      };
       out.lyrics = lyricsSprites;
     }
   }
