@@ -610,6 +610,7 @@ function buildPresetSummary(preset: PresetData, defaultPresetId: string | null):
     hasLogoImage,
     lyricsEnabled: activeView?.style?.enabled !== false,
     visualizerEnabled: Boolean(activeView?.visualizer?.enabled),
+    particlesEnabled: Boolean(activeView?.particles?.enabled),
     titleCardEnabled: Boolean(activeView?.titleCard?.enabled),
     endCardEnabled: Boolean(activeView?.endCard?.enabled),
   };

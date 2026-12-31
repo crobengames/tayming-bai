@@ -45,13 +45,14 @@ function shallowOrJsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): boolean {
+export function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): boolean {
   if (Object.is(a, b)) return true;
   return (
     a.customized === b.customized &&
     a.bgAsset?.id === b.bgAsset?.id &&
     a.logoAsset?.id === b.logoAsset?.id &&
     shallowOrJsonEqual(a.background, b.background) &&
+    shallowOrJsonEqual(a.particles, b.particles) &&
     shallowOrJsonEqual(a.logo, b.logo) &&
     shallowOrJsonEqual(a.style, b.style) &&
     shallowOrJsonEqual(a.visualizer, b.visualizer) &&

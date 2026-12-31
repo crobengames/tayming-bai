@@ -329,8 +329,11 @@ export async function renderHeatWarpMapMovies(params: {
 
       const okX = stdinX.write(xBuf);
       const okY = stdinY.write(yBuf);
-      if (!okX) await encX.waitForDrain();
-      if (!okY) await encY.waitForDrain();
+      const drainX = okX ? null : encX.waitForDrain();
+      const drainY = okY ? null : encY.waitForDrain();
+      if (drainX || drainY) {
+        await Promise.all([drainX, drainY]);
+      }
     }
   } finally {
     for (const st of [stdinX, stdinY]) {

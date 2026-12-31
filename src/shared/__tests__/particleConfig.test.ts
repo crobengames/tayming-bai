@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createInitialAspectViewsSnapshot } from "../aspectViews";
+import { areAspectViewsEqual } from "../../hooks/useEditorHistory";
 import {
   DEFAULT_PARTICLES_CONFIG,
   PARTICLE_COUNT_MAX,
@@ -102,5 +104,16 @@ describe("particleConfig", () => {
       seeds.add(s);
     }
     expect(seeds.size).toBeGreaterThan(10);
+  });
+
+  it("detects particle edits in editor history equality checks", () => {
+    const views = createInitialAspectViewsSnapshot();
+    const base = { ...views["16:9"], customized: true };
+    const toggledOn = { ...base, particles: { ...base.particles, enabled: true } };
+    const reseeded = { ...toggledOn, particles: { ...toggledOn.particles, seed: 9999 } };
+
+    expect(areAspectViewsEqual(base, base)).toBe(true);
+    expect(areAspectViewsEqual(base, toggledOn)).toBe(false);
+    expect(areAspectViewsEqual(toggledOn, reseeded)).toBe(false);
   });
 });

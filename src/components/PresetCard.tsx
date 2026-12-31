@@ -147,6 +147,11 @@ export function PresetCard({
             >
               {preset.visualizerEnabled ? "Visualizer On" : "Visualizer Off"}
             </span>
+            {preset.particlesEnabled && (
+              <span className="rounded border border-[#FF6600]/40 bg-[#FF6600]/15 px-1.5 py-0.5 text-amber-200">
+                Particles On
+              </span>
+            )}
             {preset.titleCardEnabled && (
               <span className="rounded border border-[#FF6600]/40 bg-[#FF6600]/15 px-1.5 py-0.5 text-amber-200">
                 Title Card On
