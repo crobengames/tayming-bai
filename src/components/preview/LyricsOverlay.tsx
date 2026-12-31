@@ -16,9 +16,21 @@ import {
   evaluateScrollTracksAtTime,
   INACTIVE_SCALE,
 } from "../../shared/lyricTimeline";
+import {
+  COUNTDOWN_TOTAL_DOTS,
+  buildKaraokeCountdowns,
+  buildKaraokeLinesForCue,
+  buildVideokeTwoLineTracks,
+  computeVideokeLaneYUnits,
+  evaluateCountdownAtTime,
+  evaluateKaraokeCueAtTime,
+  evaluateVideokeTracksAtTime,
+  type EvaluatedCountdown,
+  type KaraokeWrappedLine,
+} from "../../shared/karaoke";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
 import { buildFontFamilyWithEmoji } from "../../shared/emoji";
-import { StyledTextContent } from "./StyledTextContent";
+import { StyledTextContent, type KaraokeTextRenderProps } from "./StyledTextContent";
 
 interface LyricsOverlayProps {
   shiftedCues: LyricCue[];
@@ -32,6 +44,12 @@ interface LyricsOverlayProps {
   titleCardWindow?: { startSec: number; endSec: number } | null;
   endCardWindow?: { startSec: number; endSec: number; holdAtEnd?: boolean } | null;
   onPointerDown: (e: React.PointerEvent) => void;
+}
+
+function parseActiveCueIndexFromScrollKey(key: string): number {
+  if (!key.startsWith("act_")) return -1;
+  const parsed = Number.parseInt(key.slice(4), 10);
+  return Number.isFinite(parsed) ? parsed : -1;
 }
 
 export const LyricsOverlay = memo(function LyricsOverlay({
@@ -48,6 +66,13 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   onPointerDown,
 }: LyricsOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
+
+  const karaokeEnabled = Boolean(style.karaokeEnabled);
+  const karaokeMode = style.karaokeMode ?? "wipe";
+  const karaokeUnit = style.karaokeUnit ?? "syllable";
+  const karaokeLeadInMs = style.karaokeLeadInMs ?? 0;
+  const karaokeCountdownEnabled = karaokeEnabled && Boolean(style.karaokeCountdownEnabled);
+  const isVideokeTwoLine = style.displayMode === "videoke-2line";
 
   const { refWidth, refHeight } = getAspectRatioMetrics(aspectRatio);
   const maxCharsPerLine = useMemo(
@@ -69,14 +94,27 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         const lines = wrapLyricText(cue.text, maxCharsPerLine);
         return {
           cue: { ...cue, text: lines.join("\n") },
+          lines,
           lineCount: Math.max(1, lines.length),
         };
       }),
     [shiftedCues, maxCharsPerLine]
   );
 
+  const karaokeLinesByCue = useMemo<KaraokeWrappedLine[][]>(() => {
+    if (!karaokeEnabled) return [];
+    return wrappedShiftedCues.map((entry) =>
+      buildKaraokeLinesForCue({
+        cue: entry.cue,
+        wrappedLines: entry.lines,
+        unit: karaokeUnit,
+        leadInMs: karaokeLeadInMs,
+      })
+    );
+  }, [karaokeEnabled, wrappedShiftedCues, karaokeUnit, karaokeLeadInMs]);
+
   const scrollTracks = useMemo(() => {
-    if (style.transitionEffect !== "scroll") return [];
+    if (isVideokeTwoLine || style.transitionEffect !== "scroll") return [];
     const windows = buildLyricWindows(wrappedShiftedCues.map((w) => w.cue));
     return buildScrollSlotTracks(
       windows,
@@ -86,6 +124,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
       wrappedShiftedCues.map((w) => w.lineCount)
     );
   }, [
+    isVideokeTwoLine,
     wrappedShiftedCues,
     style.transitionEffect,
     style.displayMode,
@@ -94,14 +133,45 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     style.inactiveOpacity,
   ]);
 
+  const videokeTracks = useMemo(() => {
+    if (!isVideokeTwoLine) return [];
+    return buildVideokeTwoLineTracks(
+      wrappedShiftedCues,
+      style.transitionMs ?? style.fadeMs ?? 240
+    );
+  }, [isVideokeTwoLine, wrappedShiftedCues, style.transitionMs, style.fadeMs]);
+
+  const countdownWindows = useMemo(() => {
+    if (!karaokeCountdownEnabled) return [];
+    return buildKaraokeCountdowns(wrappedShiftedCues, {
+      displayMode: style.displayMode,
+      leadInMs: karaokeLeadInMs,
+    });
+  }, [karaokeCountdownEnabled, wrappedShiftedCues, style.displayMode, karaokeLeadInMs]);
+
   const placeholderLines = useMemo(
     () => ({
       active: wrapLyricText("Your timed lyrics appear here", maxCharsPerLine),
       prev: wrapLyricText("Previous line (dimmed)", maxCharsPerLine),
-      next: wrapLyricText("Upcoming line (dimmed)", maxCharsPerLine),
+      next: wrapLyricText("Upcoming line (ready to sing)", maxCharsPerLine),
     }),
     [maxCharsPerLine]
   );
+
+  const placeholderKaraoke = useMemo<KaraokeWrappedLine[]>(() => {
+    if (!karaokeEnabled) return [];
+    return buildKaraokeLinesForCue({
+      cue: {
+        id: "__placeholder__",
+        startSec: 0,
+        endSec: 4,
+        text: placeholderLines.active.join(" "),
+      },
+      wrappedLines: placeholderLines.active,
+      unit: karaokeUnit,
+      leadInMs: 0,
+    });
+  }, [karaokeEnabled, placeholderLines.active, karaokeUnit]);
 
   // Compute CSS text scale matching FFmpeg PlayRes short edge (1080p reference)
   const shortEdge = Math.min(stageSize.width, stageSize.height);
@@ -143,7 +213,9 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   ]);
 
   const useTextGradient =
-    style.textColorMode === "gradient" && (style.textGradientColors?.length ?? 0) >= 2;
+    !karaokeEnabled &&
+    style.textColorMode === "gradient" &&
+    (style.textGradientColors?.length ?? 0) >= 2;
 
   const textGradientCss = useMemo(
     () =>
@@ -151,6 +223,26 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         ? buildLinearGradientCss(style.textGradientColors, style.textGradientDirection)
         : undefined,
     [useTextGradient, style.textGradientColors, style.textGradientDirection]
+  );
+
+  const useKaraokeGradient =
+    karaokeEnabled &&
+    style.karaokeHighlightColorMode === "gradient" &&
+    (style.karaokeHighlightGradientColors?.length ?? 0) >= 2;
+
+  const karaokeHighlightGradientCss = useMemo(
+    () =>
+      useKaraokeGradient
+        ? buildLinearGradientCss(
+            style.karaokeHighlightGradientColors,
+            style.karaokeHighlightGradientDirection
+          )
+        : undefined,
+    [
+      useKaraokeGradient,
+      style.karaokeHighlightGradientColors,
+      style.karaokeHighlightGradientDirection,
+    ]
   );
 
   const boxStyle = useMemo(
@@ -171,13 +263,32 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     [style.fontFamily, monochromeEmoji]
   );
 
-  const renderActiveTextSpan = (text: string) => (
+  const buildKaraokeRenderProps = (
+    cueIdx: number,
+    evalTimeSec: number
+  ): KaraokeTextRenderProps | undefined => {
+    if (!karaokeEnabled) return undefined;
+    const kLines = cueIdx === -2 ? placeholderKaraoke : karaokeLinesByCue[cueIdx];
+    if (!kLines || kLines.length === 0) return undefined;
+    return {
+      lines: evaluateKaraokeCueAtTime(kLines, evalTimeSec, karaokeMode),
+      highlightColor: style.karaokeHighlightColor || "#00b4ff",
+      highlightGradientCss: karaokeHighlightGradientCss,
+    };
+  };
+
+  const renderActiveTextSpan = (
+    text: string,
+    cueIdx = -1,
+    evalTimeSec = currentTime
+  ) => (
     <StyledTextContent
       text={text}
       monochromeEmoji={monochromeEmoji}
       boxStyle={boxStyle}
       gradientCss={useTextGradient ? textGradientCss : undefined}
       textShadow={textShadow}
+      karaoke={buildKaraokeRenderProps(cueIdx, evalTimeSec)}
     />
   );
 
@@ -188,6 +299,58 @@ export const LyricsOverlay = memo(function LyricsOverlay({
       boxStyle={boxStyle}
     />
   );
+
+  const renderCountdownOverlay = (cd: EvaluatedCountdown | null) => {
+    if (!cd) return null;
+    const dotSize = Math.max(6, Math.round(activeFontSize * 0.28));
+    const dotGap = Math.max(4, Math.round(dotSize * 0.75));
+    const justify =
+      style.align === "left"
+        ? "flex-start"
+        : style.align === "right"
+          ? "flex-end"
+          : "center";
+    const borderPx = Math.max(1, Math.round(Math.max(1.5, style.outlineWidth * 0.65) * scaleFactor));
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: `calc(50% + ${cd.yUnits * activeFontSize}px)`,
+          transform: "translateY(-50%)",
+          display: "flex",
+          justifyContent: justify,
+          alignItems: "center",
+          gap: `${dotGap}px`,
+          opacity: cd.opacity,
+        }}
+      >
+        {Array.from({ length: cd.totalDots }, (_, idx) => {
+          const isLit = idx < cd.activeDots;
+          return (
+            <span
+              key={idx}
+              style={{
+                width: `${dotSize}px`,
+                height: `${dotSize}px`,
+                borderRadius: "9999px",
+                backgroundColor: isLit
+                  ? style.karaokeCountdownColor || "#ffd400"
+                  : hexToRgba(style.textColor, 0.22),
+                border: `${borderPx}px solid ${style.outlineColor || "#000000"}`,
+                boxShadow: isLit
+                  ? `0 0 ${Math.round(dotSize * 0.55)}px ${hexToRgba(style.karaokeCountdownColor || "#ffd400", 0.65)}`
+                  : "none",
+              }}
+            />
+          );
+        })}
+      </div>
+    );
+  };
 
   const activeIdx = findActiveCueIndex(shiftedCues, currentTime);
   const contextIdx = isPlaying ? activeIdx : findDisplayContextIndex(shiftedCues, currentTime);
@@ -212,6 +375,201 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         : -1;
   const isPlaceholderPreview = !shouldSuppressIdle && shiftedCues.length === 0 && !isPlaying;
 
+  const activeCountdown: EvaluatedCountdown | null = useMemo(() => {
+    if (!karaokeCountdownEnabled) return null;
+    if (isPlaceholderPreview) {
+      const topUnits = isVideokeTwoLine
+        ? computeVideokeLaneYUnits(0, placeholderLines.active.length, placeholderLines.next.length) -
+          (placeholderLines.active.length * ACTIVE_LINE_HEIGHT_MULT) / 2 -
+          ACTIVE_LINE_HEIGHT_MULT * 0.68
+        : -(placeholderLines.active.length * ACTIVE_LINE_HEIGHT_MULT) / 2 -
+          ACTIVE_LINE_HEIGHT_MULT * 0.68;
+      return {
+        key: "placeholder_cd",
+        activeDots: COUNTDOWN_TOTAL_DOTS,
+        totalDots: COUNTDOWN_TOTAL_DOTS,
+        yUnits: topUnits,
+        opacity: 0.95,
+      };
+    }
+    return evaluateCountdownAtTime(countdownWindows, currentTime);
+  }, [
+    karaokeCountdownEnabled,
+    isPlaceholderPreview,
+    isVideokeTwoLine,
+    placeholderLines.active.length,
+    placeholderLines.next.length,
+    countdownWindows,
+    currentTime,
+  ]);
+
+  const ringClass = isDragging
+    ? "ring-2 ring-[#FF6600]"
+    : "hover:ring-1 hover:ring-dashed hover:ring-[#FF6600]/60";
+
+  // Classic Philippine 2-Line Alternating Videoke Layout
+  if (isVideokeTwoLine) {
+    const waitingOp = Math.max(0.55, style.inactiveOpacity ?? 0.85);
+    const liveSlots =
+      !isPlaceholderPreview && shiftedCues.length > 0
+        ? evaluateVideokeTracksAtTime(videokeTracks, currentTime, waitingOp)
+        : [];
+
+    const useStaticVideokePreview =
+      isPlaceholderPreview || (liveSlots.length === 0 && !isPlaying && previewCueIdx !== -1);
+
+    const staticHitHeight = activeFontSize * 4.4;
+
+    if (!useStaticVideokePreview) {
+      if (liveSlots.length === 0 && !activeCountdown) return null;
+
+      return (
+        <div
+          data-stage-overlay="lyrics"
+          onPointerDown={onPointerDown}
+          style={{
+            left: `${style.x * 100}%`,
+            top: `${style.y * 100}%`,
+            width: `${style.maxWidthPct * 100}%`,
+            height: `${staticHitHeight}px`,
+            textAlign: style.align,
+            fontFamily: fontFamilyCss,
+            zIndex,
+          }}
+          className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+          title="Drag to reposition lyrics"
+        >
+          {renderCountdownOverlay(activeCountdown)}
+          {liveSlots.map((slot) => (
+            <div
+              key={slot.key}
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: `calc(50% + ${slot.yUnits * activeFontSize}px)`,
+                transform: "translateY(-50%)",
+                fontSize: `${activeFontSize}px`,
+                fontWeight: style.bold ? 700 : 400,
+                color: style.textColor,
+                opacity: slot.opacity,
+                lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+                whiteSpace: "pre-line",
+                textShadow: karaokeEnabled || useTextGradient ? "none" : textShadow,
+              }}
+            >
+              {renderActiveTextSpan(slot.text, slot.cueIndex, currentTime)}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    // Static / placeholder preview for videoke-2line
+    const topIdx = isPlaceholderPreview ? -2 : previewCueIdx;
+    const botIdx =
+      isPlaceholderPreview
+        ? -3
+        : previewCueIdx !== -1 && previewCueIdx + 1 < wrappedShiftedCues.length
+          ? previewCueIdx + 1
+          : -1;
+    const topText = isPlaceholderPreview
+      ? placeholderLines.active.join("\n")
+      : topIdx >= 0
+        ? wrappedShiftedCues[topIdx].cue.text
+        : "";
+    const botText = isPlaceholderPreview
+      ? placeholderLines.next.join("\n")
+      : botIdx >= 0
+        ? wrappedShiftedCues[botIdx].cue.text
+        : "";
+
+    if (!topText && !botText && !activeCountdown) return null;
+
+    const topLines = isPlaceholderPreview
+      ? Math.max(1, placeholderLines.active.length)
+      : topIdx >= 0
+        ? wrappedShiftedCues[topIdx].lineCount
+        : 1;
+    const botLines = isPlaceholderPreview
+      ? Math.max(1, placeholderLines.next.length)
+      : botIdx >= 0
+        ? wrappedShiftedCues[botIdx].lineCount
+        : 1;
+    const topY = computeVideokeLaneYUnits(0, topLines, botLines) * activeFontSize;
+    const botY = computeVideokeLaneYUnits(1, topLines, botLines) * activeFontSize;
+
+    const sampleEvalTime = isPlaceholderPreview
+      ? 2.2
+      : topIdx >= 0
+        ? currentTime >= wrappedShiftedCues[topIdx].cue.startSec
+          ? currentTime
+          : wrappedShiftedCues[topIdx].cue.startSec +
+            (wrappedShiftedCues[topIdx].cue.endSec - wrappedShiftedCues[topIdx].cue.startSec) * 0.45
+        : currentTime;
+
+    return (
+      <div
+        data-stage-overlay="lyrics"
+        onPointerDown={onPointerDown}
+        style={{
+          left: `${style.x * 100}%`,
+          top: `${style.y * 100}%`,
+          width: `${style.maxWidthPct * 100}%`,
+          height: `${staticHitHeight}px`,
+          textAlign: style.align,
+          fontFamily: fontFamilyCss,
+          opacity: isPlaceholderPreview ? 0.92 : 1,
+          zIndex,
+        }}
+        className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+        title="Drag to reposition lyrics"
+      >
+        {renderCountdownOverlay(activeCountdown)}
+        {topText && (
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: `calc(50% + ${topY}px)`,
+              transform: "translateY(-50%)",
+              fontSize: `${activeFontSize}px`,
+              fontWeight: style.bold ? 700 : 400,
+              color: style.textColor,
+              lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+              whiteSpace: "pre-line",
+              textShadow: karaokeEnabled || useTextGradient ? "none" : textShadow,
+            }}
+          >
+            {renderActiveTextSpan(topText, topIdx, sampleEvalTime)}
+          </div>
+        )}
+        {botText && (
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: `calc(50% + ${botY}px)`,
+              transform: "translateY(-50%)",
+              fontSize: `${activeFontSize}px`,
+              fontWeight: style.bold ? 700 : 400,
+              color: style.textColor,
+              opacity: waitingOp,
+              lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+              whiteSpace: "pre-line",
+              textShadow: textShadow,
+            }}
+          >
+            {renderContextTextSpan(botText)}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Standard modes: single, current-next, three-line
   const transitionMs = style.transitionMs ?? style.fadeMs ?? 280;
   let fadeAlpha = 1;
   if (style.transitionEffect === "fade" && activeIdx !== -1 && transitionMs > 0) {
@@ -286,11 +644,9 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     (isPlaceholderPreview ||
       (evaluatedScrollSlots.length === 0 && !isPlaying && previewCueIdx !== -1));
 
-  const ringClass = isDragging
-    ? "ring-2 ring-[#FF6600]"
-    : "hover:ring-1 hover:ring-dashed hover:ring-[#FF6600]/60";
-
   if (style.transitionEffect === "scroll" && !useStaticPreviewInScroll) {
+    if (evaluatedScrollSlots.length === 0 && !activeCountdown) return null;
+
     return (
       <div
         data-stage-overlay="lyrics"
@@ -307,8 +663,10 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
         title="Drag to reposition lyrics"
       >
+        {renderCountdownOverlay(activeCountdown)}
         {evaluatedScrollSlots.map((slot) => {
           const isActive = slot.role === "active";
+          const slotCueIdx = isActive ? parseActiveCueIndexFromScrollKey(slot.key) : -1;
           return (
             <div
               key={slot.key}
@@ -331,7 +689,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
                 lineHeight: ACTIVE_LINE_HEIGHT_MULT,
                 whiteSpace: "pre-line",
                 textShadow:
-                  isActive && useTextGradient
+                  isActive && (useTextGradient || karaokeEnabled)
                     ? "none"
                     : isActive
                       ? textShadow
@@ -340,11 +698,9 @@ export const LyricsOverlay = memo(function LyricsOverlay({
                         : "0 1px 4px rgba(0,0,0,0.6)",
               }}
             >
-              {isActive ? (
-                renderActiveTextSpan(slot.text)
-              ) : (
-                renderContextTextSpan(slot.text)
-              )}
+              {isActive
+                ? renderActiveTextSpan(slot.text, slotCueIdx, currentTime)
+                : renderContextTextSpan(slot.text)}
             </div>
           );
         })}
@@ -352,7 +708,17 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     );
   }
 
-  if (!activeText && !prevText && !nextText) return null;
+  if (!activeText && !prevText && !nextText && !activeCountdown) return null;
+
+  const staticActiveCueIdx = isPlaceholderPreview ? -2 : previewCueIdx;
+  const staticEvalTime = isPlaceholderPreview
+    ? 2.2
+    : previewCueIdx >= 0 && !isPlaying && currentTime < wrappedShiftedCues[previewCueIdx].cue.startSec
+      ? wrappedShiftedCues[previewCueIdx].cue.startSec +
+        (wrappedShiftedCues[previewCueIdx].cue.endSec -
+          wrappedShiftedCues[previewCueIdx].cue.startSec) *
+          0.45
+      : currentTime;
 
   return (
     <div
@@ -371,6 +737,8 @@ export const LyricsOverlay = memo(function LyricsOverlay({
       className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
       title="Drag to reposition lyrics"
     >
+      {renderCountdownOverlay(activeCountdown)}
+
       {showPrevSlot && prevText && (
         <div
           style={{
@@ -403,10 +771,10 @@ export const LyricsOverlay = memo(function LyricsOverlay({
             color: style.textColor,
             lineHeight: ACTIVE_LINE_HEIGHT_MULT,
             whiteSpace: "pre-line",
-            textShadow: useTextGradient ? "none" : textShadow,
+            textShadow: useTextGradient || karaokeEnabled ? "none" : textShadow,
           }}
         >
-          {renderActiveTextSpan(activeText)}
+          {renderActiveTextSpan(activeText, staticActiveCueIdx, staticEvalTime)}
         </div>
       )}
 
