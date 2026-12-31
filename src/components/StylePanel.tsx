@@ -36,6 +36,7 @@ import {
 } from "../shared/positionPresets";
 import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/titleCard";
 import { EndCardControls } from "./EndCardControls";
+import { KaraokeControls } from "./KaraokeControls";
 import { SliderInput } from "./SliderInput";
 import { TitleCardControls } from "./TitleCardControls";
 import { ColorFillControl } from "./ui/ColorFillControl";
@@ -109,6 +110,7 @@ export const StylePanel = memo(function StylePanel({
   onResetStyleAndVisualizer,
 }: StylePanelProps) {
   const showInactiveControls = style.displayMode !== "single";
+  const isVideokeTwoLine = style.displayMode === "videoke-2line";
   const lyricsVisible = style.enabled !== false;
 
   const userPresets = useMemo(() => presets.filter((p) => !p.builtIn), [presets]);
@@ -313,12 +315,13 @@ export const StylePanel = memo(function StylePanel({
             Lyrics &amp; subtitles are hidden in both Preview and MP4 Export.
           </div>
         )}
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-2 gap-1">
           {(
             [
               { id: "single", label: "Current", desc: "Active only" },
               { id: "current-next", label: "Curr + Next", desc: "2 lines" },
               { id: "three-line", label: "Prev + Curr + Next", desc: "3 lines" },
+              { id: "videoke-2line", label: "Videoke 2-Line", desc: "Fixed top/bot" },
             ] as Array<{ id: DisplayMode; label: string; desc: string }>
           ).map((mode) => (
             <button
@@ -344,30 +347,37 @@ export const StylePanel = memo(function StylePanel({
           Transition Effect
         </div>
 
-        <div className="grid grid-cols-3 gap-1">
-          {(
-            [
-              { id: "scroll", label: "Scroll Up" },
-              { id: "fade", label: "Fade" },
-              { id: "none", label: "None" },
-            ] as Array<{ id: TransitionEffect; label: string }>
-          ).map((eff) => (
-            <button
-              key={eff.id}
-              type="button"
-              onClick={() => onChangeStyle({ transitionEffect: eff.id })}
-              className={`rounded border py-1.5 text-[11px] font-medium transition ${
-                style.transitionEffect === eff.id
-                  ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
-                  : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:text-white"
-              }`}
-            >
-              {eff.label}
-            </button>
-          ))}
-        </div>
+        {isVideokeTwoLine ? (
+          <div className="text-[10px] leading-relaxed text-neutral-400">
+            Videoke 2-Line keeps Top and Bottom lines fixed in place and cross-fades cleanly between
+            alternating cues.
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-1">
+            {(
+              [
+                { id: "scroll", label: "Scroll Up" },
+                { id: "fade", label: "Fade" },
+                { id: "none", label: "None" },
+              ] as Array<{ id: TransitionEffect; label: string }>
+            ).map((eff) => (
+              <button
+                key={eff.id}
+                type="button"
+                onClick={() => onChangeStyle({ transitionEffect: eff.id })}
+                className={`rounded border py-1.5 text-[11px] font-medium transition ${
+                  style.transitionEffect === eff.id
+                    ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
+                    : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:text-white"
+                }`}
+              >
+                {eff.label}
+              </button>
+            ))}
+          </div>
+        )}
 
-        {style.transitionEffect !== "none" && (
+        {(isVideokeTwoLine || style.transitionEffect !== "none") && (
           <SliderInput
             label="Transition Speed"
             value={style.transitionMs}
@@ -386,10 +396,10 @@ export const StylePanel = memo(function StylePanel({
 
         {showInactiveControls && (
           <SliderInput
-            label="Prev / Next Opacity"
+            label={isVideokeTwoLine ? "Waiting Line Opacity" : "Prev / Next Opacity"}
             value={style.inactiveOpacity}
             min={0.2}
-            max={0.75}
+            max={1}
             step={0.05}
             displayScale={100}
             suffix="%"
@@ -397,6 +407,9 @@ export const StylePanel = memo(function StylePanel({
           />
         )}
       </section>
+
+      {/* 2b. Karaoke / Videoke Effect */}
+      <KaraokeControls style={style} onChangeStyle={onChangeStyle} />
 
       {/* 3. Typography */}
       <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
@@ -503,23 +516,43 @@ export const StylePanel = memo(function StylePanel({
           Lyrics Color, Stroke &amp; Shadow
         </div>
 
-        <ColorFillControl
-          label="Text Color"
-          colorMode={style.textColorMode || "solid"}
-          solidColor={style.textColor}
-          gradientColors={style.textGradientColors || DEFAULT_LYRICS_STYLE.textGradientColors}
-          gradientDirection={style.textGradientDirection || "horizontal"}
-          defaultGradientColors={DEFAULT_LYRICS_STYLE.textGradientColors}
-          onChangeMode={(mode) => onChangeStyle({ textColorMode: mode })}
-          onChangeSolidColor={(hex) => onChangeStyle({ textColor: hex })}
-          onChangeGradientColors={(colors) => onChangeStyle({ textGradientColors: colors })}
-          onChangeGradientDirection={(dir) => onChangeStyle({ textGradientDirection: dir })}
-        />
+        {style.karaokeEnabled ? (
+          <label className="block space-y-1">
+            <span className="text-[11px] text-neutral-400">Unsung Text Color</span>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                value={style.textColor}
+                onChange={(e) => onChangeStyle({ textColor: e.target.value })}
+                className="h-7 w-9 shrink-0 rounded"
+              />
+              <span className="font-mono text-[11px] text-neutral-300">{style.textColor}</span>
+              <span className="ml-auto text-[10px] text-neutral-500">
+                Sweeps into Sung Color above
+              </span>
+            </div>
+          </label>
+        ) : (
+          <>
+            <ColorFillControl
+              label="Text Color"
+              colorMode={style.textColorMode || "solid"}
+              solidColor={style.textColor}
+              gradientColors={style.textGradientColors || DEFAULT_LYRICS_STYLE.textGradientColors}
+              gradientDirection={style.textGradientDirection || "horizontal"}
+              defaultGradientColors={DEFAULT_LYRICS_STYLE.textGradientColors}
+              onChangeMode={(mode) => onChangeStyle({ textColorMode: mode })}
+              onChangeSolidColor={(hex) => onChangeStyle({ textColor: hex })}
+              onChangeGradientColors={(colors) => onChangeStyle({ textGradientColors: colors })}
+              onChangeGradientDirection={(dir) => onChangeStyle({ textGradientDirection: dir })}
+            />
 
-        {style.textColorMode === "gradient" && showInactiveControls && (
-          <div className="text-[10px] text-neutral-400">
-            Gradient applies to the active line; Prev/Next lines stay dimmed solid for readability.
-          </div>
+            {style.textColorMode === "gradient" && showInactiveControls && (
+              <div className="text-[10px] text-neutral-400">
+                Gradient applies to the active line; Prev/Next lines stay dimmed solid for readability.
+              </div>
+            )}
+          </>
         )}
 
         {/* Stroke */}

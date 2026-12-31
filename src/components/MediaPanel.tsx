@@ -55,8 +55,8 @@ interface MediaPanelProps {
   onChangeLanguage: (code: string) => void;
   onChangeCustomLanguage: (value: string) => void;
   onChangePastedLyrics: (value: string) => void;
-  onGenerateLyrics: () => void;
-  onAlignLyrics: () => void;
+  onGenerateLyrics: (wordLevelTiming?: boolean) => void;
+  onAlignLyrics: (wordLevelTiming?: boolean) => void;
   onCancelLyrics: () => void;
   onImportSubtitleFile: (file: File) => void;
   onImportSubtitleText: (text: string) => void;
@@ -102,6 +102,7 @@ export const MediaPanel = memo(function MediaPanel({
 }: MediaPanelProps) {
   const [sourceTab, setSourceTab] = useState<LyricsSourceTab>("paste");
   const [importText, setImportText] = useState("");
+  const [wordLevelTiming, setWordLevelTiming] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
@@ -360,10 +361,22 @@ export const MediaPanel = memo(function MediaPanel({
                 </button>
               )}
             </div>
+            <label
+              className="flex cursor-pointer items-center justify-between gap-2 rounded border border-[#3a3a3a] bg-[#1e1e1e] px-2 py-1.5 text-[11px] text-neutral-300"
+              title="Ask Gemini for per-word timestamps to sharpen Karaoke color sweep rhythm (slightly slower)"
+            >
+              <span>Word-level timing (Karaoke)</span>
+              <input
+                type="checkbox"
+                checked={wordLevelTiming}
+                onChange={(e) => setWordLevelTiming(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#3771C8]"
+              />
+            </label>
             <button
               type="button"
               disabled={!audioAsset || cleanedLineCount === 0 || isProcessingLyrics}
-              onClick={onAlignLyrics}
+              onClick={() => onAlignLyrics(wordLevelTiming)}
               className="flex w-full items-center justify-center gap-1.5 rounded-md bg-[#3771C8] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#2f62b0] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isProcessingLyrics ? (
@@ -382,10 +395,22 @@ export const MediaPanel = memo(function MediaPanel({
               Gemini listens to your uploaded audio and automatically transcribes and times every
               sung or spoken line in the selected language.
             </p>
+            <label
+              className="flex cursor-pointer items-center justify-between gap-2 rounded border border-[#3a3a3a] bg-[#1e1e1e] px-2 py-1.5 text-[11px] text-neutral-300"
+              title="Ask Gemini for per-word timestamps to sharpen Karaoke color sweep rhythm (slightly slower)"
+            >
+              <span>Word-level timing (Karaoke)</span>
+              <input
+                type="checkbox"
+                checked={wordLevelTiming}
+                onChange={(e) => setWordLevelTiming(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#3771C8]"
+              />
+            </label>
             <button
               type="button"
               disabled={!audioAsset || isProcessingLyrics}
-              onClick={onGenerateLyrics}
+              onClick={() => onGenerateLyrics(wordLevelTiming)}
               className="flex w-full items-center justify-center gap-1.5 rounded-md bg-[#3771C8] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#2f62b0] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isProcessingLyrics ? (

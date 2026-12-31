@@ -1206,11 +1206,21 @@ export default function App() {
   );
 
   const handleGenerateLyrics = useCallback(
-    () => void lyricsJobs.callGeminiLyrics("generate"),
+    (wordLevelTiming?: boolean) =>
+      void lyricsJobs.callGeminiLyrics("generate", { wordLevelTiming }),
     [lyricsJobs.callGeminiLyrics]
   );
   const handleAlignLyrics = useCallback(
-    () => void lyricsJobs.callGeminiLyrics("align"),
+    (wordLevelTiming?: boolean) =>
+      void lyricsJobs.callGeminiLyrics("align", { wordLevelTiming }),
+    [lyricsJobs.callGeminiLyrics]
+  );
+  const handleAlignWords = useCallback(
+    () =>
+      void lyricsJobs.callGeminiLyrics("align-words", {
+        wordLevelTiming: true,
+        existingCues: editorRef.current.cues,
+      }),
     [lyricsJobs.callGeminiLyrics]
   );
   const handleImportSubtitleText = useCallback(
@@ -1529,9 +1539,14 @@ export default function App() {
                 duration={playback.duration}
                 outputName={exportConfig.outputName}
                 lyricsVisible={style.enabled !== false}
+                karaokeUnit={style.karaokeUnit ?? "syllable"}
+                hasAudio={Boolean(audioAsset)}
+                isProcessingLyrics={lyricsJobs.isProcessingLyrics}
                 onToggleLyricsVisible={handleToggleLyricsVisible}
                 onChangeCues={handleChangeCues}
                 onSeek={playback.handleSeek}
+                onPlayFrom={playback.handlePlayFrom}
+                onAlignWords={handleAlignWords}
               />
             )}
             {rightTab === "style" && (

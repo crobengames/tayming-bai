@@ -237,6 +237,18 @@ export function useAudioPlayback({
     [applyLiveAudioGain, playbackStore]
   );
 
+  const handlePlayFrom = useCallback(
+    (sec: number) => {
+      handleSeek(sec);
+      const el = audioRef.current;
+      if (!el) return;
+      el.play().catch((err) =>
+        livePlaybackRef.current.onError(errorMessage(err, "Playback failed."))
+      );
+    },
+    [handleSeek]
+  );
+
   const handleScrubStart = useCallback(() => {
     isScrubbingRef.current = true;
   }, []);
@@ -324,6 +336,7 @@ export function useAudioPlayback({
     handleTogglePlay,
     handleTogglePreviewClip,
     handleSeek,
+    handlePlayFrom,
     handleScrubStart,
     handleScrubEnd,
     handleChangeVolume,
