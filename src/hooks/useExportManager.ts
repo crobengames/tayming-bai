@@ -294,6 +294,7 @@ export function useExportManager(params: UseExportManagerParams) {
             const { jobId, downloadName, targetPath } = await startExportRequest({
               audioAssetId: p.audioAsset.id,
               background: view.background,
+              particles: view.particles,
               logo: view.logo,
               style: view.style,
               visualizer: view.visualizer,

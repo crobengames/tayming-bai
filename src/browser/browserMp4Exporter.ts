@@ -7,6 +7,7 @@ import {
 } from "mediabunny";
 import {
   getCurrentYearString,
+  normalizeParticlesConfig,
   normalizeVisualizerConfig,
   stripMp4Extension,
   type ExportJobProgress,
@@ -199,12 +200,18 @@ async function runBrowserMp4Export(
     });
 
     const normalizedViz = normalizeVisualizerConfig(payload.visualizer);
+    const normalizedParticles = normalizeParticlesConfig(payload.particles);
+    const needsAudioAnalysis =
+      normalizedViz.enabled ||
+      (normalizedParticles.enabled && normalizedParticles.audioReactivity > 0.001);
     let visualizerTrack: VisualizerTrackData | null = null;
-    if (normalizedViz.enabled) {
+    if (needsAudioAnalysis) {
       emitProgress(job, {
         status: "running",
         progress: 6,
-        message: "Analyzing audio for visualizer...",
+        message: normalizedViz.enabled
+          ? "Analyzing audio for visualizer..."
+          : "Analyzing audio for reactive particles...",
       });
       const left = resampleChannel(
         decodedAudio.getChannelData(0),
@@ -271,6 +278,7 @@ async function runBrowserMp4Export(
       fadeConfig,
       background: payload.background,
       bgImage,
+      particles: payload.particles,
       logo: payload.logo,
       logoImage,
       style: payload.style,

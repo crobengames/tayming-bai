@@ -9,6 +9,7 @@ import type {
   LyricCue,
   LyricsStyleConfig,
   OverlayLayerId,
+  ParticlesConfig,
   TitleCardConfig,
   TitleCardText,
   VisualizerConfig,
@@ -119,6 +120,7 @@ export function revealExportFile(filePath: string): Promise<{ revealed?: boolean
 export interface StartExportRequest {
   audioAssetId: string;
   background: BackgroundConfig;
+  particles?: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer?: VisualizerConfig;

@@ -8,6 +8,7 @@ import type {
   LyricCue,
   LyricsStyleConfig,
   OverlayLayerId,
+  ParticlesConfig,
   TitleCardConfig,
   TitleCardText,
   VisualizerConfig,
@@ -132,6 +133,7 @@ export function createExportRouter(): Router {
     const {
       audioAssetId,
       background,
+      particles,
       logo,
       style,
       visualizer,
@@ -148,6 +150,7 @@ export function createExportRouter(): Router {
     } = req.body as {
       audioAssetId?: string;
       background?: BackgroundConfig;
+      particles?: ParticlesConfig;
       logo?: LogoConfig;
       style?: LyricsStyleConfig;
       visualizer?: VisualizerConfig;
@@ -188,6 +191,7 @@ export function createExportRouter(): Router {
       backgroundImage,
       logoImage,
       background,
+      particles: isPlainObject(particles) ? particles : undefined,
       logo,
       style,
       visualizer: isPlainObject(visualizer) ? visualizer : undefined,

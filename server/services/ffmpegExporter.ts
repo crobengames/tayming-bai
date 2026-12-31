@@ -9,6 +9,7 @@ import {
   MAX_GRADIENT_COLORS,
   normalizeEndCardConfig,
   normalizeLayerOrder,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
@@ -24,6 +25,7 @@ import {
   type LyricCue,
   type LyricsStyleConfig,
   type OverlayLayerId,
+  type ParticlesConfig,
   type TitleCardConfig,
   type TitleCardText,
   type VisualizerConfig,
@@ -83,6 +85,11 @@ import {
 import type { ColorEmojiOverlaySprites } from "../../src/shared/colorEmojiSprites.js";
 import { removePathSafeAsync, retryFsOp, TRANSIENT_FS_CODES } from "./fsAtomic.js";
 import type { StoredAsset } from "./mediaStore.js";
+import {
+  renderHeatWarpMapMovies,
+  renderParticlesOverlayMovie,
+  type RenderedHeatWarpMaps,
+} from "./particleOverlayService.js";
 import { getOrExtractVisualizerTrack } from "./visualizerService.js";
 
 const JOB_RETENTION_MS = 30 * 60_000; // 30 minutes after completion/error/cancel
@@ -92,6 +99,7 @@ export interface ExportJobParams {
   backgroundImage?: StoredAsset;
   logoImage?: StoredAsset;
   background: BackgroundConfig;
+  particles?: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer?: VisualizerConfig;
@@ -427,6 +435,13 @@ class InputRegistry {
     return this.add(filePath);
   }
 
+  addLoopingIf(condition: boolean, filePath: string | undefined): number {
+    if (!condition || !filePath) return -1;
+    const idx = this.nextIndex++;
+    this.args.push("-stream_loop", "-1", "-i", filePath);
+    return idx;
+  }
+
   addOverlayMovie(movie: RenderedColorOverlayMovie | undefined): number {
     if (!movie) return -1;
     const idx = this.nextIndex++;
@@ -697,6 +712,8 @@ export function buildFfmpegArgs(params: {
   backgroundImageWidth?: number;
   backgroundImageHeight?: number;
   vignetteMaskFileName?: string;
+  particlesOverlayFileName?: string;
+  heatWarpMaps?: RenderedHeatWarpMaps;
   logoImagePath?: string;
   visualizerGradientFileName?: string;
   lyricsGradientFileName?: string;
@@ -716,6 +733,7 @@ export function buildFfmpegArgs(params: {
   outputFileName: string;
   durationSec: number;
   background: BackgroundConfig;
+  particles?: ParticlesConfig;
   logo: LogoConfig;
   visualizer?: VisualizerConfig;
   exportConfig: ExportConfig;
@@ -727,6 +745,8 @@ export function buildFfmpegArgs(params: {
     backgroundImageWidth,
     backgroundImageHeight,
     vignetteMaskFileName,
+    particlesOverlayFileName,
+    heatWarpMaps,
     logoImagePath,
     visualizerGradientFileName,
     lyricsGradientFileName,
@@ -784,6 +804,10 @@ export function buildFfmpegArgs(params: {
     normalizedBg.overlayOpacity > 0 &&
     Boolean(vignetteMaskFileName);
   const hasLogo = logo.enabled && Boolean(logoImagePath);
+  const hasParticles = Boolean(particlesOverlayFileName);
+  const useHeatWarp = Boolean(
+    hasBgImage && heatWarpMaps?.xMapFileName && heatWarpMaps?.yMapFileName
+  );
   const hasVisualizer = Boolean(visualizer?.enabled);
   const useVizGradient =
     hasVisualizer &&
@@ -806,6 +830,9 @@ export function buildFfmpegArgs(params: {
   inputs.add(audioPath); // input 0 is always audio
   const bgInputIdx = inputs.addIf(hasBgImage, backgroundImagePath);
   const vignetteMaskInputIdx = inputs.addIf(useVignetteMask, vignetteMaskFileName);
+  const heatXMapInputIdx = inputs.addLoopingIf(useHeatWarp, heatWarpMaps?.xMapFileName);
+  const heatYMapInputIdx = inputs.addLoopingIf(useHeatWarp, heatWarpMaps?.yMapFileName);
+  const particlesInputIdx = inputs.addIf(hasParticles, particlesOverlayFileName);
   const logoInputIdx = inputs.addIf(hasLogo, logoImagePath);
   let vizMaskInputIdx = -1;
   if (hasVisualizer && visualizer) {
@@ -821,6 +848,7 @@ export function buildFfmpegArgs(params: {
   const endColorMovieInputIdx = inputs.addOverlayMovie(endCardColorOverlay);
 
   const isLayerActive = (id: OverlayLayerId): boolean => {
+    if (id === "particles") return hasParticles;
     if (id === "logo") return hasLogo;
     if (id === "visualizer") return hasVisualizer;
     if (id === "lyrics") return hasLyrics;
@@ -828,7 +856,7 @@ export function buildFfmpegArgs(params: {
     return hasEndCard;
   };
   const activeOrderedLayers = orderedLayers.filter(isLayerActive);
-  const logoIsFirstActiveOverlay = activeOrderedLayers[0] === "logo";
+  const logoIsFirstActiveOverlay = !useHeatWarp && activeOrderedLayers[0] === "logo";
   const isStaticSingleFrame = hasBgImage || (hasLogo && logoIsFirstActiveOverlay);
 
   const filters: string[] = [];
@@ -858,6 +886,17 @@ export function buildFfmpegArgs(params: {
     currentLabel = "bgloop";
   }
 
+  // 2b. Optional Super Heat background heat-haze warp (displace filter using 4s looping maps)
+  if (useHeatWarp && heatXMapInputIdx >= 0 && heatYMapInputIdx >= 0) {
+    filters.push(
+      `[${currentLabel}]format=gbrp[bgprewarp]`,
+      `[${heatXMapInputIdx}:v]scale=${width}:${height}:flags=bilinear,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS,format=gbrp[hxmap]`,
+      `[${heatYMapInputIdx}:v]scale=${width}:${height}:flags=bilinear,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS,format=gbrp[hymap]`,
+      `[bgprewarp][hxmap][hymap]displace=edge=smear,format=yuv420p[bgwarped]`
+    );
+    currentLabel = "bgwarped";
+  }
+
   // 3. Optional sample-accurate audio trim & independent audio fade-in/out
   const { audioMapArg } = appendAudioFilterStage({
     filters,
@@ -869,7 +908,13 @@ export function buildFfmpegArgs(params: {
   // 4. Composite all active overlay layers in user-defined bottom-to-top render order
   const lastActiveLayer = activeOrderedLayers[activeOrderedLayers.length - 1];
   for (const layerId of activeOrderedLayers) {
-    if (layerId === "logo" && hasLogo) {
+    if (layerId === "particles" && hasParticles && particlesInputIdx >= 0) {
+      const outLabel = lastActiveLayer === "particles" ? "vout" : "withparticles";
+      filters.push(
+        `[${currentLabel}][${particlesInputIdx}:v]overlay=0:0:eof_action=pass,format=yuv420p[${outLabel}]`
+      );
+      currentLabel = outLabel;
+    } else if (layerId === "logo" && hasLogo) {
       currentLabel = appendLogoOverlayOnStream({
         filters,
         currentLabel,
@@ -1554,8 +1599,19 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     pendingWrites.push(writeFile(path.join(jobDir, vignetteMaskFileName), vigBuf));
   }
 
+  const normalizedParticles = normalizeParticlesConfig(params.particles);
+  const hasParticles = normalizedParticles.enabled;
+  const hasBgImageVisible =
+    normalizedBg.mode === "image" && normalizedBg.imageVisible && Boolean(params.backgroundImage);
+  const needsHeatWarp =
+    hasParticles &&
+    normalizedParticles.effect === "super-heat" &&
+    normalizedParticles.bgHeatWarp &&
+    hasBgImageVisible;
   const hasVisualizer = Boolean(params.visualizer?.enabled);
-  const vizTrackPromise = hasVisualizer
+  const needsVizTrack =
+    hasVisualizer || (hasParticles && normalizedParticles.audioReactivity > 0.001);
+  const vizTrackPromise = needsVizTrack
     ? getOrExtractVisualizerTrack(params.audio.id, params.audio.filePath)
     : Promise.resolve(null);
 
@@ -1580,42 +1636,11 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     },
   });
 
-  const { args } = buildFfmpegArgs({
-    audioPath: params.audio.filePath,
-    backgroundImagePath: params.backgroundImage?.filePath,
-    backgroundImageWidth: params.backgroundImage?.width,
-    backgroundImageHeight: params.backgroundImage?.height,
-    vignetteMaskFileName,
-    logoImagePath: params.logoImage?.filePath,
-    visualizerGradientFileName,
-    lyricsGradientFileName,
-    lyricsGradientMaskAssFileName,
-    assFileName,
-    lyricsColorOverlay,
-    titleCardAssFileName,
-    titleCardColorOverlay,
-    titleCardGradientFileName,
-    titleCardGradientMaskAssFileName,
-    endCardAssFileName,
-    endCardColorOverlay,
-    endCardGradientFileName,
-    endCardGradientMaskAssFileName,
-    fontsDirName,
-    layerOrder: params.layerOrder,
-    outputFileName,
-    durationSec: fullDurationSec,
-    background: normalizedBg,
-    logo: params.logo,
-    visualizer: params.visualizer,
-    exportConfig: params.exportConfig,
-    precomputedTrimRange: trimRange,
-  });
-
   const job: ExportJob = {
     id,
     status: "running",
     progress: 0,
-    message: "Starting FFmpeg render...",
+    message: hasParticles ? "Rendering midground particles..." : "Starting FFmpeg render...",
     outputPath,
     downloadName: params.destinationPath
       ? path.basename(params.destinationPath)
@@ -1625,141 +1650,281 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   };
   jobs.set(id, job);
 
-  const ffmpegBin = getFfmpegPath();
-  const proc = hasVisualizer
-    ? spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "pipe", "pipe"] })
-    : spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["ignore", "pipe", "pipe"] });
-  job.process = proc;
+  const launchMainFfmpeg = (
+    particlesOverlayFileName?: string,
+    heatWarpMaps?: RenderedHeatWarpMaps
+  ) => {
+    if (job.status !== "running") return;
 
-  if (hasVisualizer && vizTrack && params.visualizer) {
-    streamVisualizerMaskFrames({
-      proc,
-      job,
-      track: vizTrack,
+    const progressBase = hasParticles ? 35 : 0;
+    const progressSpan = 100 - progressBase;
+
+    const { args } = buildFfmpegArgs({
+      audioPath: params.audio.filePath,
+      backgroundImagePath: params.backgroundImage?.filePath,
+      backgroundImageWidth: params.backgroundImage?.width,
+      backgroundImageHeight: params.backgroundImage?.height,
+      vignetteMaskFileName,
+      particlesOverlayFileName,
+      heatWarpMaps,
+      logoImagePath: params.logoImage?.filePath,
+      visualizerGradientFileName,
+      lyricsGradientFileName,
+      lyricsGradientMaskAssFileName,
+      assFileName,
+      lyricsColorOverlay,
+      titleCardAssFileName,
+      titleCardColorOverlay,
+      titleCardGradientFileName,
+      titleCardGradientMaskAssFileName,
+      endCardAssFileName,
+      endCardColorOverlay,
+      endCardGradientFileName,
+      endCardGradientMaskAssFileName,
+      fontsDirName,
+      layerOrder: params.layerOrder,
+      outputFileName,
+      durationSec: fullDurationSec,
+      background: normalizedBg,
+      logo: params.logo,
       visualizer: params.visualizer,
-      width,
-      height,
-      fps,
-      safeDuration,
-      trimRange,
-      fadeConfig,
+      exportConfig: params.exportConfig,
+      precomputedTrimRange: trimRange,
     });
-  }
 
-  let stderrTail = "";
-  proc.stderr.on("data", (chunk) => {
-    stderrTail = (stderrTail + chunk.toString()).slice(-2000);
-  });
+    const ffmpegBin = getFfmpegPath();
+    const proc = hasVisualizer
+      ? spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "pipe", "pipe"] })
+      : spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["ignore", "pipe", "pipe"] });
+    job.process = proc;
 
-  let stdoutBuffer = "";
-  proc.stdout.on("data", (chunk) => {
-    stdoutBuffer += chunk.toString();
-    const lines = stdoutBuffer.split(/\r?\n/);
-    stdoutBuffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      if (line.startsWith("out_time_us=")) {
-        const us = Number.parseInt(line.split("=")[1] ?? "", 10);
-        if (Number.isFinite(us) && us >= 0 && progressDurationSec > 0) {
-          const pct = Math.min(99, Math.round((us / 1_000_000 / progressDurationSec) * 100));
-          job.progress = pct;
-          job.message = `Rendering video... ${pct}%`;
-          job.emitter.emit("progress", {
-            status: job.status,
-            progress: job.progress,
-            message: job.message,
-          });
-        }
-      } else if (line === "progress=end") {
-        job.progress = 100;
-      }
+    if (hasVisualizer && vizTrack && params.visualizer) {
+      streamVisualizerMaskFrames({
+        proc,
+        job,
+        track: vizTrack,
+        visualizer: params.visualizer,
+        width,
+        height,
+        fps,
+        safeDuration,
+        trimRange,
+        fadeConfig,
+      });
     }
-  });
 
-  proc.on("error", (err) => {
-    job.status = "error";
-    job.error = err.message;
-    job.message = `FFmpeg failed to start: ${err.message}`;
-    job.process = undefined;
-    void cleanupJobDirAsync(jobDir);
-    job.emitter.emit("progress", {
-      status: job.status,
-      progress: job.progress,
-      message: job.message,
-      error: job.error,
+    let stderrTail = "";
+    proc.stderr.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk.toString()).slice(-2000);
     });
-    scheduleJobEviction(job);
-  });
 
-  proc.on("close", (code) => {
-    void (async () => {
-      job.process = undefined;
+    let stdoutBuffer = "";
+    proc.stdout.on("data", (chunk) => {
+      stdoutBuffer += chunk.toString();
+      const lines = stdoutBuffer.split(/\r?\n/);
+      stdoutBuffer = lines.pop() ?? "";
 
-      if (job.status === "cancelled") {
-        await cleanupJobDirAsync(jobDir);
-        job.emitter.emit("progress", {
-          status: "cancelled",
-          progress: job.progress,
-          message: "Export cancelled.",
-        });
-        scheduleJobEviction(job);
-        return;
-      }
-
-      if (code === 0 && existsSync(outputPath)) {
-        if (params.destinationPath) {
-          job.progress = 99;
-          job.message = "Finalizing and saving MP4...";
-          job.emitter.emit("progress", {
-            status: "running",
-            progress: 99,
-            message: job.message,
-          });
-          try {
-            await saveExportFileAtomically(outputPath, params.destinationPath);
-            job.savedPath = params.destinationPath;
-            void cleanupJobDirAsync(jobDir);
-          } catch (err) {
-            job.status = "error";
-            job.error = (err as Error).message || "Failed to write exported file to destination.";
-            job.message = "Failed to save exported MP4.";
-            void cleanupJobDirAsync(jobDir);
+      for (const line of lines) {
+        if (line.startsWith("out_time_us=")) {
+          const us = Number.parseInt(line.split("=")[1] ?? "", 10);
+          if (Number.isFinite(us) && us >= 0 && progressDurationSec > 0) {
+            const rawFrac = Math.max(0, Math.min(1, us / 1_000_000 / progressDurationSec));
+            const pct = Math.min(99, Math.round(progressBase + rawFrac * progressSpan));
+            job.progress = pct;
+            job.message = `Rendering video... ${pct}%`;
             job.emitter.emit("progress", {
-              status: "error",
+              status: job.status,
               progress: job.progress,
               message: job.message,
-              error: job.error,
             });
-            scheduleJobEviction(job);
-            return;
           }
+        } else if (line === "progress=end") {
+          job.progress = 100;
+        }
+      }
+    });
+
+    proc.on("error", (err) => {
+      job.status = "error";
+      job.error = err.message;
+      job.message = `FFmpeg failed to start: ${err.message}`;
+      job.process = undefined;
+      void cleanupJobDirAsync(jobDir);
+      job.emitter.emit("progress", {
+        status: job.status,
+        progress: job.progress,
+        message: job.message,
+        error: job.error,
+      });
+      scheduleJobEviction(job);
+    });
+
+    proc.on("close", (code) => {
+      void (async () => {
+        job.process = undefined;
+
+        if (job.status === "cancelled") {
+          await cleanupJobDirAsync(jobDir);
+          job.emitter.emit("progress", {
+            status: "cancelled",
+            progress: job.progress,
+            message: "Export cancelled.",
+          });
+          scheduleJobEviction(job);
+          return;
         }
 
-        job.status = "done";
-        job.progress = 100;
-        job.message = job.savedPath ? "Export saved!" : "Export complete!";
-        job.emitter.emit("progress", {
-          status: "done",
-          progress: 100,
-          message: job.message,
-          savedPath: job.savedPath,
+        if (code === 0 && existsSync(outputPath)) {
+          if (params.destinationPath) {
+            job.progress = 99;
+            job.message = "Finalizing and saving MP4...";
+            job.emitter.emit("progress", {
+              status: "running",
+              progress: 99,
+              message: job.message,
+            });
+            try {
+              await saveExportFileAtomically(outputPath, params.destinationPath);
+              job.savedPath = params.destinationPath;
+              void cleanupJobDirAsync(jobDir);
+            } catch (err) {
+              job.status = "error";
+              job.error = (err as Error).message || "Failed to write exported file to destination.";
+              job.message = "Failed to save exported MP4.";
+              void cleanupJobDirAsync(jobDir);
+              job.emitter.emit("progress", {
+                status: "error",
+                progress: job.progress,
+                message: job.message,
+                error: job.error,
+              });
+              scheduleJobEviction(job);
+              return;
+            }
+          }
+
+          job.status = "done";
+          job.progress = 100;
+          job.message = job.savedPath ? "Export saved!" : "Export complete!";
+          job.emitter.emit("progress", {
+            status: "done",
+            progress: 100,
+            message: job.message,
+            savedPath: job.savedPath,
+          });
+          scheduleJobEviction(job);
+        } else {
+          job.status = "error";
+          job.error = stderrTail.trim() || `FFmpeg exited with code ${code}`;
+          job.message = "FFmpeg render failed.";
+          void cleanupJobDirAsync(jobDir);
+          job.emitter.emit("progress", {
+            status: "error",
+            progress: job.progress,
+            message: job.message,
+            error: job.error,
+          });
+          scheduleJobEviction(job);
+        }
+      })();
+    });
+  };
+
+  if (hasParticles) {
+    void (async () => {
+      try {
+        const heatWarpPromise = needsHeatWarp
+          ? renderHeatWarpMapMovies({
+              jobDir,
+              xMapFileName: "heat_xmap.mov",
+              yMapFileName: "heat_ymap.mov",
+              videoWidth: width,
+              videoHeight: height,
+              fps,
+              seed: normalizedParticles.seed,
+              strength: normalizedParticles.bgHeatWarpStrength,
+              isCancelled: () => job.status !== "running",
+            })
+          : Promise.resolve(undefined);
+
+        const particlesOverlayPromise = renderParticlesOverlayMovie({
+          jobDir,
+          fileName: "particles_overlay.mov",
+          particles: normalizedParticles,
+          width,
+          height,
+          fps,
+          durationSec: safeDuration,
+          trimRange,
+          fadeConfig,
+          visualizerTrack: vizTrack,
+          isCancelled: () => job.status !== "running",
+          onProcess: (p) => {
+            job.process = p;
+          },
+          onProgress: (frac) => {
+            if (job.status !== "running") return;
+            const pct = Math.min(34, Math.round(frac * 34));
+            job.progress = pct;
+            job.message = `Rendering midground particles... ${Math.round(frac * 100)}%`;
+            job.emitter.emit("progress", {
+              status: "running",
+              progress: job.progress,
+              message: job.message,
+            });
+          },
         });
-        scheduleJobEviction(job);
-      } else {
-        job.status = "error";
-        job.error = stderrTail.trim() || `FFmpeg exited with code ${code}`;
-        job.message = "FFmpeg render failed.";
-        void cleanupJobDirAsync(jobDir);
+
+        const [particlesFile, heatWarpMaps] = await Promise.all([
+          particlesOverlayPromise,
+          heatWarpPromise,
+        ]);
+
+        if (job.status !== "running") {
+          await cleanupJobDirAsync(jobDir);
+          job.emitter.emit("progress", {
+            status: "cancelled",
+            progress: job.progress,
+            message: "Export cancelled.",
+          });
+          scheduleJobEviction(job);
+          return;
+        }
+
+        job.progress = 35;
+        job.message = "Compositing video with FFmpeg...";
         job.emitter.emit("progress", {
-          status: "error",
-          progress: job.progress,
+          status: "running",
+          progress: 35,
           message: job.message,
-          error: job.error,
         });
+        launchMainFfmpeg(particlesFile, heatWarpMaps);
+      } catch (err) {
+        job.process = undefined;
+        await cleanupJobDirAsync(jobDir);
+        if (job.status === "cancelled") {
+          job.emitter.emit("progress", {
+            status: "cancelled",
+            progress: job.progress,
+            message: "Export cancelled.",
+          });
+        } else {
+          job.status = "error";
+          job.error = (err as Error).message || "Failed to render midground particle layer.";
+          job.message = "Particle render failed.";
+          job.emitter.emit("progress", {
+            status: "error",
+            progress: job.progress,
+            message: job.message,
+            error: job.error,
+          });
+        }
         scheduleJobEviction(job);
       }
     })();
-  });
+  } else {
+    launchMainFfmpeg();
+  }
 
   return job;
 }

@@ -2,6 +2,7 @@ import {
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
@@ -12,6 +13,7 @@ import {
   type LyricCue,
   type LyricsStyleConfig,
   type OverlayLayerId,
+  type ParticlesConfig,
   type TitleCardConfig,
   type TitleCardText,
   type VisualizerConfig,
@@ -19,6 +21,7 @@ import {
 import {
   LOGO_POS_MAX,
   LOGO_POS_MIN,
+  isBackgroundImageVisible,
   normalizeBackgroundConfig,
   normalizeLogoConfig,
 } from "../shared/backgroundConfig";
@@ -59,6 +62,7 @@ import {
   type ResolvedCardTimingBase,
   type TitleCardLayoutMetrics,
 } from "../shared/titleCard";
+import { sampleParticleAudioEnergy } from "../shared/particleEngine";
 import {
   createVisualizerFrame,
   sampleVisualizerFrameAtTime,
@@ -66,6 +70,13 @@ import {
   type VisualizerTrackData,
 } from "../shared/visualizerEngine";
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
+import {
+  drawHeatWarpedBackgroundToCanvas,
+  drawParticlesToCanvas,
+  ensureParticleCanvasSurface,
+  type HeatWarpScratch,
+  type ParticleCanvasSurface,
+} from "../utils/particleCanvas";
 import {
   buildVisualizerFillStyle,
   drawVisualizerMaskToCanvas,
@@ -103,6 +114,7 @@ export function createCanvasFrameRenderer(params: {
   fadeConfig: ResolvedExportFadeConfig;
   background: BackgroundConfig;
   bgImage: HTMLImageElement | null;
+  particles?: ParticlesConfig;
   logo: LogoConfig;
   logoImage: HTMLImageElement | null;
   style: LyricsStyleConfig;
@@ -136,6 +148,7 @@ export function createCanvasFrameRenderer(params: {
   }
 
   const normalizedBg = normalizeBackgroundConfig(params.background);
+  const normalizedParticles = normalizeParticlesConfig(params.particles);
   const normalizedLogo = normalizeLogoConfig(params.logo);
   const normalizedStyle = normalizeLyricsStyleConfig(params.style);
   const normalizedViz = normalizeVisualizerConfig(params.visualizer);
@@ -150,6 +163,28 @@ export function createCanvasFrameRenderer(params: {
   bgCanvas.width = width;
   bgCanvas.height = height;
   renderBackgroundToCanvas(bgCanvas, bgImage, normalizedBg);
+
+  const hasBgImageVisible = isBackgroundImageVisible(
+    normalizedBg,
+    Boolean(bgImage && bgImage.naturalWidth > 0)
+  );
+  const useHeatWarp =
+    normalizedParticles.enabled &&
+    normalizedParticles.effect === "super-heat" &&
+    normalizedParticles.bgHeatWarp &&
+    hasBgImageVisible;
+  let heatWarpScratch: HeatWarpScratch | null = null;
+
+  // 1b. Pre-allocate offscreen particle canvas + pooled RGBA surface when enabled
+  let particleCanvas: HTMLCanvasElement | null = null;
+  let particleCtx: CanvasRenderingContext2D | null = null;
+  let particleSurface: ParticleCanvasSurface | null = null;
+  if (normalizedParticles.enabled) {
+    particleCanvas = document.createElement("canvas");
+    particleCanvas.width = width;
+    particleCanvas.height = height;
+    particleCtx = particleCanvas.getContext("2d");
+  }
 
   // 2. Pre-compute visualizer offscreen canvas + reusable mask surface
   const vizWidth = Math.max(32, Math.round(width * normalizedViz.widthPct));
@@ -272,6 +307,29 @@ export function createCanvasFrameRenderer(params: {
     width,
     height,
   });
+
+  const drawParticlesLayer = (clipTimeSec: number) => {
+    if (!normalizedParticles.enabled || !particleCanvas || !particleCtx) return;
+    const sourceTimeSec = trimRange.startSec + clipTimeSec;
+    let audioEnergy = 0;
+    if (visualizerTrack && normalizedParticles.audioReactivity > 0.001) {
+      const { audioGain } = computeFadeGainAtTime({
+        timeSec: sourceTimeSec,
+        trimRange,
+        fade: fadeConfig,
+      });
+      audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceTimeSec, audioGain);
+    }
+    particleSurface = ensureParticleCanvasSurface(particleCtx, particleSurface, width, height);
+    drawParticlesToCanvas({
+      ctx: particleCtx,
+      surface: particleSurface,
+      config: normalizedParticles,
+      timeSec: sourceTimeSec,
+      audioEnergy,
+    });
+    ctx.drawImage(particleCanvas, 0, 0);
+  };
 
   const drawLogoLayer = () => {
     if (!normalizedLogo.enabled || !logoImage || logoImage.naturalWidth <= 0) return;
@@ -637,10 +695,27 @@ export function createCanvasFrameRenderer(params: {
 
   const renderFrame = (clipTimeSec: number) => {
     ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(bgCanvas, 0, 0);
+    if (useHeatWarp) {
+      heatWarpScratch = drawHeatWarpedBackgroundToCanvas({
+        targetCtx: ctx,
+        sourceCanvas: bgCanvas,
+        targetWidth: width,
+        targetHeight: height,
+        timeSec: trimRange.startSec + clipTimeSec,
+        seed: normalizedParticles.seed,
+        strength: normalizedParticles.bgHeatWarpStrength,
+        scratch: heatWarpScratch,
+        maxWorkLongEdge: Math.max(width, height),
+      });
+    } else {
+      ctx.drawImage(bgCanvas, 0, 0);
+    }
 
     for (const layerId of orderedLayers) {
       switch (layerId) {
+        case "particles":
+          drawParticlesLayer(clipTimeSec);
+          break;
         case "logo":
           drawLogoLayer();
           break;
