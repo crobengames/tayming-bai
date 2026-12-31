@@ -1,4 +1,5 @@
 import { clampNumber, normalizeHexColor } from "./colorUtils.js";
+import { BUNDLED_FONT_DEFINITIONS } from "./fonts.js";
 
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
@@ -179,6 +180,8 @@ export interface LyricCue {
   text: string;
   /** Optional per-word or per-syllable timed tokens (Gemini Word Sync, Enhanced LRC, or manual edits). */
   words?: LyricWordTiming[];
+  /** Optional per-cue font family override. When omitted, inherits LyricsStyleConfig.fontFamily. */
+  fontFamily?: string;
 }
 
 export interface MediaAsset {
@@ -593,6 +596,7 @@ export const LANGUAGE_OPTIONS: LanguageOption[] = [
 export const DEFAULT_LANGUAGE_CODE = "ceb";
 
 export const FONT_OPTIONS: string[] = [
+  ...BUNDLED_FONT_DEFINITIONS.map((f) => f.family),
   "Segoe UI",
   "Arial",
   "Trebuchet MS",

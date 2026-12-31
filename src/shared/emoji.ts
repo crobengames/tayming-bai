@@ -1,3 +1,5 @@
+import { sanitizeCssFontFamily } from "./fonts.js";
+
 export const MONOCHROME_EMOJI_FONT_FAMILY = "Noto Emoji";
 export const MONOCHROME_EMOJI_FONT_FILE = "NotoEmoji.ttf";
 export const COLOR_EMOJI_FONT_STACK =
@@ -92,7 +94,7 @@ export function buildFontFamilyWithEmoji(
   primaryFontFamily: string,
   monochromeEmoji: boolean
 ): string {
-  const safePrimary = primaryFontFamily || "Segoe UI";
+  const safePrimary = sanitizeCssFontFamily(primaryFontFamily, "Segoe UI");
   return monochromeEmoji
     ? `"${safePrimary}", "${MONOCHROME_EMOJI_FONT_FAMILY}", sans-serif`
     : `"${safePrimary}", ${COLOR_EMOJI_FONT_STACK}`;

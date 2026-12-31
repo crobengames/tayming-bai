@@ -23,6 +23,8 @@ export type SlotRole = "active" | "context" | "exit";
 export interface ScrollSlotTrack {
   key: string;
   role: SlotRole;
+  /** Index into the wrapped cues array that produced this slot. */
+  cueIndex: number;
   text: string;
   startSec: number;
   endSec: number;
@@ -42,6 +44,8 @@ export interface ScrollSlotTrack {
 export interface EvaluatedSlot {
   key: string;
   role: SlotRole;
+  /** Index into the wrapped cues array that produced this slot. */
+  cueIndex: number;
   text: string;
   slotOffset: number;
   yUnits: number;
@@ -126,6 +130,7 @@ export function buildScrollSlotTracks(
     tracks.push({
       key: `act_${i}`,
       role: "active",
+      cueIndex: i,
       text: win.cue.text,
       startSec,
       endSec,
@@ -149,6 +154,7 @@ export function buildScrollSlotTracks(
         tracks.push({
           key: `prev_${i}`,
           role: "context",
+          cueIndex: i - 1,
           text: prevCue.text,
           startSec,
           endSec,
@@ -169,6 +175,7 @@ export function buildScrollSlotTracks(
         tracks.push({
           key: `exit_curr_${i}`,
           role: "exit",
+          cueIndex: i - 1,
           text: prevCue.text,
           startSec,
           endSec: round3(Math.min(endSec, startSec + animDurSec)),
@@ -193,6 +200,7 @@ export function buildScrollSlotTracks(
       tracks.push({
         key: `exit_prev_${i}`,
         role: "exit",
+        cueIndex: i - 2,
         text: windows[i - 2].cue.text,
         startSec,
         endSec: round3(Math.min(endSec, startSec + animDurSec)),
@@ -215,6 +223,7 @@ export function buildScrollSlotTracks(
       tracks.push({
         key: `next_${i}`,
         role: "context",
+        cueIndex: i + 1,
         text: windows[i + 1].cue.text,
         startSec,
         endSec,
@@ -275,6 +284,7 @@ export function evaluateScrollTracksAtTime(
     active.push({
       key: tr.key,
       role: tr.role,
+      cueIndex: tr.cueIndex,
       text: tr.text,
       slotOffset,
       yUnits,

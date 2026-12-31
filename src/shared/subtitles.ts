@@ -124,6 +124,7 @@ export function sanitizeCues(
     endSec: number;
     text: string;
     words?: LyricWordTiming[];
+    fontFamily?: string;
   }>,
   maxDurationSec?: number
 ): LyricCue[] {
@@ -139,12 +140,15 @@ export function sanitizeCues(
       const normStart = round3(startSec);
       const normEnd = round3(endSec);
       const words = sanitizeWordTimings(c.words, normStart, normEnd);
+      const fontFamily =
+        typeof c.fontFamily === "string" && c.fontFamily.trim() ? c.fontFamily.trim() : undefined;
       return {
         id: c.id || createCueId(),
         startSec: normStart,
         endSec: normEnd,
         text,
         ...(words ? { words } : {}),
+        ...(fontFamily ? { fontFamily } : {}),
       };
     })
     .filter((c) => c.text.length > 0)

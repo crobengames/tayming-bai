@@ -1,9 +1,22 @@
+import { getBundledFontDefinition } from "./fonts.js";
+
 export const INACTIVE_SCALE = 0.78;
 export const ACTIVE_LINE_HEIGHT_MULT = 1.22;
 export const INACTIVE_LINE_HEIGHT_MULT = ACTIVE_LINE_HEIGHT_MULT * INACTIVE_SCALE;
 export const SLOT_GAP_MULT = 0.42;
 
-const MONOSPACE_FONTS = new Set(["courier new", "consolas", "monospace"]);
+const MONOSPACE_FONTS = new Set([
+  "courier new",
+  "consolas",
+  "lucida console",
+  "menlo",
+  "monaco",
+  "cascadia code",
+  "cascadia mono",
+  "jetbrains mono",
+  "fira code",
+  "monospace",
+]);
 
 /**
  * Estimates average character width as a fraction of fontSizePx.
@@ -11,11 +24,15 @@ const MONOSPACE_FONTS = new Set(["courier new", "consolas", "monospace"]);
  * soft-wrap a second time inside CSS or libass containers.
  */
 function getCharWidthFactor(fontFamily: string, bold: boolean): number {
+  const bundled = getBundledFontDefinition(fontFamily);
+  if (bundled) {
+    return bold ? bundled.charWidthFactor.bold : bundled.charWidthFactor.regular;
+  }
   const key = (fontFamily || "").trim().toLowerCase();
   if (MONOSPACE_FONTS.has(key)) {
     return bold ? 0.62 : 0.6;
   }
-  if (key === "verdana" || key === "georgia") {
+  if (key === "verdana" || key === "georgia" || key === "arial black") {
     return bold ? 0.58 : 0.54;
   }
   if (key === "impact") {

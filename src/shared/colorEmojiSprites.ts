@@ -38,3 +38,20 @@ export interface ColorEmojiOverlaySprites {
   titleCard?: ColorEmojiCardSprites;
   endCard?: ColorEmojiCardSprites;
 }
+
+/**
+ * Builds the lookup key for a lyric cue sprite. Uses bare wrapped text when the cue inherits
+ * the default Lyrics font (backwards-compatible), and namespaces by font family when overridden.
+ */
+export function buildCueSpriteKey(
+  wrappedText: string,
+  cueFontFamily: string,
+  defaultFontFamily: string
+): string {
+  const normCue = (cueFontFamily || "").trim();
+  const normDefault = (defaultFontFamily || "").trim();
+  if (!normCue || normCue.toLowerCase() === normDefault.toLowerCase()) {
+    return wrappedText;
+  }
+  return `${normCue}\u0000${wrappedText}`;
+}
