@@ -75,6 +75,7 @@ import { useEditorHistory, type CommitOptions } from "./hooks/useEditorHistory";
 import { useAudioPlayback } from "./hooks/useAudioPlayback";
 import { useAudioVisualizerData } from "./hooks/useAudioVisualizerData";
 import { useAudioWaveform } from "./hooks/useAudioWaveform";
+import { useAvailableFonts } from "./hooks/useAvailableFonts";
 import { useExportManager } from "./hooks/useExportManager";
 import { useLyricsJobs } from "./hooks/useLyricsJobs";
 import { usePresetsManager } from "./hooks/usePresetsManager";
@@ -103,6 +104,8 @@ const RIGHT_TABS: Array<{ id: RightTab; label: string; icon: typeof ListMusic }>
 ];
 
 export default function App() {
+  // Preload bundled, cached Google, and system font catalogs on startup
+  useAvailableFonts();
   const hadInitialDraft = useMemo(() => hasSavedDraft(), []);
   const initialDraft = useMemo(() => loadInitialDraft(), []);
 
@@ -1539,6 +1542,7 @@ export default function App() {
                 duration={playback.duration}
                 outputName={exportConfig.outputName}
                 lyricsVisible={style.enabled !== false}
+                defaultFontFamily={style.fontFamily}
                 karaokeUnit={style.karaokeUnit ?? "syllable"}
                 hasAudio={Boolean(audioAsset)}
                 isProcessingLyrics={lyricsJobs.isProcessingLyrics}

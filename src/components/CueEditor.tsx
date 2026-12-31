@@ -30,6 +30,7 @@ import {
 import { useEditableDraft } from "../hooks/useEditableDraft";
 import { useActiveCueIndex, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { CueWordTimingDrawer } from "./CueWordTimingDrawer";
+import { FontPicker } from "./ui/FontPicker";
 
 interface CueEditorProps {
   cues: LyricCue[];
@@ -38,6 +39,7 @@ interface CueEditorProps {
   duration: number;
   outputName: string;
   lyricsVisible: boolean;
+  defaultFontFamily?: string;
   karaokeUnit?: KaraokeTimingUnit;
   hasAudio?: boolean;
   isProcessingLyrics?: boolean;
@@ -111,6 +113,7 @@ export const CueEditor = memo(function CueEditor({
   duration,
   outputName,
   lyricsVisible,
+  defaultFontFamily = "Segoe UI",
   karaokeUnit = "syllable",
   hasAudio = false,
   isProcessingLyrics = false,
@@ -170,6 +173,19 @@ export const CueEditor = memo(function CueEditor({
     onChangeCues(next);
   };
 
+  const updateCueFont = (id: string, fontFamily: string) => {
+    const trimmed = fontFamily.trim();
+    const next = cues.map((c) => {
+      if (c.id !== id) return c;
+      if (!trimmed) {
+        const { fontFamily: _dropped, ...rest } = c;
+        return rest;
+      }
+      return { ...c, fontFamily: trimmed };
+    });
+    onChangeCues(next);
+  };
+
   const deleteCue = (id: string) => {
     onChangeCues(cues.filter((c) => c.id !== id));
   };
@@ -204,6 +220,7 @@ export const CueEditor = memo(function CueEditor({
       startSec: midTime,
       endSec: cue.endSec,
       text: secondText,
+      ...(cue.fontFamily ? { fontFamily: cue.fontFamily } : {}),
     };
     const idx = cues.findIndex((c) => c.id === cue.id);
     if (idx === -1) return;
@@ -417,8 +434,8 @@ export const CueEditor = memo(function CueEditor({
                   </div>
                 </div>
 
-                {/* Inline Word/Syllable Timing Drawer toggle */}
-                <div className="mt-1.5 flex items-center justify-between">
+                {/* Inline Word/Syllable Timing Drawer toggle & Per-Cue Font Override */}
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
@@ -443,6 +460,15 @@ export const CueEditor = memo(function CueEditor({
                         : "Auto"}
                     </span>
                   </button>
+
+                  <FontPicker
+                    allowInherit
+                    compact
+                    inheritLabel={`Default (${defaultFontFamily})`}
+                    value={cue.fontFamily ?? ""}
+                    onChange={(fontFamily) => updateCueFont(cue.id, fontFamily)}
+                    ariaLabel={`Font override for cue #${index + 1}`}
+                  />
                 </div>
 
                 {expandedCueId === cue.id && (

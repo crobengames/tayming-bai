@@ -15,7 +15,6 @@ import {
 import {
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
-  FONT_OPTIONS,
   VISUALIZER_DETAIL_OPTIONS,
   VISUALIZER_MAX_HEIGHT_PCT,
   VISUALIZER_STYLE_OPTIONS,
@@ -40,6 +39,7 @@ import { KaraokeControls } from "./KaraokeControls";
 import { SliderInput } from "./SliderInput";
 import { TitleCardControls } from "./TitleCardControls";
 import { ColorFillControl } from "./ui/ColorFillControl";
+import { FontPicker } from "./ui/FontPicker";
 import { PositionControls } from "./ui/PositionControls";
 
 export type StyleSubTab = "lyrics" | "titleCard" | "endCard" | "visualizer";
@@ -417,20 +417,14 @@ export const StylePanel = memo(function StylePanel({
           Typography
         </div>
 
-        <label className="block space-y-1">
-          <span className="text-[11px] text-neutral-400">Font Family</span>
-          <select
+        <div className="space-y-1">
+          <span className="block text-[11px] text-neutral-400">Font Family</span>
+          <FontPicker
             value={style.fontFamily}
-            onChange={(e) => onChangeStyle({ fontFamily: e.target.value })}
-            className="w-full rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1.5 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
-          >
-            {FONT_OPTIONS.map((font) => (
-              <option key={font} value={font} style={{ fontFamily: font }}>
-                {font}
-              </option>
-            ))}
-          </select>
-        </label>
+            onChange={(fontFamily) => onChangeStyle({ fontFamily })}
+            ariaLabel="Lyrics Font Family"
+          />
+        </div>
 
         <SliderInput
           label="Font Size"

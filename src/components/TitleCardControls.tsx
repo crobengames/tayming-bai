@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_TITLE_CARD_CONFIG,
-  FONT_OPTIONS,
   type AspectRatio,
   type TitleCardBehavior,
   type TitleCardConfig,
@@ -26,6 +25,7 @@ import { computeTitleCardPositionPresets } from "../shared/positionPresets";
 import type { ResolvedTitleCardTiming } from "../shared/titleCard";
 import { SliderInput } from "./SliderInput";
 import { ColorFillControl } from "./ui/ColorFillControl";
+import { FontPicker } from "./ui/FontPicker";
 import { PositionControls } from "./ui/PositionControls";
 
 interface TitleCardControlsProps {
@@ -367,20 +367,14 @@ export const TitleCardControls = memo(function TitleCardControls({
               </button>
             </div>
 
-            <label className="block space-y-1">
-              <span className="text-[11px] text-neutral-400">Font Family</span>
-              <select
+            <div className="space-y-1">
+              <span className="block text-[11px] text-neutral-400">Font Family</span>
+              <FontPicker
                 value={titleCard.fontFamily}
-                onChange={(e) => onChangeTitleCard({ fontFamily: e.target.value })}
-                className="w-full rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1.5 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
-              >
-                {FONT_OPTIONS.map((font) => (
-                  <option key={font} value={font} style={{ fontFamily: font }}>
-                    {font}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={(fontFamily) => onChangeTitleCard({ fontFamily })}
+                ariaLabel="Title Card Font Family"
+              />
+            </div>
 
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-neutral-400">Alignment</span>
