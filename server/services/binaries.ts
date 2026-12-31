@@ -55,11 +55,22 @@ export function getDefaultPrefsPath(): string {
 }
 
 /**
- * Resolves the bundled fonts directory (containing open-source NotoEmoji.ttf for libass).
+ * Resolves the bundled fonts directory (containing open-source NotoEmoji.ttf & bundled OFL fonts).
  * Honors `TAYMING_FONTS_DIR` (set by the packaged Desktop App) and falls back to `<cwd>/assets/fonts`.
  */
 export function getFontsDir(): string {
   const custom = process.env.TAYMING_FONTS_DIR?.trim();
   if (custom) return path.resolve(custom);
   return path.resolve(process.cwd(), "assets", "fonts");
+}
+
+/**
+ * Resolves the persistent directory for user-downloaded Google Fonts (`.ttf` + `meta.json`).
+ * Lives inside `<dataRoot>/user-fonts/google` so downloaded fonts survive restarts and work offline
+ * in both portable Desktop builds and local dev sessions.
+ */
+export function getGoogleFontsCacheDir(): string {
+  const custom = process.env.TAYMING_GOOGLE_FONTS_DIR?.trim();
+  if (custom) return path.resolve(custom);
+  return path.join(getDataRoot(), "user-fonts", "google");
 }

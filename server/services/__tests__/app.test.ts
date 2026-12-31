@@ -92,4 +92,19 @@ describe("Express app middleware, CORS, and validation", () => {
     const blockedJson = (await blockedRes.json()) as { error?: string };
     expect(blockedJson.error).toMatch(/origin not allowed/i);
   });
+
+  it("returns bundled, google, and system font catalogs from GET /api/fonts", async () => {
+    const res = await fetch(`${baseUrl}/api/fonts`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      bundled: Array<{ family: string; source: string }>;
+      google: Array<{ family: string; source: string }>;
+      system: Array<{ family: string; source: string }>;
+      source: string;
+    };
+    expect(body.source).toBe("server");
+    expect(body.bundled.some((f) => f.family === "Montserrat")).toBe(true);
+    expect(Array.isArray(body.google)).toBe(true);
+    expect(Array.isArray(body.system)).toBe(true);
+  });
 });

@@ -5,6 +5,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import multer from "multer";
 import { createConfigRouter } from "./routes/config.js";
 import { createExportRouter } from "./routes/export.js";
+import { createFontsRouter } from "./routes/fonts.js";
 import { createLyricsRouter } from "./routes/lyrics.js";
 import { createMediaRouter } from "./routes/media.js";
 import { createPresetsRouter } from "./routes/presets.js";
@@ -82,6 +83,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   // Domain API routers
   app.use("/api/config", createConfigRouter());
+  app.use("/api/fonts", createFontsRouter());
   app.use("/api/media", createMediaRouter());
   app.use("/api/lyrics", createLyricsRouter());
   app.use("/api/projects", createProjectsRouter());
