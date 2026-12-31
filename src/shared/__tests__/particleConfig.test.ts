@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_PARTICLES_CONFIG,
+  PARTICLE_COUNT_MAX,
+  PARTICLE_COUNT_MIN,
+  PARTICLE_EFFECT_OPTIONS,
+  PARTICLE_SEED_MAX,
+  applyParticleEffectDefaults,
+  generateRandomParticleSeed,
+  normalizeParticlesConfig,
+} from "../particleConfig";
+
+describe("particleConfig", () => {
+  it("normalizes defaults cleanly with disabled midground particles and bgHeatWarp off", () => {
+    const cfg = normalizeParticlesConfig();
+    expect(cfg).toEqual(DEFAULT_PARTICLES_CONFIG);
+    expect(cfg.enabled).toBe(false);
+    expect(cfg.effect).toBe("fireflies");
+    expect(cfg.seed).toBe(1337);
+    expect(cfg.audioReactivity).toBe(0);
+    expect(cfg.bgHeatWarp).toBe(false);
+  });
+
+  it("clamps all numeric values and sanitizes invalid effects/colors", () => {
+    const cfg = normalizeParticlesConfig({
+      enabled: true,
+      effect: "not-a-real-effect" as never,
+      seed: 999_999_999_999,
+      count: 9999,
+      speed: -5,
+      size: 99,
+      sizeVariance: 5,
+      wind: -4,
+      turbulence: -1,
+      randomness: 2,
+      opacity: 0,
+      colorMode: "bogus" as never,
+      color: "invalid",
+      secondaryColor: "#abc",
+      audioReactivity: 4,
+      bgHeatWarp: true,
+      bgHeatWarpStrength: 5,
+    });
+
+    expect(cfg.effect).toBe("fireflies");
+    expect(cfg.seed).toBe(PARTICLE_SEED_MAX);
+    expect(cfg.count).toBe(PARTICLE_COUNT_MAX);
+    expect(cfg.speed).toBe(0.1);
+    expect(cfg.size).toBe(3);
+    expect(cfg.sizeVariance).toBe(1);
+    expect(cfg.wind).toBe(-1);
+    expect(cfg.turbulence).toBe(0);
+    expect(cfg.randomness).toBe(1);
+    expect(cfg.opacity).toBe(0.05);
+    expect(cfg.colorMode).toBe("preset");
+    expect(cfg.color).toBe("#ffe87c");
+    expect(cfg.secondaryColor).toBe("#aabbcc");
+    expect(cfg.audioReactivity).toBe(1);
+    // bgHeatWarp is stripped whenever effect is not super-heat
+    expect(cfg.bgHeatWarp).toBe(false);
+    expect(cfg.bgHeatWarpStrength).toBe(1);
+
+    const lowCount = normalizeParticlesConfig({ count: 1 });
+    expect(lowCount.count).toBe(PARTICLE_COUNT_MIN);
+  });
+
+  it("supports all 9 particle presets and preserves seed/enabled when switching effects", () => {
+    expect(PARTICLE_EFFECT_OPTIONS).toHaveLength(9);
+    const base = normalizeParticlesConfig({
+      enabled: true,
+      effect: "fireflies",
+      seed: 424242,
+      audioReactivity: 0.4,
+    });
+
+    for (const opt of PARTICLE_EFFECT_OPTIONS) {
+      const next = applyParticleEffectDefaults(base, opt.id);
+      expect(next.enabled).toBe(true);
+      expect(next.seed).toBe(424242);
+      expect(next.audioReactivity).toBe(0.4);
+      expect(next.effect).toBe(opt.id);
+      expect(next.colorMode).toBe("preset");
+    }
+
+    // Super Heat preserves bgHeatWarp, while switching away resets it to false
+    const superHeat = normalizeParticlesConfig({
+      enabled: true,
+      effect: "super-heat",
+      bgHeatWarp: true,
+    });
+    expect(superHeat.bgHeatWarp).toBe(true);
+    expect(applyParticleEffectDefaults(superHeat, "snow").bgHeatWarp).toBe(false);
+  });
+
+  it("generates valid positive integer seeds", () => {
+    const seeds = new Set<number>();
+    for (let i = 0; i < 20; i++) {
+      const s = generateRandomParticleSeed();
+      expect(Number.isInteger(s)).toBe(true);
+      expect(s).toBeGreaterThanOrEqual(1);
+      expect(s).toBeLessThanOrEqual(PARTICLE_SEED_MAX);
+      seeds.add(s);
+    }
+    expect(seeds.size).toBeGreaterThan(10);
+  });
+});

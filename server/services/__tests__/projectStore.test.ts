@@ -360,6 +360,7 @@ describe("projectStore", () => {
     expect(loaded.project.views?.["16:9"].endCard?.enabled).toBe(true);
     expect(loaded.project.views?.["16:9"].endCard?.transitionEffect).toBe("zoom");
     expect(loaded.project.views?.["16:9"].layerOrder).toEqual([
+      "particles",
       "visualizer",
       "logo",
       "lyrics",

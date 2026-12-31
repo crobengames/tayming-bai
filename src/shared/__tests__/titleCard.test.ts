@@ -52,23 +52,28 @@ describe("titleCard & layerOrder normalization", () => {
     expect(cfg.subtextOpacity).toBe(0.2);
   });
 
-  it("normalizes layerOrder with logo on top by default and deduplicates custom arrays", () => {
+  it("normalizes layerOrder with particles as midground and logo on top by default and deduplicates custom arrays", () => {
     expect(normalizeLayerOrder(undefined)).toEqual([...DEFAULT_LAYER_ORDER]);
-    expect(DEFAULT_LAYER_ORDER).toEqual(["visualizer", "lyrics", "titleCard", "endCard", "logo"]);
+    expect(DEFAULT_LAYER_ORDER).toEqual([
+      "particles",
+      "visualizer",
+      "lyrics",
+      "titleCard",
+      "endCard",
+      "logo",
+    ]);
+    // Legacy arrays missing "particles" receive it prepended at midground index 0
     expect(normalizeLayerOrder(["lyrics", "logo", "lyrics", "bogus"])).toEqual([
+      "particles",
       "lyrics",
       "logo",
       "visualizer",
       "titleCard",
       "endCard",
     ]);
-    expect(normalizeLayerOrder(["titleCard", "endCard", "lyrics", "visualizer", "logo"])).toEqual([
-      "titleCard",
-      "endCard",
-      "lyrics",
-      "visualizer",
-      "logo",
-    ]);
+    expect(
+      normalizeLayerOrder(["titleCard", "endCard", "lyrics", "particles", "visualizer", "logo"])
+    ).toEqual(["titleCard", "endCard", "lyrics", "particles", "visualizer", "logo"]);
   });
 
   it("normalizes default end card config (disabled by default, auto + fade in, hold at end)", () => {

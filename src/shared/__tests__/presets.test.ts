@@ -432,6 +432,7 @@ describe("presets shared module", () => {
     expect(applied.views["16:9"].endCard.transitionEffect).toBe("slide-up");
     expect(applied.endCardText).toEqual({ title: "Thanks for watching!", subtext: "@MyChannel" });
     expect(applied.views["16:9"].layerOrder).toEqual([
+      "particles",
       "visualizer",
       "lyrics",
       "titleCard",

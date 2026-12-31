@@ -950,4 +950,58 @@ describe("generateGradientPpmBuffer", () => {
       "overlay=x=300:y=360:eof_action=pass:enable='between(t,25.000,30.000)'[vout]"
     );
   });
+
+  it("composites midground particles overlay in user-defined layerOrder and wires optional Super Heat displace warp", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      backgroundImagePath: "bg.jpg",
+      backgroundImageWidth: 1920,
+      backgroundImageHeight: 1080,
+      particlesOverlayFileName: "particles_overlay.mov",
+      heatWarpMaps: {
+        xMapFileName: "heat_xmap.mov",
+        yMapFileName: "heat_ymap.mov",
+        mapW: 160,
+        mapH: 90,
+      },
+      assFileName: "subtitles.ass",
+      layerOrder: ["particles", "lyrics", "visualizer", "titleCard", "endCard", "logo"],
+      outputFileName: "output.mp4",
+      durationSec: 20,
+      background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image", imageVisible: true },
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    expect(res.args).toContain("particles_overlay.mov");
+    expect(res.args).toContain("-stream_loop");
+    expect(res.args).toContain("heat_xmap.mov");
+    expect(res.args).toContain("heat_ymap.mov");
+    expect(res.filterComplex).toContain("displace=edge=smear,format=yuv420p[bgwarped]");
+    expect(res.filterComplex).toContain(
+      "[bgwarped][4:v]overlay=0:0:eof_action=pass,format=yuv420p[withparticles]"
+    );
+    expect(res.filterComplex).toContain("[withparticles]ass=subtitles.ass[vout]");
+
+    // Verify custom ordering puts particles above lyrics when reordered
+    const reordered = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      particlesOverlayFileName: "particles_overlay.mov",
+      assFileName: "subtitles.ass",
+      layerOrder: ["lyrics", "particles", "visualizer", "titleCard", "endCard", "logo"],
+      outputFileName: "output.mp4",
+      durationSec: 20,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    expect(reordered.filterComplex).not.toContain("displace=edge=smear");
+    expect(reordered.filterComplex).toContain("[bg]ass=subtitles.ass[withlyrics]");
+    expect(reordered.filterComplex).toContain(
+      "[withlyrics][1:v]overlay=0:0:eof_action=pass,format=yuv420p[vout]"
+    );
+  });
 });
