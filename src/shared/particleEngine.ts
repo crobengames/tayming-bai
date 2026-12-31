@@ -88,7 +88,15 @@ export type ParticleShapeKind =
   | "star-glint"
   | "heat-wisp"
   | "bubble"
-  | "fog-cloud";
+  | "fog-cloud"
+  | "heart"
+  | "petal"
+  | "feather"
+  | "music-note"
+  | "light-ray"
+  | "lightning"
+  | "matrix-glyph"
+  | "butterfly";
 
 export interface EvaluatedParticle {
   /** Normalized X coordinate (0..1 is visible stage, margin allowed outside). */
@@ -101,12 +109,14 @@ export interface EvaluatedParticle {
   lengthRefPx: number;
   /** Orientation angle in radians. */
   angle: number;
-  /** Foreshortening factor in [-1, 1] for 3D leaf/confetti tumble. */
+  /** Foreshortening factor in [-1, 1] for 3D leaf/confetti/petal/butterfly tumble. */
   flipScale: number;
   /** Softness factor in [0, 1] (0 = crisp, 1 = very soft halo). */
   softness: number;
   /** Final opacity in [0, 1] (includes global layer opacity & fade/pulse curves). */
   alpha: number;
+  /** Optional deterministic shape sub-variant / seed (note type, matrix glyph bits, bolt seed). */
+  variantCode: number;
   r: number;
   g: number;
   b: number;
@@ -147,6 +157,30 @@ function effectSalt(effect: ParticleEffectType): number {
       return 1103;
     case "fog":
       return 1213;
+    case "hearts":
+      return 1301;
+    case "petals":
+      return 1409;
+    case "feathers":
+      return 1511;
+    case "notes":
+      return 1601;
+    case "light-rays":
+      return 1709;
+    case "sparkles":
+      return 1801;
+    case "smoke":
+      return 1907;
+    case "film-grain":
+      return 2003;
+    case "lightning":
+      return 2111;
+    case "warp":
+      return 2203;
+    case "matrix":
+      return 2309;
+    case "butterflies":
+      return 2411;
   }
 }
 
@@ -209,12 +243,33 @@ function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
 
+function interpolateMultiStopRgb(
+  stops: readonly [number, number, number][],
+  t: number
+): [number, number, number] {
+  if (stops.length === 0) return [255, 255, 255];
+  if (stops.length === 1) return stops[0];
+  const clamped = clamp01(t);
+  const scaled = clamped * (stops.length - 1);
+  const idx = Math.min(stops.length - 2, Math.floor(scaled));
+  const frac = scaled - idx;
+  const a = stops[idx];
+  const b = stops[idx + 1];
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * frac),
+    Math.round(a[1] + (b[1] - a[1]) * frac),
+    Math.round(a[2] + (b[2] - a[2]) * frac),
+  ];
+}
+
 function resolveParticleRgb(
   config: ParticlesConfig,
   paletteRgb: readonly [number, number, number][],
   primaryRgb: readonly [number, number, number],
-  secondaryRgb: readonly [number, number, number],
-  colorMix: number
+  gradientRgb: readonly [number, number, number][],
+  colorMix: number,
+  x: number,
+  y: number
 ): [number, number, number] {
   if (config.colorMode === "solid") {
     // Subtle deterministic luminance lift/dim (±10%) so solid mode stays lively
@@ -225,13 +280,14 @@ function resolveParticleRgb(
       Math.min(255, Math.round(primaryRgb[2] * lift)),
     ];
   }
-  if (config.colorMode === "dual") {
-    const t = clamp01(colorMix);
-    return [
-      Math.round(primaryRgb[0] + (secondaryRgb[0] - primaryRgb[0]) * t),
-      Math.round(primaryRgb[1] + (secondaryRgb[1] - primaryRgb[1]) * t),
-      Math.round(primaryRgb[2] + (secondaryRgb[2] - primaryRgb[2]) * t),
-    ];
+  if (config.colorMode === "gradient") {
+    const t =
+      config.gradientDirection === "horizontal"
+        ? x
+        : config.gradientDirection === "vertical"
+          ? y
+          : colorMix;
+    return interpolateMultiStopRgb(gradientRgb, t);
   }
   const idx = Math.min(paletteRgb.length - 1, Math.floor(colorMix * paletteRgb.length));
   return paletteRgb[idx];
@@ -289,7 +345,7 @@ export function evaluateParticlesFrame(
   const paletteHex = PARTICLE_PRESET_PALETTES[config.effect];
   const paletteRgb = paletteHex.map((hex) => parseHexRgb(hex, "#ffffff"));
   const primaryRgb = parseHexRgb(config.color, "#ffffff");
-  const secondaryRgb = parseHexRgb(config.secondaryColor, "#ffffff");
+  const gradientRgb = config.gradientColors.map((hex) => parseHexRgb(hex, "#ffffff"));
 
   const speedMult = config.speed;
   const sizeMult = config.size;
@@ -312,7 +368,6 @@ export function evaluateParticlesFrame(
     const speedFactor = Math.max(0.2, 1 + d.speedRand * randSpread * 0.65) * speedMult;
     const timeOffset = d.speedRand * randSpread * 12;
     const t = safeTime + timeOffset;
-    const [r, g, b] = resolveParticleRgb(config, paletteRgb, primaryRgb, secondaryRgb, d.colorMix);
 
     let x = d.x0;
     let y = d.y0;
@@ -322,6 +377,9 @@ export function evaluateParticlesFrame(
     let flipScale = 1;
     let softness = 0.7;
     let alpha = 0.8;
+    let variantCode = 0;
+    let colorMixOverride: number | null = null;
+    let rgbOverride: [number, number, number] | null = null;
     let shape: ParticleShapeKind = "glow-orb";
     let additive = true;
 
@@ -623,15 +681,9 @@ export function evaluateParticlesFrame(
         const burstY = 0.14 + hashUnit(config.seed, cycleKey, 4) * 0.44;
         const burstScale = (0.72 + hashUnit(config.seed, cycleKey, 5) * 0.56) * (0.78 + 0.38 * sizeMult);
         const burstColorMix = hashUnit(config.seed, cycleKey, 6);
-
-        // Resolve burst color (in preset mode all sparks of a shell share a harmonious color + warm gold core)
-        const [br, bg, bb] = resolveParticleRgb(
-          config,
-          paletteRgb,
-          primaryRgb,
-          secondaryRgb,
-          config.colorMode === "preset" ? burstColorMix : d.colorMix
-        );
+        if (config.colorMode === "preset") {
+          colorMixOverride = burstColorMix;
+        }
 
         const launchFrac = 0.2;
         if (local < launchFrac) {
@@ -651,40 +703,9 @@ export function evaluateParticlesFrame(
             alpha = clamp01(Math.sin(p * Math.PI) * 0.92 * layerOpacity);
             shape = "streak";
             additive = true;
-            // Warm white-gold rocket tail
-            const existingRocket = out[i];
-            if (existingRocket) {
-              existingRocket.x = x;
-              existingRocket.y = y;
-              existingRocket.radiusRefPx = radiusRefPx;
-              existingRocket.lengthRefPx = lengthRefPx;
-              existingRocket.angle = angle;
-              existingRocket.flipScale = 1;
-              existingRocket.softness = softness;
-              existingRocket.alpha = alpha;
-              existingRocket.r = 255;
-              existingRocket.g = 232;
-              existingRocket.b = 170;
-              existingRocket.shape = shape;
-              existingRocket.additive = true;
-            } else {
-              out[i] = {
-                x,
-                y,
-                radiusRefPx,
-                lengthRefPx,
-                angle,
-                flipScale: 1,
-                softness,
-                alpha,
-                r: 255,
-                g: 232,
-                b: 170,
-                shape,
-                additive: true,
-              };
+            if (config.colorMode === "preset") {
+              rgbOverride = [255, 232, 170];
             }
-            continue;
           } else {
             alpha = 0;
             shape = "glow-orb";
@@ -713,13 +734,11 @@ export function evaluateParticlesFrame(
             const baseTheta = ((sparkIdx - 1) / (SPARKS_PER_BURST - 1)) * TWO_PI;
             const jitterTheta = (d.phaseA - Math.PI) * 0.28 * randSpread;
             const theta = baseTheta + jitterTheta;
-            // Projected 3D sphere radial speed (gives depth instead of a flat hollow ring)
             const shellSpeed =
               (0.11 + (0.35 + 0.65 * d.depth) * (0.14 + 0.08 * randSpread * (d.speedRand * 0.5 + 0.5))) *
               burstScale *
               (1 + safeEnergy * 0.24);
 
-            // Analytical air-drag displacement + gravity parabola
             const dragK = 2.85;
             const expDrag = Math.exp(-age * dragK);
             const dragTravel = (1 - expDrag) / dragK;
@@ -736,7 +755,6 @@ export function evaluateParticlesFrame(
             x = burstX + dirX * shellSpeed * dragTravel + wind * 0.14 * age * age + curlX;
             y = burstY + dirY * shellSpeed * dragTravel + gravity * age * age;
 
-            // Instantaneous velocity for oriented spark streak
             const vx = dirX * shellSpeed * dragVel + wind * 0.28 * age;
             const vy = dirY * shellSpeed * dragVel + 2 * gravity * age;
             const speedMag = Math.hypot(vx, vy);
@@ -765,41 +783,7 @@ export function evaluateParticlesFrame(
             additive = true;
           }
         }
-
-        // Write burst-colored particle directly so preset-mode shells keep cohesive colors
-        const existingFw = out[i];
-        if (existingFw) {
-          existingFw.x = x;
-          existingFw.y = y;
-          existingFw.radiusRefPx = radiusRefPx;
-          existingFw.lengthRefPx = lengthRefPx;
-          existingFw.angle = angle;
-          existingFw.flipScale = 1;
-          existingFw.softness = softness;
-          existingFw.alpha = alpha;
-          existingFw.r = br;
-          existingFw.g = bg;
-          existingFw.b = bb;
-          existingFw.shape = shape;
-          existingFw.additive = additive;
-        } else {
-          out[i] = {
-            x,
-            y,
-            radiusRefPx,
-            lengthRefPx,
-            angle,
-            flipScale: 1,
-            softness,
-            alpha,
-            r: br,
-            g: bg,
-            b: bb,
-            shape,
-            additive,
-          };
-        }
-        continue;
+        break;
       }
 
       case "fog": {
@@ -809,13 +793,11 @@ export function evaluateParticlesFrame(
         const rollY =
           Math.sin(t * 0.22 * speedFactor * d.freqA + d.phaseA) * (0.015 + turb * 0.055) * d.depth;
         x = wrapRange(d.x0 + driftX, -0.35, 1.35);
-        // Bias fog gently toward the lower & mid portions of the frame while still allowing upper haze
         const baseY = 0.22 + d.y0 * 0.86;
         y = wrapRange(baseY + rollY, -0.15, 1.18);
 
         const breathe =
           0.72 + 0.28 * Math.sin(t * (0.35 + d.freqB * 0.4) * Math.max(0.3, speedMult) + d.phaseB);
-        // Wide horizontal wispy cloud puffs
         radiusRefPx = (78 + d.depth * 115) * sizeFactor * (1 + safeEnergy * 0.18);
         lengthRefPx = radiusRefPx * (1.75 + d.aspect * 0.65);
         angle = Math.sin(t * 0.15 * d.freqA + d.phaseA) * 0.14 * (0.4 + turb);
@@ -825,7 +807,331 @@ export function evaluateParticlesFrame(
         additive = false;
         break;
       }
+
+      case "hearts": {
+        const riseSpeed = (0.045 + d.depth * 0.075) * speedFactor;
+        const swayFreq = (0.8 + d.freqA * 0.8) * Math.max(0.4, speedMult);
+        const swayX =
+          Math.sin(safeTime * swayFreq + d.phaseA) * (0.016 + turb * 0.055) * (0.5 + d.depth * 0.5);
+        const driftX = wind * 0.16 * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + swayX + driftX, -0.08, 1.08);
+        y = wrapRange(d.y0 - riseSpeed * safeTime, -0.1, 1.1);
+
+        const life = clamp01((1.1 - y) / 1.2);
+        const env = Math.min(1, life * 5.0) * Math.min(1, (1 - life) * 5.0);
+        const heartbeat = 1 + Math.pow(0.5 + 0.5 * Math.sin(safeTime * 2.2 * d.freqB + d.phaseB), 4) * 0.12;
+        angle = Math.sin(safeTime * swayFreq + d.phaseA) * 0.28;
+        radiusRefPx = (8 + d.depth * 14) * sizeFactor * heartbeat * (1 + safeEnergy * 0.28);
+        lengthRefPx = radiusRefPx;
+        softness = 0.18;
+        alpha = clamp01((0.48 + d.depth * 0.48) * env * energyAlphaBoost * layerOpacity);
+        shape = "heart";
+        additive = false;
+        break;
+      }
+
+      case "petals": {
+        const fallSpeed = (0.042 + d.depth * 0.08) * speedFactor;
+        const swayFreq = (0.95 + d.freqA * 0.85) * Math.max(0.4, speedMult);
+        const swayPhase = safeTime * swayFreq + d.phaseA;
+        const swayX =
+          Math.sin(swayPhase) * (0.032 + turb * 0.088) * (0.55 + d.depth * 0.5) +
+          Math.cos(swayPhase * 1.9 + d.phaseB) * (0.008 + turb * 0.02);
+        const bobY = Math.cos(swayPhase * 2.0) * 0.009 * turb;
+        const driftX = wind * 0.24 * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + swayX + driftX, -0.1, 1.1);
+        y = wrapRange(d.y0 + fallSpeed * safeTime + bobY, -0.1, 1.1);
+
+        angle = d.phaseB + Math.sin(swayPhase) * 0.95 + safeTime * d.spinRate * 0.75 * speedFactor;
+        flipScale = Math.cos(safeTime * d.flipRate * 1.15 * Math.max(0.45, speedMult) + d.phaseA);
+        radiusRefPx = (6.5 + d.depth * 9.5) * sizeFactor * (1 + safeEnergy * 0.16);
+        lengthRefPx = radiusRefPx * (1.35 + d.aspect * 0.35);
+        softness = 0.15;
+        alpha = clamp01((0.52 + d.depth * 0.44) * layerOpacity);
+        shape = "petal";
+        additive = false;
+        break;
+      }
+
+      case "feathers": {
+        const fallSpeed = (0.026 + d.depth * 0.048) * speedFactor;
+        const swayFreq = (0.65 + d.freqA * 0.55) * Math.max(0.35, speedMult);
+        const swayPhase = safeTime * swayFreq + d.phaseA;
+        // Wide graceful pendulum arc with gentle upward float at arc peaks
+        const swayX = Math.sin(swayPhase) * (0.055 + turb * 0.115) * (0.55 + d.depth * 0.45);
+        const bobY = -Math.abs(Math.sin(swayPhase)) * (0.012 + turb * 0.024);
+        const driftX = wind * 0.18 * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + swayX + driftX, -0.12, 1.12);
+        y = wrapRange(d.y0 + fallSpeed * safeTime + bobY, -0.12, 1.12);
+
+        angle = Math.cos(swayPhase) * 0.75 + (d.variant - 0.5) * 0.4;
+        flipScale = 0.45 + 0.55 * Math.cos(swayPhase * 0.8 + d.phaseB);
+        radiusRefPx = (8 + d.depth * 11) * sizeFactor * (1 + safeEnergy * 0.14);
+        lengthRefPx = radiusRefPx * (2.6 + d.aspect * 0.6);
+        softness = 0.2;
+        alpha = clamp01((0.46 + d.depth * 0.48) * layerOpacity);
+        shape = "feather";
+        additive = false;
+        break;
+      }
+
+      case "notes": {
+        const riseSpeed = (0.048 + d.depth * 0.075) * speedFactor;
+        const swayFreq = (1.1 + d.freqA * 0.9) * Math.max(0.4, speedMult);
+        const swayX =
+          Math.sin(safeTime * swayFreq + d.phaseA) * (0.018 + turb * 0.055) * (0.5 + d.depth * 0.5);
+        const driftX = wind * 0.16 * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + swayX + driftX, -0.08, 1.08);
+        y = wrapRange(d.y0 - riseSpeed * safeTime, -0.1, 1.1);
+
+        const life = clamp01((1.1 - y) / 1.2);
+        const env = Math.min(1, life * 5.0) * Math.min(1, (1 - life) * 5.0);
+        angle = Math.sin(safeTime * swayFreq + d.phaseB) * 0.26;
+        radiusRefPx = (9 + d.depth * 13) * sizeFactor * (1 + safeEnergy * 0.34);
+        lengthRefPx = radiusRefPx;
+        variantCode = d.variant > 0.48 ? 1 : 0; // 0 = single ♪, 1 = beamed ♫
+        softness = 0.12;
+        alpha = clamp01((0.48 + d.depth * 0.48) * env * energyAlphaBoost * layerOpacity);
+        shape = "music-note";
+        additive = false;
+        break;
+      }
+
+      case "light-rays": {
+        const driftX = (wind * 0.06 + 0.014) * speedFactor * d.depth * safeTime;
+        const sway =
+          Math.sin(t * (0.28 + d.freqA * 0.25) * Math.max(0.35, speedMult) + d.phaseA) *
+          (0.03 + turb * 0.08);
+        x = wrapRange(d.x0 + driftX + sway, -0.25, 1.25);
+        y = 0.36 + (d.y0 - 0.5) * 0.28;
+
+        const breathe =
+          0.42 + 0.58 * Math.pow(0.5 + 0.5 * Math.sin(t * (0.42 + d.freqB * 0.45) + d.phaseB), 1.4);
+        // Diagonal sunbeam / stage spotlight angle (~65° downward-right, tilted by wind)
+        angle = 1.12 - wind * 0.28 + Math.sin(t * 0.18 + d.phaseA) * 0.08 * (0.4 + turb);
+        radiusRefPx = (44 + d.depth * 76) * sizeFactor * (1 + safeEnergy * 0.22);
+        lengthRefPx = (780 + d.depth * 480) * sizeFactor;
+        softness = 0.92;
+        alpha = clamp01((0.08 + d.depth * 0.14) * breathe * energyAlphaBoost * layerOpacity);
+        shape = "light-ray";
+        additive = true;
+        break;
+      }
+
+      case "sparkles": {
+        const wanderX =
+          Math.sin(t * 0.35 * speedFactor * d.freqA + d.phaseA) * (0.02 + turb * 0.065);
+        const wanderY =
+          Math.cos(t * 0.31 * speedFactor * d.freqB + d.phaseB) * (0.02 + turb * 0.055);
+        const driftX = wind * 0.08 * speedFactor * d.depth * safeTime;
+        const driftY = -0.012 * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + wanderX + driftX, -0.06, 1.06);
+        y = wrapRange(d.y0 + wanderY + driftY, -0.06, 1.06);
+
+        // Crisp periodic diamond flare
+        const flare = Math.pow(
+          0.5 + 0.5 * Math.sin(safeTime * (1.4 + d.freqB * 1.8) * Math.max(0.4, speedMult) + d.phaseB),
+          3.2
+        );
+        radiusRefPx = (3.4 + d.depth * 6.5) * sizeFactor * (0.45 + 0.85 * flare) * energySizeBoost;
+        lengthRefPx = radiusRefPx * (3.2 + d.aspect * 1.1);
+        softness = 0.48;
+        alpha = clamp01((0.15 + 0.85 * flare) * (0.45 + d.depth * 0.55) * energyAlphaBoost * layerOpacity);
+        shape = "star-glint";
+        additive = true;
+        break;
+      }
+
+      case "smoke": {
+        const riseSpeed = (0.042 + d.depth * 0.065) * speedFactor;
+        y = wrapRange(d.y0 - riseSpeed * safeTime, -0.24, 1.24);
+        const life = clamp01((1.24 - y) / 1.48); // 0 at bottom, 1 at top
+        const curlX =
+          Math.sin(safeTime * (0.75 + d.freqA * 0.7) * speedFactor + d.phaseA + life * 4.5) *
+          (0.025 + turb * 0.085) *
+          (0.35 + life * 0.85);
+        const driftX = wind * 0.16 * speedFactor * life * (0.5 + d.depth * 0.5);
+        x = wrapRange(d.x0 + curlX + driftX, -0.24, 1.24);
+
+        const env = Math.sin(life * Math.PI);
+        // Plumes expand and thin out gracefully as they rise
+        radiusRefPx = (38 + d.depth * 56) * (0.65 + life * 0.95) * sizeFactor * (1 + safeEnergy * 0.16);
+        lengthRefPx = radiusRefPx * (1.35 + d.aspect * 0.45);
+        angle = -Math.PI * 0.5 + Math.cos(life * 4.0 + d.phaseA) * 0.35;
+        softness = 0.96;
+        alpha = clamp01((0.11 + (1 - d.depth * 0.3) * 0.14) * env * energyAlphaBoost * layerOpacity);
+        shape = "fog-cloud";
+        additive = false;
+        break;
+      }
+
+      case "film-grain": {
+        // Stepped 18fps cinema shutter feel for authentic vintage film scratches & specks
+        const shutterTick = Math.floor(safeTime * (14 + speedMult * 8));
+        const tickKey = i * 409 + shutterTick * 137;
+        const isScratch = d.variant > 0.82;
+        if (isScratch) {
+          // Intermittent vertical projector hairline scratches
+          const showChance = hashUnit(config.seed, tickKey, 1);
+          if (showChance < 0.35 + randSpread * 0.25) {
+            x = hashUnit(config.seed, tickKey, 2);
+            y = 0.15 + hashUnit(config.seed, tickKey, 3) * 0.7;
+            angle = Math.PI * 0.5 + (hashUnit(config.seed, tickKey, 4) - 0.5) * 0.03;
+            radiusRefPx = (0.65 + d.depth * 0.65) * sizeFactor;
+            lengthRefPx = (160 + hashUnit(config.seed, tickKey, 5) * 620) * sizeFactor;
+            softness = 0.15;
+            alpha = clamp01((0.18 + hashUnit(config.seed, tickKey, 6) * 0.38) * layerOpacity);
+            shape = "streak";
+            additive = false;
+          } else {
+            alpha = 0;
+            shape = "glow-orb";
+          }
+        } else {
+          // Random fleeting film dust flecks & speckles
+          x = hashUnit(config.seed, tickKey, 7);
+          y = hashUnit(config.seed, tickKey, 8);
+          radiusRefPx = (1.1 + hashUnit(config.seed, tickKey, 9) * 2.8) * sizeFactor;
+          lengthRefPx = radiusRefPx;
+          softness = 0.35;
+          const visible = hashUnit(config.seed, tickKey, 10) < 0.55 + randSpread * 0.3;
+          alpha = visible
+            ? clamp01((0.22 + hashUnit(config.seed, tickKey, 11) * 0.45) * layerOpacity)
+            : 0;
+          shape = "glow-orb";
+          additive = false;
+        }
+        break;
+      }
+
+      case "lightning": {
+        // Staggered seeded electric bolts flashing cleanly across the sky/midground
+        const cycleSec = (2.2 + d.freqA * 2.4) / Math.max(0.3, speedMult);
+        const stagger = (i / Math.max(1, count)) * cycleSec;
+        const jitter = (d.phaseA / TWO_PI - 0.5) * 0.35 * cycleSec * randSpread;
+        const shifted = safeTime + stagger + jitter + cycleSec;
+        const cycleNum = Math.floor(shifted / cycleSec);
+        const local = (shifted - cycleNum * cycleSec) / cycleSec;
+        const flashWindow = 0.2 + safeEnergy * 0.1;
+        if (local < flashWindow) {
+          const fp = local / flashWindow;
+          // Double-flicker lightning envelope (initial bright strike + quick restrike)
+          const flicker =
+            fp < 0.25
+              ? Math.sin((fp / 0.25) * Math.PI)
+              : fp < 0.42
+                ? 0.25
+                : Math.pow(Math.max(0, 1 - (fp - 0.42) / 0.58), 1.6);
+          const strikeKey = i * 977 + cycleNum * 157;
+          x = 0.1 + hashUnit(config.seed, strikeKey, 1) * 0.8;
+          y = 0.02 + hashUnit(config.seed, strikeKey, 2) * 0.16;
+          angle = Math.PI * 0.5 + (hashUnit(config.seed, strikeKey, 3) - 0.5) * 0.42 + wind * 0.25;
+          radiusRefPx = (2.2 + d.depth * 2.4) * sizeFactor * (1 + safeEnergy * 0.35);
+          lengthRefPx = (360 + d.depth * 520) * sizeFactor;
+          variantCode = mixSeed(config.seed, strikeKey);
+          softness = 0.35;
+          alpha = clamp01(flicker * (0.65 + d.depth * 0.35) * energyAlphaBoost * layerOpacity);
+          shape = "lightning";
+          additive = true;
+        } else {
+          alpha = 0;
+          shape = "glow-orb";
+        }
+        break;
+      }
+
+      case "warp": {
+        // Radial hyperspace star streaks accelerating smoothly outward from screen center
+        const cycle = (1.6 + d.freqA * 1.4) / Math.max(0.25, speedFactor);
+        const prog = (((safeTime + d.phaseA * 1.7) % cycle) + cycle) % cycle / cycle; // [0, 1)
+        const theta = d.phaseB + (d.x0 - 0.5) * TWO_PI * 0.35 + wind * 0.25 * prog;
+        const dist = 0.025 + Math.pow(prog, 2.55) * 0.78;
+        x = 0.5 + Math.cos(theta) * dist;
+        y = 0.5 + Math.sin(theta) * dist;
+        angle = theta;
+        radiusRefPx = (0.85 + prog * 2.2) * sizeFactor * (1 + safeEnergy * 0.25);
+        lengthRefPx = (8 + Math.pow(prog, 2.2) * 125) * sizeFactor * Math.min(2.2, 0.75 + speedMult * 0.55) * (1 + safeEnergy * 0.35);
+        softness = 0.25;
+        const fadeIn = Math.min(1, prog * 5.0);
+        const fadeEdge = Math.min(1, (1 - prog) * 6.0);
+        alpha = clamp01(fadeIn * fadeEdge * (0.35 + prog * 0.65) * energyAlphaBoost * layerOpacity);
+        shape = "streak";
+        additive = true;
+        break;
+      }
+
+      case "matrix": {
+        // Vertical columns of falling cyber-code glyphs with bright leading heads
+        const columns = Math.max(12, Math.min(48, Math.round(count * 0.22)));
+        const colIdx = i % columns;
+        const rankInCol = (i / columns) | 0;
+        const colSpeed = (0.16 + hashUnit(config.seed, colIdx, 1) * 0.24) * speedMult;
+        const colPhase = hashUnit(config.seed, colIdx, 2) * 1.4;
+        const trailSpacing = 0.042 * (0.75 + sizeMult * 0.35);
+        const headY = wrapRange(colPhase + colSpeed * safeTime, -0.25, 1.35);
+        y = wrapRange(headY - rankInCol * trailSpacing, -0.1, 1.15);
+        x = (colIdx + 0.5) / columns + wind * 0.03 * Math.sin(safeTime + colIdx);
+
+        const isHead = rankInCol === 0;
+        const tailFade = isHead ? 1.0 : Math.max(0.12, 1 - rankInCol * 0.16);
+        // Flip glyph bitmask periodically for authentic live scrolling matrix characters
+        const glyphTick = Math.floor(safeTime * (4 + d.freqB * 6) + i * 7);
+        const glyphBits = mixSeed(config.seed, i * 67 + glyphTick * 29) & 0xfff;
+        variantCode = (isHead ? 0x1000 : 0) | glyphBits;
+        radiusRefPx = (6.5 + d.depth * 3.5) * sizeFactor * (1 + safeEnergy * 0.15);
+        lengthRefPx = radiusRefPx * 1.4;
+        softness = 0.15;
+        alpha = clamp01(tailFade * (0.45 + d.depth * 0.55) * energyAlphaBoost * layerOpacity);
+        shape = "matrix-glyph";
+        additive = true;
+        break;
+      }
+
+      case "butterflies": {
+        // Curved fluttering flight paths with smooth wing-beat flapping
+        const wanderX =
+          Math.sin(t * 0.65 * speedFactor * d.freqA + d.phaseA) * (0.06 + turb * 0.12) +
+          Math.cos(t * 0.31 * speedFactor * d.freqB + d.phaseB) * (0.025 + turb * 0.05);
+        const wanderY =
+          Math.cos(t * 0.58 * speedFactor * d.freqB + d.phaseB) * (0.045 + turb * 0.095) +
+          Math.sin(t * 0.27 * speedFactor * d.freqA + d.phaseA) * (0.02 + turb * 0.04);
+        const driftX = (wind * 0.18 + (d.variant < 0.5 ? -0.025 : 0.025)) * speedFactor * d.depth * safeTime;
+        const driftY = -0.012 * speedFactor * d.depth * safeTime;
+        x = wrapRange(d.x0 + wanderX + driftX, -0.08, 1.08);
+        y = wrapRange(d.y0 + wanderY + driftY, -0.08, 1.08);
+
+        // Heading aligned with instantaneous flight velocity
+        const vx =
+          Math.cos(t * 0.65 * speedFactor * d.freqA + d.phaseA) * 0.65 * d.freqA * (0.06 + turb * 0.12) +
+          wind * 0.18 * d.depth;
+        const vy =
+          -Math.sin(t * 0.58 * speedFactor * d.freqB + d.phaseB) * 0.58 * d.freqB * (0.045 + turb * 0.095) -
+          0.012 * d.depth;
+        angle = Math.atan2(vy, vx) + Math.PI * 0.5;
+        // Rapid organic wing flap in [0.22, 1.0]
+        const flapFreq = (7.5 + d.freqB * 5.0) * Math.max(0.5, speedMult);
+        flipScale = 0.22 + 0.78 * Math.abs(Math.sin(safeTime * flapFreq + d.phaseA));
+        radiusRefPx = (9.5 + d.depth * 13.5) * sizeFactor * (1 + safeEnergy * 0.22);
+        lengthRefPx = radiusRefPx;
+        softness = 0.15;
+        alpha = clamp01((0.58 + d.depth * 0.4) * layerOpacity);
+        shape = "butterfly";
+        additive = false;
+        break;
+      }
     }
+
+    const [r, g, b] =
+      rgbOverride ??
+      resolveParticleRgb(
+        config,
+        paletteRgb,
+        primaryRgb,
+        gradientRgb,
+        colorMixOverride ?? d.colorMix,
+        x,
+        y
+      );
 
     const existing = out[i];
     if (existing) {
@@ -837,6 +1143,7 @@ export function evaluateParticlesFrame(
       existing.flipScale = flipScale;
       existing.softness = softness;
       existing.alpha = alpha;
+      existing.variantCode = variantCode;
       existing.r = r;
       existing.g = g;
       existing.b = b;
@@ -852,6 +1159,7 @@ export function evaluateParticlesFrame(
         flipScale,
         softness,
         alpha,
+        variantCode,
         r,
         g,
         b,

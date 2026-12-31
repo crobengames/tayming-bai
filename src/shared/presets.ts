@@ -94,7 +94,10 @@ function mergePresetViewIntoSnapshot(
 ): AspectViewSnapshot {
   let nextBgAsset = currentView.bgAsset;
   let nextBackground: BackgroundConfig = { ...currentView.background };
-  let nextParticles: ParticlesConfig = { ...currentView.particles };
+  let nextParticles: ParticlesConfig = {
+    ...currentView.particles,
+    gradientColors: [...currentView.particles.gradientColors],
+  };
   let nextLogoAsset = currentView.logoAsset;
   let nextLogo: LogoConfig = { ...currentView.logo };
   let nextStyle: LyricsStyleConfig = {

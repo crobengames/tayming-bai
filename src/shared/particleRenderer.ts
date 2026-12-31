@@ -93,6 +93,10 @@ const SOFT_GLOW_EFFECTS = new Set<ParticleEffectType>([
   "snow",
   "fireworks",
   "fog",
+  "light-rays",
+  "smoke",
+  "lightning",
+  "warp",
 ]);
 
 /**
@@ -659,6 +663,561 @@ function drawConfettiQuad(
 }
 
 /**
+ * Draws a crisp rotated heart silhouette using the implicit heart curve `(u^2 + v^2 - 1)^3 - u^2 v^3 <= 0`
+ * with smooth anti-aliased edges and a subtle glossy top-left highlight.
+ */
+function drawHeartShape(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  angle: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const rad = Math.max(3, Math.min(48, radius));
+  const bound = rad * 1.35 + 2;
+  const x0 = Math.max(0, Math.floor(cx - bound));
+  const x1 = Math.min(w - 1, Math.ceil(cx + bound));
+  const y0 = Math.max(0, Math.floor(cy - bound));
+  const y1 = Math.min(h - 1, Math.ceil(cy + bound));
+  if (x1 < x0 || y1 < y0) return;
+
+  const cosA = Math.cos(-angle);
+  const sinA = Math.sin(-angle);
+  const invR = 1.25 / rad;
+  const aaWidth = Math.max(0.14, 1.8 / rad);
+
+  for (let y = y0; y <= y1; y++) {
+    const py = y + 0.5 - cy;
+    const rowOff = y * w * 4;
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5 - cx;
+      const u = (px * cosA - py * sinA) * invR;
+      const v = -(px * sinA + py * cosA) * invR + 0.12;
+      const u2 = u * u;
+      const v2 = v * v;
+      const a = u2 + v2 - 1;
+      const f = a * a * a - u2 * v2 * v;
+      if (f > aaWidth) continue;
+
+      const cov = f <= -aaWidth ? 1 : (aaWidth - f) / (2 * aaWidth);
+      const sa = alpha * cov;
+      if (sa <= 0.002) continue;
+
+      // Subtle glossy top-left lobe highlight
+      const hl = u < 0 && v > 0.1 ? Math.max(0, 1 - ((u + 0.42) * (u + 0.42) + (v - 0.52) * (v - 0.52)) * 4.5) * 0.35 : 0;
+      blendPixel(
+        rgba,
+        rowOff + x * 4,
+        r + (255 - r) * hl,
+        g + (255 - g) * hl,
+        b + (255 - b) * hl,
+        sa,
+        false
+      );
+    }
+  }
+}
+
+/**
+ * Draws a soft, curved cherry/rose flower petal with a delicate top notch and 3D flip shading.
+ */
+function drawPetalShape(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  length: number,
+  angle: number,
+  flipScale: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const halfLen = Math.max(2.5, Math.min(36, length * 0.5));
+  const flipMag = Math.max(0.25, Math.abs(flipScale));
+  const halfWid = Math.max(2, Math.min(28, radius * 0.72 * flipMag));
+  const bound = Math.max(halfLen, halfWid) + 2;
+
+  const x0 = Math.max(0, Math.floor(cx - bound));
+  const x1 = Math.min(w - 1, Math.ceil(cx + bound));
+  const y0 = Math.max(0, Math.floor(cy - bound));
+  const y1 = Math.min(h - 1, Math.ceil(cy + bound));
+  if (x1 < x0 || y1 < y0) return;
+
+  const cosA = Math.cos(-angle);
+  const sinA = Math.sin(-angle);
+  const invLen = 1 / halfLen;
+  const shade = flipScale >= 0 ? 1.04 : 0.84;
+
+  for (let y = y0; y <= y1; y++) {
+    const py = y + 0.5 - cy;
+    const rowOff = y * w * 4;
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5 - cx;
+      const lx = px * cosA - py * sinA;
+      const ly = px * sinA + py * cosA;
+      const u = lx * invLen; // -1 (stem base) .. +1 (petal tip)
+      if (u < -1.04 || u > 1.04) continue;
+
+      // Teardrop petal profile: rounded wide tip with a subtle cherry-blossom notch at u -> 1
+      const baseEnv = Math.max(0, (1 - u * u) * (0.72 + 0.45 * u));
+      const notch = u > 0.65 && Math.abs(ly) < halfWid * 0.25 ? (u - 0.65) * 2.2 : 0;
+      const effU = u + notch * 0.12;
+      if (effU > 1.0) continue;
+
+      const widthAtU = baseEnv * halfWid;
+      const distOut = Math.abs(ly) - widthAtU;
+      if (distOut >= 1.0) continue;
+
+      const cov = Math.max(0, Math.min(1, 0.78 - distOut));
+      const sa = alpha * cov;
+      if (sa <= 0.002) continue;
+
+      // Soft brighter pastel blush near the petal base
+      const blush = Math.max(0, (0.3 - u) * 0.25);
+      const pr = Math.min(255, (r + (255 - r) * blush) * shade);
+      const pg = Math.min(255, (g + (255 - g) * blush) * shade);
+      const pb = Math.min(255, (b + (255 - b) * blush) * shade);
+      blendPixel(rgba, rowOff + x * 4, pr, pg, pb, sa, false);
+    }
+  }
+}
+
+/**
+ * Draws a slender gracefully curved feather plume with a soft central quill.
+ */
+function drawFeatherShape(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  length: number,
+  angle: number,
+  flipScale: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const halfLen = Math.max(4, Math.min(54, length * 0.5));
+  const halfWid = Math.max(2, Math.min(22, radius * 0.46 * Math.max(0.35, Math.abs(flipScale))));
+  const bound = Math.max(halfLen, halfWid) + 4;
+
+  const x0 = Math.max(0, Math.floor(cx - bound));
+  const x1 = Math.min(w - 1, Math.ceil(cx + bound));
+  const y0 = Math.max(0, Math.floor(cy - bound));
+  const y1 = Math.min(h - 1, Math.ceil(cy + bound));
+  if (x1 < x0 || y1 < y0) return;
+
+  const cosA = Math.cos(-angle);
+  const sinA = Math.sin(-angle);
+  const invLen = 1 / halfLen;
+
+  for (let y = y0; y <= y1; y++) {
+    const py = y + 0.5 - cy;
+    const rowOff = y * w * 4;
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5 - cx;
+      const lx = px * cosA - py * sinA;
+      const ly = px * sinA + py * cosA;
+      const u = lx * invLen;
+      if (u < -1.04 || u > 1.04) continue;
+
+      // Gentle graceful curve along the feather shaft
+      const spineY = (u * u - 0.35) * halfWid * 0.42;
+      const dy = Math.abs(ly - spineY);
+      // Tapered plume envelope (bare thin quill at u < -0.7, fluffy barbs across body)
+      const plumeW =
+        u < -0.68
+          ? 0.9
+          : Math.max(0.8, Math.sin(Math.max(0, Math.min(1, (u + 0.72) / 1.72)) * Math.PI) * halfWid);
+      const distOut = dy - plumeW;
+      if (distOut >= 1.1) continue;
+
+      // Soft airy barb falloff toward outer edge + crisp bright central quill
+      const edgeCov = Math.max(0, Math.min(1, 0.8 - distOut));
+      const barbSoft = plumeW > 2 ? 0.55 + 0.45 * Math.max(0, 1 - dy / plumeW) : 1;
+      const quill = dy < 1.1 ? 0.3 : 0;
+      const sa = alpha * edgeCov * Math.min(1, barbSoft + quill);
+      if (sa <= 0.002) continue;
+
+      blendPixel(
+        rgba,
+        rowOff + x * 4,
+        r + (255 - r) * quill,
+        g + (255 - g) * quill,
+        b + (255 - b) * quill,
+        sa,
+        false
+      );
+    }
+  }
+}
+
+/**
+ * Draws a crisp procedural musical note: single eighth note (`♪`, variant 0) or
+ * beamed double eighth note (`♫`, variant 1).
+ */
+function drawMusicNoteShape(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  angle: number,
+  variantCode: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const s = Math.max(4, Math.min(40, radius));
+  const isBeamed = variantCode === 1;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const mapPt = (lx: number, ly: number): [number, number] => [
+    cx + lx * cosA - ly * sinA,
+    cy + lx * sinA + ly * cosA,
+  ];
+
+  const stemW = Math.max(1.0, s * 0.13);
+  const headR = Math.max(1.8, s * 0.28);
+
+  if (isBeamed) {
+    // Two noteheads + two stems + tilted top beam
+    const [h1x, h1y] = mapPt(-s * 0.45, s * 0.42);
+    const [h2x, h2y] = mapPt(s * 0.45, s * 0.25);
+    const [t1x, t1y] = mapPt(-s * 0.25, -s * 0.65);
+    const [t2x, t2y] = mapPt(s * 0.65, -s * 0.82);
+    const [b1x, b1y] = mapPt(-s * 0.25, s * 0.36);
+    const [b2x, b2y] = mapPt(s * 0.65, s * 0.19);
+
+    drawGlowOrb(rgba, w, h, h1x, h1y, headR * 1.15, r, g, b, alpha, 0.25, false);
+    drawGlowOrb(rgba, w, h, h2x, h2y, headR * 1.15, r, g, b, alpha, 0.25, false);
+    drawTaperedStreak(rgba, w, h, (b1x + t1x) * 0.5, (b1y + t1y) * 0.5, stemW, Math.hypot(t1x - b1x, t1y - b1y), Math.atan2(t1y - b1y, t1x - b1x), r, g, b, alpha, false);
+    drawTaperedStreak(rgba, w, h, (b2x + t2x) * 0.5, (b2y + t2y) * 0.5, stemW, Math.hypot(t2x - b2x, t2y - b2y), Math.atan2(t2y - b2y, t2x - b2x), r, g, b, alpha, false);
+    drawTaperedStreak(rgba, w, h, (t1x + t2x) * 0.5, (t1y + t2y) * 0.5, stemW * 1.5, Math.hypot(t2x - t1x, t2y - t1y), Math.atan2(t2y - t1y, t2x - t1x), r, g, b, alpha, false);
+  } else {
+    // Single notehead + stem + curved flag
+    const [hx, hy] = mapPt(-s * 0.18, s * 0.45);
+    const [bx, by] = mapPt(s * 0.04, s * 0.38);
+    const [tx, ty] = mapPt(s * 0.04, -s * 0.72);
+    const [fx, fy] = mapPt(s * 0.56, -s * 0.28);
+
+    drawGlowOrb(rgba, w, h, hx, hy, headR * 1.25, r, g, b, alpha, 0.25, false);
+    drawTaperedStreak(rgba, w, h, (bx + tx) * 0.5, (by + ty) * 0.5, stemW, Math.hypot(tx - bx, ty - by), Math.atan2(ty - by, tx - bx), r, g, b, alpha, false);
+    drawTaperedStreak(rgba, w, h, (tx + fx) * 0.5, (ty + fy) * 0.5, stemW * 1.35, Math.hypot(fx - tx, fy - ty), Math.atan2(fy - ty, fx - tx), r, g, b, alpha, false);
+  }
+}
+
+/**
+ * Draws a soft volumetric diagonal light ray / stage beam (LUT-accelerated).
+ */
+function drawLightRayBeam(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  halfWidth: number,
+  length: number,
+  angle: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const halfLen = Math.max(24, Math.min(Math.max(w, h) * 1.2, length * 0.5));
+  const hw = Math.max(6, Math.min(220, halfWidth));
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+
+  // Bounding box of the oriented beam rectangle
+  const extX = Math.abs(cosA) * halfLen + Math.abs(sinA) * hw + 2;
+  const extY = Math.abs(sinA) * halfLen + Math.abs(cosA) * hw + 2;
+  const x0 = Math.max(0, Math.floor(cx - extX));
+  const x1 = Math.min(w - 1, Math.ceil(cx + extX));
+  const y0 = Math.max(0, Math.floor(cy - extY));
+  const y1 = Math.min(h - 1, Math.ceil(cy + extY));
+  if (x1 < x0 || y1 < y0) return;
+
+  const invLen = 1 / halfLen;
+  const invHw = 1 / hw;
+
+  for (let y = y0; y <= y1; y++) {
+    const py = y + 0.5 - cy;
+    const rowOff = y * w * 4;
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5 - cx;
+      const along = (px * cosA + py * sinA) * invLen; // -1 (origin) .. +1 (far end)
+      if (along <= -1 || along >= 1) continue;
+      // Gently widen beam cone from source (-1) to far end (+1)
+      const coneScale = 0.55 + (along + 1) * 0.45;
+      const across = ((-px * sinA + py * cosA) * invHw) / coneScale;
+      const across2 = across * across;
+      if (across2 >= 1) continue;
+
+      const acrossFalloff = SOFT_GLOW_LUT[(across2 * LUT_MAX_IDX) | 0];
+      // Brighter near top source, softly fading out toward bottom
+      const lenEnv = (1 - (along + 1) * 0.5) * Math.min(1, (along + 1) * 2.5);
+      const sa = alpha * acrossFalloff * lenEnv;
+      if (sa <= 0.002) continue;
+      blendPixel(rgba, rowOff + x * 4, r, g, b, sa, true);
+    }
+  }
+}
+
+/**
+ * Draws a deterministic jagged lightning bolt with 1–2 forked branches using glowing additive streaks.
+ */
+function drawLightningBolt(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  startX: number,
+  startY: number,
+  thickness: number,
+  length: number,
+  angle: number,
+  seedBits: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const segments = 7;
+  const segLen = Math.max(8, length / segments);
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const perpX = -sinA;
+  const perpY = cosA;
+
+  let st = (seedBits >>> 0) || 1;
+  const nextRand = () => {
+    st = (Math.imul(st, 1664525) + 1013904223) >>> 0;
+    return st / 4294967296;
+  };
+
+  let px = startX;
+  let py = startY;
+  const coreW = Math.max(0.8, thickness * 0.65);
+  const haloW = Math.max(2.0, thickness * 2.3);
+
+  for (let s = 0; s < segments; s++) {
+    const jitter = (nextRand() - 0.5) * segLen * 0.85;
+    const nx = px + cosA * segLen + perpX * jitter;
+    const ny = py + sinA * segLen + perpY * jitter;
+    const midX = (px + nx) * 0.5;
+    const midY = (py + ny) * 0.5;
+    const segDist = Math.hypot(nx - px, ny - py);
+    const segAngle = Math.atan2(ny - py, nx - px);
+    const taper = 1 - (s / segments) * 0.45;
+
+    // Outer electric colored glow + hot white core
+    drawTaperedStreak(rgba, w, h, midX, midY, haloW * taper, segDist + 2, segAngle, r, g, b, alpha * 0.42, true);
+    drawTaperedStreak(
+      rgba,
+      w,
+      h,
+      midX,
+      midY,
+      coreW * taper,
+      segDist + 1,
+      segAngle,
+      r + (255 - r) * 0.75,
+      g + (255 - g) * 0.75,
+      b + (255 - b) * 0.75,
+      alpha,
+      true
+    );
+
+    // Optional deterministic fork branch on segments 2 or 4
+    if ((s === 2 || s === 4) && nextRand() > 0.35) {
+      const forkDir = nextRand() < 0.5 ? -1 : 1;
+      const forkAng = segAngle + forkDir * (0.45 + nextRand() * 0.4);
+      const forkLen = segLen * (1.2 + nextRand() * 1.1);
+      const fx = nx + Math.cos(forkAng) * forkLen;
+      const fy = ny + Math.sin(forkAng) * forkLen;
+      drawTaperedStreak(
+        rgba,
+        w,
+        h,
+        (nx + fx) * 0.5,
+        (ny + fy) * 0.5,
+        haloW * 0.45,
+        forkLen,
+        forkAng,
+        r,
+        g,
+        b,
+        alpha * 0.3,
+        true
+      );
+      drawTaperedStreak(
+        rgba,
+        w,
+        h,
+        (nx + fx) * 0.5,
+        (ny + fy) * 0.5,
+        coreW * 0.55,
+        forkLen,
+        forkAng,
+        r + (255 - r) * 0.65,
+        g + (255 - g) * 0.65,
+        b + (255 - b) * 0.65,
+        alpha * 0.75,
+        true
+      );
+    }
+
+    px = nx;
+    py = ny;
+  }
+}
+
+/**
+ * Draws a crisp glowing 3x4 cyber-code matrix glyph block (with bright white-tinted head highlight).
+ */
+function drawMatrixGlyph(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  variantCode: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const isHead = (variantCode & 0x1000) !== 0;
+  const bits = variantCode & 0xfff;
+  const cell = Math.max(1.2, Math.min(8, radius * 0.34));
+  const glyphW = cell * 3;
+  const glyphH = cell * 4;
+  const gx0 = cx - glyphW * 0.5;
+  const gy0 = cy - glyphH * 0.5;
+
+  const gr = isHead ? r + (255 - r) * 0.78 : r;
+  const gg = isHead ? g + (255 - g) * 0.78 : g;
+  const gb = isHead ? b + (255 - b) * 0.78 : b;
+
+  // Soft vertical cyber glow behind leading glyphs
+  if (isHead) {
+    drawGlowOrb(rgba, w, h, cx, cy, radius * 1.45, r, g, b, alpha * 0.45, 0.82, true);
+  }
+
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      const bitIdx = row * 3 + col;
+      // Always keep at least a couple bars active so glyphs never vanish completely
+      const lit = ((bits >> bitIdx) & 1) === 1 || (row === 1 && col === 1);
+      if (!lit) continue;
+
+      const x0 = Math.max(0, Math.floor(gx0 + col * cell));
+      const x1 = Math.min(w - 1, Math.floor(gx0 + (col + 0.78) * cell));
+      const y0 = Math.max(0, Math.floor(gy0 + row * cell));
+      const y1 = Math.min(h - 1, Math.floor(gy0 + (row + 0.78) * cell));
+      for (let y = y0; y <= y1; y++) {
+        const rowOff = y * w * 4;
+        for (let x = x0; x <= x1; x++) {
+          blendPixel(rgba, rowOff + x * 4, gr, gg, gb, alpha, true);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Draws a symmetrical flapping butterfly silhouette (upper forewings + lower hindwings + body).
+ */
+function drawButterflyShape(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  angle: number,
+  wingFold: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): void {
+  const rad = Math.max(3.5, Math.min(44, radius));
+  const fold = Math.max(0.2, Math.min(1.0, Math.abs(wingFold)));
+  const bound = rad * 1.25 + 2;
+  const x0 = Math.max(0, Math.floor(cx - bound));
+  const x1 = Math.min(w - 1, Math.ceil(cx + bound));
+  const y0 = Math.max(0, Math.floor(cy - bound));
+  const y1 = Math.min(h - 1, Math.ceil(cy + bound));
+  if (x1 < x0 || y1 < y0) return;
+
+  const cosA = Math.cos(-angle);
+  const sinA = Math.sin(-angle);
+  const invR = 1 / rad;
+
+  for (let y = y0; y <= y1; y++) {
+    const py = y + 0.5 - cy;
+    const rowOff = y * w * 4;
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5 - cx;
+      const lx = (px * cosA - py * sinA) * invR;
+      const ly = (px * sinA + py * cosA) * invR;
+      const ax = Math.abs(lx);
+
+      // Slim central body
+      const inBody = ax < 0.08 && Math.abs(ly) < 0.52;
+      // Forewing (upper large oval) and hindwing (lower smaller oval), foreshortened by wingFold
+      const ux = (ax - 0.48 * fold) / (0.48 * fold);
+      const uy = (ly + 0.22) / 0.46;
+      const dFore = ux * ux + uy * uy;
+
+      const hx = (ax - 0.34 * fold) / (0.34 * fold);
+      const hy = (ly - 0.32) / 0.34;
+      const dHind = hx * hx + hy * hy;
+
+      const minD = Math.min(dFore, dHind);
+      if (!inBody && minD >= 1.12) continue;
+
+      const cov = inBody ? 1 : Math.max(0, Math.min(1, (1.12 - minD) * 4.5));
+      const sa = alpha * cov;
+      if (sa <= 0.002) continue;
+
+      if (inBody) {
+        blendPixel(rgba, rowOff + x * 4, r * 0.35, g * 0.35, b * 0.35, sa, false);
+      } else {
+        // Darker wing tips + warm luminous inner wing spots
+        const rimShade = minD > 0.72 ? 0.72 : 1.05;
+        blendPixel(
+          rgba,
+          rowOff + x * 4,
+          Math.min(255, r * rimShade),
+          Math.min(255, g * rimShade),
+          Math.min(255, b * rimShade),
+          sa,
+          false
+        );
+      }
+    }
+  }
+}
+
+/**
  * Draws a bright star with a 4-point cross sparkle glint.
  */
 function drawStarGlint(
@@ -779,6 +1338,30 @@ export function renderParticlesToRgba(
         break;
       case "star-glint":
         drawStarGlint(rgba, safeW, safeH, cx, cy, rad, len, p.r, p.g, p.b, p.alpha);
+        break;
+      case "heart":
+        drawHeartShape(rgba, safeW, safeH, cx, cy, rad, p.angle, p.r, p.g, p.b, p.alpha);
+        break;
+      case "petal":
+        drawPetalShape(rgba, safeW, safeH, cx, cy, rad, len, p.angle, p.flipScale, p.r, p.g, p.b, p.alpha);
+        break;
+      case "feather":
+        drawFeatherShape(rgba, safeW, safeH, cx, cy, rad, len, p.angle, p.flipScale, p.r, p.g, p.b, p.alpha);
+        break;
+      case "music-note":
+        drawMusicNoteShape(rgba, safeW, safeH, cx, cy, rad, p.angle, p.variantCode, p.r, p.g, p.b, p.alpha);
+        break;
+      case "light-ray":
+        drawLightRayBeam(rgba, safeW, safeH, cx, cy, rad, len, p.angle, p.r, p.g, p.b, p.alpha);
+        break;
+      case "lightning":
+        drawLightningBolt(rgba, safeW, safeH, cx, cy, rad, len, p.angle, p.variantCode, p.r, p.g, p.b, p.alpha);
+        break;
+      case "matrix-glyph":
+        drawMatrixGlyph(rgba, safeW, safeH, cx, cy, rad, p.variantCode, p.r, p.g, p.b, p.alpha);
+        break;
+      case "butterfly":
+        drawButterflyShape(rgba, safeW, safeH, cx, cy, rad, p.angle, p.flipScale, p.r, p.g, p.b, p.alpha);
         break;
     }
   }

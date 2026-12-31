@@ -4,6 +4,8 @@ import type { ParticlesConfig } from "./particleConfig.js";
 
 export {
   DEFAULT_PARTICLES_CONFIG,
+  MAX_PARTICLE_GRADIENT_COLORS,
+  PARTICLE_CATEGORY_LABELS,
   PARTICLE_COUNT_MAX,
   PARTICLE_COUNT_MIN,
   PARTICLE_EFFECT_OPTIONS,
@@ -25,8 +27,10 @@ export {
   generateRandomParticleSeed,
   normalizeParticlesConfig,
   type ParticleColorMode,
+  type ParticleEffectCategory,
   type ParticleEffectDefaults,
   type ParticleEffectType,
+  type ParticleGradientDirection,
   type ParticlesConfig,
 } from "./particleConfig.js";
 

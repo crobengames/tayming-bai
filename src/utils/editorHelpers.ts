@@ -230,6 +230,7 @@ export const PARTICLES_CONTINUOUS_KEYS: ReadonlySet<keyof ParticlesConfig> = new
   "opacity",
   "color",
   "secondaryColor",
+  "gradientColors",
   "audioReactivity",
   "bgHeatWarpStrength",
 ]);

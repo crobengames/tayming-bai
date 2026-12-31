@@ -62,7 +62,10 @@ export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "c
   return {
     ...rest,
     background: { ...view.background },
-    particles: { ...view.particles },
+    particles: {
+      ...view.particles,
+      gradientColors: [...view.particles.gradientColors],
+    },
     logo: { ...view.logo },
     style: {
       ...view.style,
@@ -88,7 +91,10 @@ export function createDefaultAspectViewBase(customized = false): AspectViewBase 
   return {
     customized,
     background: { ...DEFAULT_BACKGROUND_CONFIG },
-    particles: { ...DEFAULT_PARTICLES_CONFIG },
+    particles: {
+      ...DEFAULT_PARTICLES_CONFIG,
+      gradientColors: [...DEFAULT_PARTICLES_CONFIG.gradientColors],
+    },
     logo: { ...DEFAULT_LOGO_CONFIG },
     style: {
       ...DEFAULT_LYRICS_STYLE,
