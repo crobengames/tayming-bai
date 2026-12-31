@@ -11,18 +11,21 @@ import {
   type TitleCardConfig,
   type TitleCardText,
 } from "../shared/types";
-import type {
-  ColorEmojiCardSprites,
-  ColorEmojiLyricsSprites,
-  ColorEmojiOverlaySprites,
-  RenderedTextSprite,
+import {
+  buildCueSpriteKey,
+  type ColorEmojiCardSprites,
+  type ColorEmojiLyricsSprites,
+  type ColorEmojiOverlaySprites,
+  type RenderedTextSprite,
 } from "../shared/colorEmojiSprites";
 import { containsEmoji, cuesContainEmoji } from "../shared/emoji";
+import { resolveCueFontFamily } from "../shared/fonts";
 import { getOutputDimensions } from "../shared/exportTiming";
 import { computeMaxCharsPerLine, wrapLyricText } from "../shared/lyricLayout";
 import { computeTitleCardLayout } from "../shared/titleCard";
 import {
   drawStyledMultilineText,
+  ensureFontsLoaded,
   measureStyledMultilineText,
   type DrawStyledMultilineTextParams,
 } from "./styledTextCanvas";
@@ -229,13 +232,15 @@ export async function buildColorEmojiOverlaySprites(params: {
     return undefined;
   }
 
-  if ("fonts" in document) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // Best-effort wait
+  const usedFonts: string[] = [normalizedStyle.fontFamily];
+  if (needsLyrics) {
+    for (const cue of params.cues) {
+      if (cue.fontFamily?.trim()) usedFonts.push(cue.fontFamily.trim());
     }
   }
+  if (needsTitle) usedFonts.push(normalizedTitleCard.fontFamily);
+  if (needsEnd) usedFonts.push(normalizedEndCard.fontFamily);
+  await ensureFontsLoaded(usedFonts);
 
   const { width, height } = getOutputDimensions(
     params.exportConfig.resolution,
@@ -259,14 +264,6 @@ export async function buildColorEmojiOverlaySprites(params: {
       karaokeEnabled &&
       normalizedStyle.karaokeHighlightColorMode === "gradient" &&
       (normalizedStyle.karaokeHighlightGradientColors?.length ?? 0) >= 2;
-    const maxCharsPerLine = computeMaxCharsPerLine({
-      width,
-      height,
-      fontSizePx: normalizedStyle.fontSizePx,
-      maxWidthPct: normalizedStyle.maxWidthPct,
-      bold: normalizedStyle.bold,
-      fontFamily: normalizedStyle.fontFamily,
-    });
 
     const activeByText: Record<string, RenderedTextSprite> = {};
     const sungByText: Record<string, RenderedTextSprite> = {};
@@ -275,14 +272,24 @@ export async function buildColorEmojiOverlaySprites(params: {
       normalizedStyle.displayMode !== "single" && normalizedStyle.displayMode !== "videoke-2line";
 
     for (const cue of params.cues) {
+      const cueFont = resolveCueFontFamily(cue, normalizedStyle.fontFamily);
+      const maxCharsPerLine = computeMaxCharsPerLine({
+        width,
+        height,
+        fontSizePx: normalizedStyle.fontSizePx,
+        maxWidthPct: normalizedStyle.maxWidthPct,
+        bold: normalizedStyle.bold,
+        fontFamily: cueFont,
+      });
       const lines = wrapLyricText(cue.text, maxCharsPerLine);
-      const wrappedKey = lines.join("\n");
-      if (!wrappedKey || activeByText[wrappedKey]) continue;
+      const wrappedText = lines.join("\n");
+      const spriteKey = buildCueSpriteKey(wrappedText, cueFont, normalizedStyle.fontFamily);
+      if (!wrappedText || activeByText[spriteKey]) continue;
 
       const activeSprite = renderSpriteFromLines({
         lines,
         align: normalizedStyle.align,
-        fontFamily: normalizedStyle.fontFamily,
+        fontFamily: cueFont,
         monochromeEmoji: false,
         fontSizePx: activeFontSize,
         bold: normalizedStyle.bold,
@@ -299,14 +306,14 @@ export async function buildColorEmojiOverlaySprites(params: {
         boxOpacity: normalizedStyle.boxOpacity,
       });
       if (activeSprite) {
-        activeByText[wrappedKey] = activeSprite;
+        activeByText[spriteKey] = activeSprite;
       }
 
       if (karaokeEnabled) {
         const sungSprite = renderSpriteFromLines({
           lines,
           align: normalizedStyle.align,
-          fontFamily: normalizedStyle.fontFamily,
+          fontFamily: cueFont,
           monochromeEmoji: false,
           fontSizePx: activeFontSize,
           bold: normalizedStyle.bold,
@@ -325,7 +332,7 @@ export async function buildColorEmojiOverlaySprites(params: {
           boxOpacity: normalizedStyle.boxOpacity,
         });
         if (sungSprite) {
-          sungByText[wrappedKey] = sungSprite;
+          sungByText[spriteKey] = sungSprite;
         }
       }
 
@@ -333,7 +340,7 @@ export async function buildColorEmojiOverlaySprites(params: {
         const contextSprite = renderSpriteFromLines({
           lines,
           align: normalizedStyle.align,
-          fontFamily: normalizedStyle.fontFamily,
+          fontFamily: cueFont,
           monochromeEmoji: false,
           fontSizePx: activeFontSize,
           bold: false,
@@ -348,7 +355,7 @@ export async function buildColorEmojiOverlaySprites(params: {
           boxOpacity: normalizedStyle.boxOpacity,
         });
         if (contextSprite) {
-          contextByText[wrappedKey] = contextSprite;
+          contextByText[spriteKey] = contextSprite;
         }
       }
     }

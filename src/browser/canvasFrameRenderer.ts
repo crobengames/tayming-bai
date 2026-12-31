@@ -27,6 +27,7 @@ import {
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../shared/exportTiming";
+import { resolveCueFontFamily } from "../shared/fonts";
 import {
   computeMaxCharsPerLine,
   computeNextCenterOffsetUnits,
@@ -171,23 +172,29 @@ export function createCanvasFrameRenderer(params: {
   const scaledOutline = Math.max(0, normalizedStyle.outlineWidth * scaleFactor);
   const scaledShadow = Math.max(0, normalizedStyle.shadowDepth * scaleFactor);
 
-  const maxCharsPerLine = computeMaxCharsPerLine({
-    width,
-    height,
-    fontSizePx: normalizedStyle.fontSizePx,
-    maxWidthPct: normalizedStyle.maxWidthPct,
-    bold: normalizedStyle.bold,
-    fontFamily: normalizedStyle.fontFamily,
-  });
-
-  const wrappedCues: WrappedCueEntry[] = clippedCues.map((cue) => {
+  const wrappedCues: Array<WrappedCueEntry & { fontFamily: string }> = clippedCues.map((cue) => {
+    const cueFont = resolveCueFontFamily(cue, normalizedStyle.fontFamily);
+    const maxCharsPerLine = computeMaxCharsPerLine({
+      width,
+      height,
+      fontSizePx: normalizedStyle.fontSizePx,
+      maxWidthPct: normalizedStyle.maxWidthPct,
+      bold: normalizedStyle.bold,
+      fontFamily: cueFont,
+    });
     const lines = wrapLyricText(cue.text, maxCharsPerLine);
     return {
       cue: { ...cue, text: lines.join("\n") },
       lines,
       lineCount: Math.max(1, lines.length),
+      fontFamily: cueFont,
     };
   });
+
+  const getCueFont = (cueIdx: number): string =>
+    cueIdx >= 0 && cueIdx < wrappedCues.length
+      ? wrappedCues[cueIdx].fontFamily
+      : normalizedStyle.fontFamily;
 
   const karaokeEnabled = Boolean(normalizedStyle.karaokeEnabled);
   const karaokeMode = normalizedStyle.karaokeMode ?? "wipe";
@@ -358,6 +365,7 @@ export function createCanvasFrameRenderer(params: {
       opacity: number,
       scale = 1
     ) => {
+      const cueFont = getCueFont(cueIdx);
       if (karaokeEnabled && cueIdx >= 0 && cueIdx < karaokeLinesByCue.length) {
         drawKaraokeMultilineText({
           ctx,
@@ -366,7 +374,7 @@ export function createCanvasFrameRenderer(params: {
           anchorX,
           centerY: cy,
           align: normalizedStyle.align,
-          fontFamily: normalizedStyle.fontFamily,
+          fontFamily: cueFont,
           monochromeEmoji: normalizedStyle.monochromeEmoji,
           fontSizePx: activeFontSize,
           bold: normalizedStyle.bold,
@@ -395,7 +403,7 @@ export function createCanvasFrameRenderer(params: {
         anchorX,
         centerY: cy,
         align: normalizedStyle.align,
-        fontFamily: normalizedStyle.fontFamily,
+        fontFamily: cueFont,
         monochromeEmoji: normalizedStyle.monochromeEmoji,
         fontSizePx: activeFontSize,
         bold: normalizedStyle.bold,
@@ -434,9 +442,8 @@ export function createCanvasFrameRenderer(params: {
       for (const slot of slots) {
         const isActive = slot.role === "active";
         if (isActive) {
-          const cueIdx = slot.key.startsWith("act_") ? Number.parseInt(slot.key.slice(4), 10) : -1;
           drawActiveCueLines(
-            cueIdx,
+            slot.cueIndex,
             slot.text.split("\n"),
             centerY + slot.yUnits * activeFontSize,
             slot.opacity,
@@ -449,7 +456,7 @@ export function createCanvasFrameRenderer(params: {
             anchorX,
             centerY: centerY + slot.yUnits * activeFontSize,
             align: normalizedStyle.align,
-            fontFamily: normalizedStyle.fontFamily,
+            fontFamily: getCueFont(slot.cueIndex),
             monochromeEmoji: normalizedStyle.monochromeEmoji,
             fontSizePx: activeFontSize,
             bold: false,
@@ -502,7 +509,7 @@ export function createCanvasFrameRenderer(params: {
         anchorX,
         centerY: centerY + prevOffset,
         align: normalizedStyle.align,
-        fontFamily: normalizedStyle.fontFamily,
+        fontFamily: prevEntry.fontFamily,
         monochromeEmoji: normalizedStyle.monochromeEmoji,
         fontSizePx: dimFontSize,
         bold: false,
@@ -529,7 +536,7 @@ export function createCanvasFrameRenderer(params: {
         anchorX,
         centerY: centerY + nextOffset,
         align: normalizedStyle.align,
-        fontFamily: normalizedStyle.fontFamily,
+        fontFamily: nextEntry.fontFamily,
         monochromeEmoji: normalizedStyle.monochromeEmoji,
         fontSizePx: dimFontSize,
         bold: false,

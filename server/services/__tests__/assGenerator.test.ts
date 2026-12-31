@@ -643,4 +643,49 @@ describe("generateAssSubtitle karaoke & videoke modes", () => {
     // Early-preview dialogue prepends {\k...} pre-delay before the first {\kf...} token
     expect(ass).toMatch(/\{\\k\d+\}\{\\kf100\}Ikaw/);
   });
+
+  it("emits metric-scaled per-cue font overrides (\\fn + \\fs) and preserves monochrome emoji font switching", () => {
+    const ass = generateAssSubtitle({
+      cues: [
+        { id: "c1", startSec: 1, endSec: 3, text: "Default font line" },
+        { id: "c2", startSec: 3.5, endSec: 6, text: "Custom 🔥 line", fontFamily: "Pacifico" },
+        { id: "c3", startSec: 6.5, endSec: 9, text: "Back to default" },
+      ],
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        fontFamily: "Montserrat",
+        fontSizePx: 50,
+        displayMode: "three-line",
+        transitionEffect: "scroll",
+        monochromeEmoji: true,
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+
+    // Default style uses Montserrat with its bundled metric scale (1.562 * 50 = 78)
+    expect(ass).toContain("Style: Active,Montserrat,78,");
+    // Overridden cue emits Pacifico with its own exact metric scale (1.935 * 50 = 97)
+    expect(ass).toContain("\\fnPacifico\\fs97");
+    // Monochrome emoji switches to Noto Emoji and returns cleanly to Pacifico (NOT Montserrat)
+    expect(ass).toContain("{\\fnNoto Emoji}🔥{\\fnPacifico}");
+  });
+
+  it("sanitizes unsafe delimiter characters in font names and applies dynamic metric scale overrides", () => {
+    expect(getAssFontMetricScale("Montserrat")).toBeCloseTo(1.562, 3);
+    expect(getAssFontMetricScale("CustomFont", { customfont: 1.48 })).toBe(1.48);
+
+    const ass = generateAssSubtitle({
+      cues: [{ id: "1", startSec: 0, endSec: 2, text: "Test", fontFamily: "Weird,Font{1}" }],
+      style: { ...DEFAULT_LYRICS_STYLE, fontFamily: "Bad,Base{0}", displayMode: "single", transitionEffect: "none" },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+      fontMetricScales: { "weirdfont1": 1.5 },
+    });
+
+    expect(ass).toContain("Style: Active,BadBase0,");
+    expect(ass).toContain("\\fnWeirdFont1\\fs");
+  });
 });

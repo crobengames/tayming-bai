@@ -44,6 +44,11 @@ import {
   splitEmojiRuns,
   toMonochromeEmojiText,
 } from "../../src/shared/emoji.js";
+import {
+  getBundledFontDefinition,
+  resolveCueFontFamily,
+  sanitizeAssFontFamily,
+} from "../../src/shared/fonts.js";
 
 /**
  * Converts #RRGGBB and alpha opacity (0..1) into ASS hex color &HAABBGGRR.
@@ -109,7 +114,7 @@ export function formatAssTextWithEmoji(
   if (!monochromeEmoji || !containsEmoji(text)) {
     return escapeAssText(text);
   }
-  const safeFont = fontFamily.replace(/[{}]/g, "");
+  const safeFont = sanitizeAssFontFamily(fontFamily);
   return splitEmojiRuns(text)
     .map((seg) => {
       if (!seg.isEmoji) {
@@ -203,16 +208,35 @@ function getAnchorX(width: number, style: LyricsStyleConfig): number {
 const ASS_FONT_METRIC_SCALE: Record<string, number> = {
   "segoe ui": 1.33,
   arial: 1.12,
+  "arial black": 1.41,
   "trebuchet ms": 1.16,
   verdana: 1.22,
   georgia: 1.14,
   calibri: 1.22,
+  cambria: 1.17,
+  candara: 1.22,
+  corbel: 1.22,
+  consolas: 1.17,
+  tahoma: 1.21,
+  "times new roman": 1.15,
+  "comic sans ms": 1.39,
   impact: 1.22,
   "courier new": 1.13,
 };
 
-export function getAssFontMetricScale(fontFamily: string): number {
-  return ASS_FONT_METRIC_SCALE[(fontFamily || "").trim().toLowerCase()] ?? 1.2;
+export function getAssFontMetricScale(
+  fontFamily: string,
+  dynamicScales?: Readonly<Record<string, number>>
+): number {
+  const key = (fontFamily || "").trim().toLowerCase();
+  if (key && dynamicScales && typeof dynamicScales[key] === "number" && Number.isFinite(dynamicScales[key])) {
+    return dynamicScales[key];
+  }
+  const bundled = getBundledFontDefinition(fontFamily);
+  if (bundled) {
+    return bundled.assMetricScale;
+  }
+  return ASS_FONT_METRIC_SCALE[key] ?? 1.2;
 }
 
 export type AssRenderPass = "full" | "gradient-base" | "gradient-mask";
@@ -227,6 +251,8 @@ export interface AssOptions {
   trimStartSec?: number;
   trimEndSec?: number;
   renderPass?: AssRenderPass;
+  /** Optional dynamically parsed `(usWinAscent + usWinDescent) / unitsPerEm` scales keyed by lowercase family. */
+  fontMetricScales?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -255,7 +281,9 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const scaleFactor = Math.min(width, height) / 1080;
   const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
   const dimFontSize = Math.max(12, Math.round(activeFontSize * INACTIVE_SCALE));
-  const fontMetricScale = getAssFontMetricScale(style.fontFamily);
+  const safeDefaultFont = sanitizeAssFontFamily(style.fontFamily);
+  const fontMetricScales = opts.fontMetricScales;
+  const fontMetricScale = getAssFontMetricScale(safeDefaultFont, fontMetricScales);
   const assActiveFontSize = Math.max(16, Math.round(activeFontSize * fontMetricScale));
   const assDimFontSize = Math.max(12, Math.round(dimFontSize * fontMetricScale));
   const outlinePx = Math.max(0, Number((style.outlineWidth * scaleFactor).toFixed(2)));
@@ -322,22 +350,23 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const anchorX = getAnchorX(width, style);
   const anchorY = Math.round(height * style.y);
 
-  const maxChars = computeMaxCharsPerLine({
-    width,
-    height,
-    fontSizePx: style.fontSizePx,
-    maxWidthPct: style.maxWidthPct,
-    bold: style.bold,
-    fontFamily: style.fontFamily,
-  });
-
-  // Pre-wrap every cue once so line breaks stay identical across Next -> Active -> Prev
+  // Pre-wrap every cue using its resolved font family so line breaks stay identical across Preview & Export
   const wrappedCues = cues.map((cue) => {
+    const cueFont = sanitizeAssFontFamily(resolveCueFontFamily(cue, safeDefaultFont));
+    const maxChars = computeMaxCharsPerLine({
+      width,
+      height,
+      fontSizePx: style.fontSizePx,
+      maxWidthPct: style.maxWidthPct,
+      bold: style.bold,
+      fontFamily: cueFont,
+    });
     const lines = wrapLyricText(cue.text, maxChars);
     return {
       cue: { ...cue, text: lines.join("\n") },
       lines,
       lineCount: Math.max(1, lines.length),
+      fontFamily: cueFont,
     };
   });
   const lineCounts = wrappedCues.map((w) => w.lineCount);
@@ -352,16 +381,30 @@ export function generateAssSubtitle(opts: AssOptions): string {
       )
     : [];
 
+  const getCueFont = (cueIdx: number): string =>
+    cueIdx >= 0 && cueIdx < wrappedCues.length ? wrappedCues[cueIdx].fontFamily : safeDefaultFont;
+
+  const getCueFontOverrideTag = (cueIdx: number, cssSizePx: number): string => {
+    const cueFont = getCueFont(cueIdx);
+    if (cueFont.toLowerCase() === safeDefaultFont.toLowerCase()) {
+      return "";
+    }
+    const cueMetricScale = getAssFontMetricScale(cueFont, fontMetricScales);
+    const cueAssSize = Math.max(12, Math.round(cssSizePx * cueMetricScale));
+    return `\\fn${cueFont}\\fs${cueAssSize}`;
+  };
+
   const formatActiveDialogueText = (cueIdx: number, fallbackText: string, dialogueStartSec: number): string => {
+    const cueFont = getCueFont(cueIdx);
     // In gradient-base pass with karaoke, draw solid unsung base text without \kf tags
     if (!karaokeEnabled || isGradientBase || cueIdx < 0 || cueIdx >= karaokeLinesByCue.length) {
-      return formatAssTextWithEmoji(fallbackText, style.fontFamily, monochromeEmoji);
+      return formatAssTextWithEmoji(fallbackText, cueFont, monochromeEmoji);
     }
     return formatAssKaraokeText({
       karaokeLines: karaokeLinesByCue[cueIdx],
       mode: karaokeMode,
       dialogueStartSec,
-      fontFamily: style.fontFamily,
+      fontFamily: cueFont,
       monochromeEmoji,
     });
   };
@@ -378,10 +421,10 @@ export function generateAssSubtitle(opts: AssOptions): string {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Active,${style.fontFamily},${assActiveFontSize},${activePrimaryColor},${activeSecondaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
-    `Style: ScrollContext,${style.fontFamily},${assActiveFontSize},${solidPrimaryColor},${solidPrimaryColor},${outlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
-    `Style: Context,${style.fontFamily},${assDimFontSize},${dimColor},${dimColor},${dimOutlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${Math.max(0, borderStyle === 3 ? Math.round(boxPadding * 0.7) : Number((outlinePx * 0.75).toFixed(2)))},${effectiveShadow},${alignCode},20,20,20,1`,
-    `Style: Countdown,${style.fontFamily},${assCountdownFontSize},${countdownColor},${countdownColor},${countdownOutlineColor},${backColor},-1,0,0,0,100,100,4,0,1,${Math.max(1, Number((outlinePx * 0.65).toFixed(2)))},${Math.max(1, Number((shadowPx * 0.65).toFixed(2)))},${alignCode},20,20,20,1`,
+    `Style: Active,${safeDefaultFont},${assActiveFontSize},${activePrimaryColor},${activeSecondaryColor},${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: ScrollContext,${safeDefaultFont},${assActiveFontSize},${solidPrimaryColor},${solidPrimaryColor},${outlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${effectiveOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: Context,${safeDefaultFont},${assDimFontSize},${dimColor},${dimColor},${dimOutlineColor},${backColor},0,0,0,0,100,100,0,0,${borderStyle},${Math.max(0, borderStyle === 3 ? Math.round(boxPadding * 0.7) : Number((outlinePx * 0.75).toFixed(2)))},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: Countdown,${safeDefaultFont},${assCountdownFontSize},${countdownColor},${countdownColor},${countdownOutlineColor},${backColor},-1,0,0,0,100,100,4,0,1,${Math.max(1, Number((outlinePx * 0.65).toFixed(2)))},${Math.max(1, Number((shadowPx * 0.65).toFixed(2)))},${alignCode},20,20,20,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -423,11 +466,12 @@ export function generateAssSubtitle(opts: AssOptions): string {
       const fadeInMs = Math.round(tr.fadeInSec * 1000);
       const fadeOutMs = Math.round(tr.fadeOutSec * 1000);
       const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
+      const fontOverrideTag = getCueFontOverrideTag(tr.cueIndex, activeFontSize);
       const body = formatActiveDialogueText(tr.cueIndex, tr.text, tr.displayStartSec);
       const layer = tr.lane === 0 ? 2 : 1;
 
       events.push(
-        `Dialogue: ${layer},${start},${end},Active,,0,0,0,,{${fadTag}\\pos(${anchorX},${yPos})}${body}`
+        `Dialogue: ${layer},${start},${end},Active,,0,0,0,,{${fadTag}\\pos(${anchorX},${yPos})${fontOverrideTag}}${body}`
       );
     }
 
@@ -465,10 +509,12 @@ export function generateAssSubtitle(opts: AssOptions): string {
       const fadTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : "";
 
       const layer = isActiveTrack ? 2 : tr.role === "context" ? 1 : 0;
-      const cueIdx = isActiveTrack && tr.key.startsWith("act_") ? Number.parseInt(tr.key.slice(4), 10) : -1;
+      const cueIdx = tr.cueIndex;
+      const cueFont = getCueFont(cueIdx);
+      const fontOverrideTag = getCueFontOverrideTag(cueIdx, activeFontSize);
       const wrapped = isActiveTrack
         ? formatActiveDialogueText(cueIdx, tr.text, tr.startSec)
-        : formatAssTextWithEmoji(tr.text, style.fontFamily, monochromeEmoji);
+        : formatAssTextWithEmoji(tr.text, cueFont, monochromeEmoji);
 
       const moveTag =
         y1 === y2 ? `\\pos(${anchorX},${y2})` : `\\move(${anchorX},${y1},${anchorX},${y2},0,${animMs})`;
@@ -495,7 +541,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
 
       const styleName = isActiveTrack ? "Active" : "ScrollContext";
       events.push(
-        `Dialogue: ${layer},${start},${end},${styleName},,0,0,0,,{${fadTag}${moveTag}${transformTag}}${wrapped}`
+        `Dialogue: ${layer},${start},${end},${styleName},,0,0,0,,{${fadTag}${moveTag}${fontOverrideTag}${transformTag}}${wrapped}`
       );
     }
 
@@ -515,27 +561,30 @@ export function generateAssSubtitle(opts: AssOptions): string {
 
     if (!isGradientBase || hasBaseActiveDecoration) {
       const activeWrapped = formatActiveDialogueText(i, curr.cue.text, curr.cue.startSec);
+      const activeFontTag = getCueFontOverrideTag(i, activeFontSize);
       events.push(
-        `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})}${activeWrapped}`
+        `Dialogue: 2,${start},${end},Active,,0,0,0,,{${fadeTag}\\pos(${anchorX},${anchorY})${activeFontTag}}${activeWrapped}`
       );
     }
 
     if (showPrev && i > 0) {
       const prev = wrappedCues[i - 1];
-      const prevText = formatAssTextWithEmoji(prev.cue.text, style.fontFamily, monochromeEmoji);
+      const prevText = formatAssTextWithEmoji(prev.cue.text, prev.fontFamily, monochromeEmoji);
+      const prevFontTag = getCueFontOverrideTag(i - 1, dimFontSize);
       const prevOffsetY = computePrevCenterOffsetUnits(curr.lineCount, prev.lineCount) * activeFontSize;
       const prevY = Math.max(Math.round(dimFontSize), Math.round(anchorY + prevOffsetY));
       events.push(
-        `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${prevY})}${prevText}`
+        `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${prevY})${prevFontTag}}${prevText}`
       );
     }
     if (showNext && i < wrappedCues.length - 1) {
       const next = wrappedCues[i + 1];
-      const nextText = formatAssTextWithEmoji(next.cue.text, style.fontFamily, monochromeEmoji);
+      const nextText = formatAssTextWithEmoji(next.cue.text, next.fontFamily, monochromeEmoji);
+      const nextFontTag = getCueFontOverrideTag(i + 1, dimFontSize);
       const nextOffsetY = computeNextCenterOffsetUnits(curr.lineCount, next.lineCount) * activeFontSize;
       const nextY = Math.min(height - Math.round(dimFontSize), Math.round(anchorY + nextOffsetY));
       events.push(
-        `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${nextY})}${nextText}`
+        `Dialogue: 1,${start},${end},Context,,0,0,0,,{${fadeTag}\\pos(${anchorX},${nextY})${nextFontTag}}${nextText}`
       );
     }
   }
@@ -556,6 +605,7 @@ export interface TitleCardAssOptions {
   trimStartSec?: number;
   trimEndSec?: number;
   renderPass?: AssRenderPass;
+  fontMetricScales?: Readonly<Record<string, number>>;
 }
 
 export interface EndCardAssOptions {
@@ -571,6 +621,7 @@ export interface EndCardAssOptions {
   trimStartSec?: number;
   trimEndSec?: number;
   renderPass?: AssRenderPass;
+  fontMetricScales?: Readonly<Record<string, number>>;
 }
 
 function buildTitleCardEventsForBlock(params: {
@@ -700,8 +751,9 @@ function renderCardAssDocument(params: {
   width: number;
   height: number;
   renderPass: AssRenderPass;
+  fontMetricScales?: Readonly<Record<string, number>>;
 }): string | null {
-  const { commentLabel, config, text, timing, width, height, renderPass } = params;
+  const { commentLabel, config, text, timing, width, height, renderPass, fontMetricScales } = params;
   if (!timing.shouldRender) {
     return null;
   }
@@ -720,7 +772,8 @@ function renderCardAssDocument(params: {
     return null;
   }
 
-  const fontMetricScale = getAssFontMetricScale(config.fontFamily);
+  const safeCardFont = sanitizeAssFontFamily(config.fontFamily);
+  const fontMetricScale = getAssFontMetricScale(safeCardFont, fontMetricScales);
   const assTitleFontSize = Math.max(16, Math.round(layout.titleFontSize * fontMetricScale));
   const assSubFontSize = Math.max(12, Math.round(layout.subtextFontSize * fontMetricScale));
   const outlinePx = Math.max(0, Number((config.outlineWidth * layout.scaleFactor).toFixed(2)));
@@ -783,8 +836,8 @@ function renderCardAssDocument(params: {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: TitleMain,${config.fontFamily},${assTitleFontSize},${titlePrimaryColor},${titlePrimaryColor},${outlineColor},${backColor},${titleBoldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveTitleOutline},${effectiveShadow},${alignCode},20,20,20,1`,
-    `Style: TitleSub,${config.fontFamily},${assSubFontSize},${subPrimaryColor},${subPrimaryColor},${subOutlineColor},${backColor},${subBoldFlag},0,0,0,100,100,0,0,${config.boxEnabled ? 3 : 1},${effectiveSubOutline},${config.boxEnabled ? 0 : shadowPx},${alignCode},20,20,20,1`,
+    `Style: TitleMain,${safeCardFont},${assTitleFontSize},${titlePrimaryColor},${titlePrimaryColor},${outlineColor},${backColor},${titleBoldFlag},0,0,0,100,100,0,0,${borderStyle},${effectiveTitleOutline},${effectiveShadow},${alignCode},20,20,20,1`,
+    `Style: TitleSub,${safeCardFont},${assSubFontSize},${subPrimaryColor},${subPrimaryColor},${subOutlineColor},${backColor},${subBoldFlag},0,0,0,100,100,0,0,${config.boxEnabled ? 3 : 1},${effectiveSubOutline},${config.boxEnabled ? 0 : shadowPx},${alignCode},20,20,20,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -801,7 +854,7 @@ function renderCardAssDocument(params: {
       ...buildTitleCardEventsForBlock({
         layer: 2,
         styleName: "TitleMain",
-        escapedText: formatAssTextWithEmoji(layout.titleText, config.fontFamily, monochromeEmoji),
+        escapedText: formatAssTextWithEmoji(layout.titleText, safeCardFont, monochromeEmoji),
         anchorX,
         targetY: titleY,
         slideDistPx,
@@ -824,7 +877,7 @@ function renderCardAssDocument(params: {
       ...buildTitleCardEventsForBlock({
         layer: 1,
         styleName: "TitleSub",
-        escapedText: formatAssTextWithEmoji(layout.subtextText, config.fontFamily, monochromeEmoji),
+        escapedText: formatAssTextWithEmoji(layout.subtextText, safeCardFont, monochromeEmoji),
         anchorX,
         targetY: subY,
         slideDistPx,
@@ -866,6 +919,7 @@ export function generateTitleCardAss(opts: TitleCardAssOptions): string | null {
     width: opts.width,
     height: opts.height,
     renderPass: opts.renderPass ?? "full",
+    fontMetricScales: opts.fontMetricScales,
   });
 }
 
@@ -893,5 +947,6 @@ export function generateEndCardAss(opts: EndCardAssOptions): string | null {
     width: opts.width,
     height: opts.height,
     renderPass: opts.renderPass ?? "full",
+    fontMetricScales: opts.fontMetricScales,
   });
 }

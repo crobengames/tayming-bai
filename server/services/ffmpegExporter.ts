@@ -75,6 +75,11 @@ import {
   type RenderedColorOverlayMovie,
 } from "./colorTextOverlayService.js";
 import { MONOCHROME_EMOJI_FONT_FILE } from "../../src/shared/emoji.js";
+import { resolveCueFontFamily } from "../../src/shared/fonts.js";
+import {
+  resolveAssFontMetricScales,
+  resolveStageableFontFiles,
+} from "./systemFonts.js";
 import type { ColorEmojiOverlaySprites } from "../../src/shared/colorEmojiSprites.js";
 import { removePathSafeAsync, retryFsOp, TRANSIENT_FS_CODES } from "./fsAtomic.js";
 import type { StoredAsset } from "./mediaStore.js";
@@ -1157,6 +1162,25 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   const outputFileName = "output.mp4";
   const outputPath = path.join(jobDir, outputFileName);
 
+  // Collect every distinct font family used across Lyrics, per-cue overrides, Title Card, and End Card
+  const allUsedFontFamilies: string[] = [];
+  if (lyricsEnabled) {
+    allUsedFontFamilies.push(params.style.fontFamily);
+    for (const cue of params.cues) {
+      if (cue.fontFamily?.trim()) {
+        allUsedFontFamilies.push(cue.fontFamily.trim());
+      }
+    }
+  }
+  if (params.titleCard?.enabled && params.titleCard.fontFamily) {
+    allUsedFontFamilies.push(params.titleCard.fontFamily);
+  }
+  if (params.endCard?.enabled && params.endCard.fontFamily) {
+    allUsedFontFamilies.push(params.endCard.fontFamily);
+  }
+  const fontMetricScales =
+    allUsedFontFamilies.length > 0 ? await resolveAssFontMetricScales(allUsedFontFamilies) : {};
+
   const pendingWrites: Promise<void>[] = [];
   let lyricsColorOverlay: RenderedColorOverlayMovie | undefined;
   let titleCardColorOverlay: RenderedColorOverlayMovie | undefined;
@@ -1196,6 +1220,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
         : {}),
       renderPass: useLyricsGradient ? "gradient-base" : "full",
+      fontMetricScales,
     });
     pendingWrites.push(writeFile(path.join(jobDir, assFileName), assContent, "utf8"));
   }
@@ -1215,27 +1240,27 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
         : {}),
       renderPass: "gradient-mask",
+      fontMetricScales,
     });
     pendingWrites.push(
       writeFile(path.join(jobDir, lyricsGradientMaskAssFileName), maskAssContent, "utf8")
     );
 
     lyricsGradientFileName = "lyrics_gradient.ppm";
-    const maxChars = computeMaxCharsPerLine({
-      width,
-      height,
-      fontSizePx: params.style.fontSizePx,
-      maxWidthPct: params.style.maxWidthPct,
-      bold: params.style.bold,
-      fontFamily: params.style.fontFamily,
-    });
     const effectiveCues = trimRange.isTrimmed
       ? clipCuesToRange(params.cues, trimRange.startSec, trimRange.endSec)
       : params.cues;
-    const maxActiveLines = effectiveCues.reduce(
-      (max, c) => Math.max(max, wrapLyricText(c.text, maxChars).length),
-      1
-    );
+    const maxActiveLines = effectiveCues.reduce((max, c) => {
+      const cueMaxChars = computeMaxCharsPerLine({
+        width,
+        height,
+        fontSizePx: params.style.fontSizePx,
+        maxWidthPct: params.style.maxWidthPct,
+        bold: params.style.bold,
+        fontFamily: resolveCueFontFamily(c, params.style.fontFamily),
+      });
+      return Math.max(max, wrapLyricText(c.text, cueMaxChars).length);
+    }, 1);
     const span = getLyricsGradientSpan(width, height, params.style, maxActiveLines);
     const lyricGradColors = params.style.karaokeEnabled
       ? params.style.karaokeHighlightGradientColors
@@ -1327,6 +1352,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
         : {}),
       renderPass: useTitleCardGradient ? "gradient-base" : "full",
+      fontMetricScales,
     });
 
     if (titleBaseAss) {
@@ -1348,6 +1374,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
             ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
             : {}),
           renderPass: "gradient-mask",
+          fontMetricScales,
         });
         if (titleMaskAss) {
           titleCardGradientMaskAssFileName = "title_card_mask.ass";
@@ -1429,6 +1456,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
         : {}),
       renderPass: useEndCardGradient ? "gradient-base" : "full",
+      fontMetricScales,
     });
 
     if (endBaseAss) {
@@ -1450,6 +1478,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
             ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
             : {}),
           renderPass: "gradient-mask",
+          fontMetricScales,
         });
         if (endMaskAss) {
           endCardGradientMaskAssFileName = "end_card_mask.ass";
@@ -1477,18 +1506,31 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     }
   }
 
-  // Stage bundled monochrome Noto Emoji font inside jobDir/fonts/ when any ASS subtitle is rendered
+  // Stage bundled monochrome Noto Emoji font + active bundled OFL, Google, & user-local fonts inside jobDir/fonts/
   let fontsDirName: string | undefined;
   const usesAnyAss = Boolean(assFileName || titleCardAssFileName || endCardAssFileName);
   if (usesAnyAss) {
-    const monoFontSrc = path.join(getFontsDir(), MONOCHROME_EMOJI_FONT_FILE);
+    const fontsRoot = getFontsDir();
+    const filesToStage: Array<{ srcPath: string; destFileName: string }> = [];
+    const monoFontSrc = path.join(fontsRoot, MONOCHROME_EMOJI_FONT_FILE);
     if (existsSync(monoFontSrc)) {
+      filesToStage.push({ srcPath: monoFontSrc, destFileName: MONOCHROME_EMOJI_FONT_FILE });
+    }
+    const extraFonts = await resolveStageableFontFiles(allUsedFontFamilies, fontsRoot);
+    for (const item of extraFonts) {
+      if (item.destFileName.toLowerCase() !== MONOCHROME_EMOJI_FONT_FILE.toLowerCase()) {
+        filesToStage.push(item);
+      }
+    }
+    if (filesToStage.length > 0) {
       fontsDirName = "fonts";
       const jobFontsDir = path.join(jobDir, fontsDirName);
       pendingWrites.push(
-        mkdir(jobFontsDir, { recursive: true }).then(() =>
-          copyFile(monoFontSrc, path.join(jobFontsDir, MONOCHROME_EMOJI_FONT_FILE))
-        )
+        mkdir(jobFontsDir, { recursive: true }).then(async () => {
+          await Promise.all(
+            filesToStage.map((f) => copyFile(f.srcPath, path.join(jobFontsDir, f.destFileName)))
+          );
+        })
       );
     }
   }

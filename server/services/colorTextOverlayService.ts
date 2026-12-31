@@ -13,12 +13,14 @@ import {
   type TitleCardConfig,
   type TitleCardText,
 } from "../../src/shared/types.js";
-import type {
-  ColorEmojiCardSprites,
-  ColorEmojiLyricsSprites,
-  RenderedTextSprite,
-  SpriteLineRect,
+import {
+  buildCueSpriteKey,
+  type ColorEmojiCardSprites,
+  type ColorEmojiLyricsSprites,
+  type RenderedTextSprite,
+  type SpriteLineRect,
 } from "../../src/shared/colorEmojiSprites.js";
+import { resolveCueFontFamily } from "../../src/shared/fonts.js";
 import { clipCuesToRange } from "../../src/shared/exportTiming.js";
 import {
   computeMaxCharsPerLine,
@@ -601,21 +603,24 @@ export async function renderLyricsColorOverlayMovie(params: {
   const shortEdge = Math.min(width, height);
   const scaleFactor = shortEdge / 1080;
   const activeFontSize = Math.max(10, normalizedStyle.fontSizePx * scaleFactor);
-  const maxCharsPerLine = computeMaxCharsPerLine({
-    width,
-    height,
-    fontSizePx: normalizedStyle.fontSizePx,
-    maxWidthPct: normalizedStyle.maxWidthPct,
-    bold: normalizedStyle.bold,
-    fontFamily: normalizedStyle.fontFamily,
-  });
 
   const wrappedCues = clippedCues.map((cue) => {
+    const cueFont = resolveCueFontFamily(cue, normalizedStyle.fontFamily);
+    const maxCharsPerLine = computeMaxCharsPerLine({
+      width,
+      height,
+      fontSizePx: normalizedStyle.fontSizePx,
+      maxWidthPct: normalizedStyle.maxWidthPct,
+      bold: normalizedStyle.bold,
+      fontFamily: cueFont,
+    });
     const lines = wrapLyricText(cue.text, maxCharsPerLine);
+    const wrappedText = lines.join("\n");
     return {
-      cue: { ...cue, text: lines.join("\n") },
+      cue: { ...cue, text: wrappedText },
       lines,
       lineCount: Math.max(1, lines.length),
+      spriteKey: buildCueSpriteKey(wrappedText, cueFont, normalizedStyle.fontFamily),
     };
   });
 
@@ -635,6 +640,18 @@ export async function renderLyricsColorOverlayMovie(params: {
     if (decoded) contextMap.set(text, decoded);
   }
   if (activeMap.size === 0) return null;
+
+  const lookupCueSprite = (
+    map: Map<string, DecodedRgbaSprite>,
+    cueIdx: number,
+    fallbackText: string
+  ): DecodedRgbaSprite | undefined => {
+    const entry = cueIdx >= 0 && cueIdx < wrappedCues.length ? wrappedCues[cueIdx] : undefined;
+    if (entry) {
+      return map.get(entry.spriteKey) ?? map.get(entry.cue.text);
+    }
+    return map.get(fallbackText);
+  };
 
   const karaokeEnabled = Boolean(normalizedStyle.karaokeEnabled) && sungMap.size > 0;
   const karaokeMode = normalizedStyle.karaokeMode ?? "wipe";
@@ -695,15 +712,16 @@ export async function renderLyricsColorOverlayMovie(params: {
 
   if (isVideokeTwoLine) {
     for (const tr of videokeTracks) {
-      const sp = activeMap.get(tr.text);
+      const sp = lookupCueSprite(activeMap, tr.cueIndex, tr.text);
       if (sp) expandFor(sp, centerY + tr.yUnits * activeFontSize, 1);
     }
   } else if (normalizedStyle.transitionEffect === "scroll") {
     for (const tr of scrollTracks) {
       const sp =
         tr.role === "active"
-          ? activeMap.get(tr.text)
-          : contextMap.get(tr.text) ?? activeMap.get(tr.text);
+          ? lookupCueSprite(activeMap, tr.cueIndex, tr.text)
+          : lookupCueSprite(contextMap, tr.cueIndex, tr.text) ??
+            lookupCueSprite(activeMap, tr.cueIndex, tr.text);
       if (!sp) continue;
       expandFor(sp, centerY + tr.fromYUnits * activeFontSize, tr.fromScale);
       expandFor(sp, centerY + tr.toYUnits * activeFontSize, tr.toScale);
@@ -715,11 +733,13 @@ export async function renderLyricsColorOverlayMovie(params: {
       normalizedStyle.displayMode === "three-line";
     for (let i = 0; i < wrappedCues.length; i++) {
       const curr = wrappedCues[i];
-      const sp = activeMap.get(curr.cue.text);
+      const sp = lookupCueSprite(activeMap, i, curr.cue.text);
       if (sp) expandFor(sp, centerY, 1);
       if (showPrev && i > 0) {
         const prev = wrappedCues[i - 1];
-        const psp = contextMap.get(prev.cue.text) ?? activeMap.get(prev.cue.text);
+        const psp =
+          lookupCueSprite(contextMap, i - 1, prev.cue.text) ??
+          lookupCueSprite(activeMap, i - 1, prev.cue.text);
         if (psp) {
           const offset =
             computePrevCenterOffsetUnits(curr.lineCount, prev.lineCount) * activeFontSize;
@@ -728,7 +748,9 @@ export async function renderLyricsColorOverlayMovie(params: {
       }
       if (showNext && i < wrappedCues.length - 1) {
         const next = wrappedCues[i + 1];
-        const nsp = contextMap.get(next.cue.text) ?? activeMap.get(next.cue.text);
+        const nsp =
+          lookupCueSprite(contextMap, i + 1, next.cue.text) ??
+          lookupCueSprite(activeMap, i + 1, next.cue.text);
         if (nsp) {
           const offset =
             computeNextCenterOffsetUnits(curr.lineCount, next.lineCount) * activeFontSize;
@@ -756,7 +778,7 @@ export async function renderLyricsColorOverlayMovie(params: {
     opacity: number
   ) => {
     if (!karaokeEnabled || cueIdx < 0 || cueIdx >= karaokeLinesByCue.length) return;
-    const sungSp = sungMap.get(text);
+    const sungSp = lookupCueSprite(sungMap, cueIdx, text);
     if (!sungSp || !sungSp.lineRects || sungSp.lineRects.length === 0) return;
 
     const evalLines = evaluateKaraokeCueAtTime(karaokeLinesByCue[cueIdx], t, karaokeMode);
@@ -792,7 +814,7 @@ export async function renderLyricsColorOverlayMovie(params: {
         const waitingOp = Math.max(0.55, normalizedStyle.inactiveOpacity ?? 0.85);
         const slots = evaluateVideokeTracksAtTime(videokeTracks, t, waitingOp);
         for (const slot of slots) {
-          const sp = activeMap.get(slot.text);
+          const sp = lookupCueSprite(activeMap, slot.cueIndex, slot.text);
           if (!sp || slot.opacity <= 0.002) continue;
           const ax = anchorX - crop.x;
           const cy = centerY + slot.yUnits * activeFontSize - crop.y;
@@ -814,8 +836,9 @@ export async function renderLyricsColorOverlayMovie(params: {
         for (const slot of slots) {
           const isActive = slot.role === "active";
           const sprite = isActive
-            ? activeMap.get(slot.text)
-            : contextMap.get(slot.text) ?? activeMap.get(slot.text);
+            ? lookupCueSprite(activeMap, slot.cueIndex, slot.text)
+            : lookupCueSprite(contextMap, slot.cueIndex, slot.text) ??
+              lookupCueSprite(activeMap, slot.cueIndex, slot.text);
           if (!sprite || slot.opacity <= 0.002) continue;
           const ax = anchorX - crop.x;
           const cy = centerY + slot.yUnits * activeFontSize - crop.y;
@@ -827,9 +850,8 @@ export async function renderLyricsColorOverlayMovie(params: {
             scale: slot.scale,
             opacity: slot.opacity,
           });
-          if (isActive && slot.key.startsWith("act_")) {
-            const cueIdx = Number.parseInt(slot.key.slice(4), 10);
-            pushKaraokeSungItems(items, `a:${slot.key}`, cueIdx, slot.text, t, ax, cy, slot.scale, slot.opacity);
+          if (isActive && slot.cueIndex >= 0) {
+            pushKaraokeSungItems(items, `a:${slot.key}`, slot.cueIndex, slot.text, t, ax, cy, slot.scale, slot.opacity);
           }
         }
         return items;
@@ -859,7 +881,9 @@ export async function renderLyricsColorOverlayMovie(params: {
 
       if (showPrev) {
         const prev = wrappedCues[activeIdx - 1];
-        const sp = contextMap.get(prev.cue.text) ?? activeMap.get(prev.cue.text);
+        const sp =
+          lookupCueSprite(contextMap, activeIdx - 1, prev.cue.text) ??
+          lookupCueSprite(activeMap, activeIdx - 1, prev.cue.text);
         if (sp) {
           const offset =
             computePrevCenterOffsetUnits(curr.lineCount, prev.lineCount) * activeFontSize;
@@ -874,7 +898,7 @@ export async function renderLyricsColorOverlayMovie(params: {
         }
       }
 
-      const activeSprite = activeMap.get(curr.cue.text);
+      const activeSprite = lookupCueSprite(activeMap, activeIdx, curr.cue.text);
       if (activeSprite) {
         const ax = anchorX - crop.x;
         const cy = centerY - crop.y;
@@ -891,7 +915,9 @@ export async function renderLyricsColorOverlayMovie(params: {
 
       if (showNext) {
         const next = wrappedCues[activeIdx + 1];
-        const sp = contextMap.get(next.cue.text) ?? activeMap.get(next.cue.text);
+        const sp =
+          lookupCueSprite(contextMap, activeIdx + 1, next.cue.text) ??
+          lookupCueSprite(activeMap, activeIdx + 1, next.cue.text);
         if (sp) {
           const offset =
             computeNextCenterOffsetUnits(curr.lineCount, next.lineCount) * activeFontSize;

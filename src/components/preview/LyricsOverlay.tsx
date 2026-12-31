@@ -31,6 +31,7 @@ import {
 } from "../../shared/karaoke";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
 import { buildFontFamilyWithEmoji } from "../../shared/emoji";
+import { resolveCueFontFamily } from "../../shared/fonts";
 import { StyledTextContent, type KaraokeTextRenderProps } from "./StyledTextContent";
 
 interface LyricsOverlayProps {
@@ -45,12 +46,6 @@ interface LyricsOverlayProps {
   titleCardWindow?: { startSec: number; endSec: number } | null;
   endCardWindow?: { startSec: number; endSec: number; holdAtEnd?: boolean } | null;
   onPointerDown: (e: React.PointerEvent) => void;
-}
-
-function parseActiveCueIndexFromScrollKey(key: string): number {
-  if (!key.startsWith("act_")) return -1;
-  const parsed = Number.parseInt(key.slice(4), 10);
-  return Number.isFinite(parsed) ? parsed : -1;
 }
 
 export const LyricsOverlay = memo(function LyricsOverlay({
@@ -92,14 +87,36 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   const wrappedShiftedCues = useMemo(
     () =>
       shiftedCues.map((cue) => {
-        const lines = wrapLyricText(cue.text, maxCharsPerLine);
+        const cueFont = resolveCueFontFamily(cue, style.fontFamily);
+        const cueMaxChars =
+          cueFont.toLowerCase() === style.fontFamily.toLowerCase()
+            ? maxCharsPerLine
+            : computeMaxCharsPerLine({
+                width: refWidth,
+                height: refHeight,
+                fontSizePx: style.fontSizePx,
+                maxWidthPct: style.maxWidthPct,
+                bold: style.bold,
+                fontFamily: cueFont,
+              });
+        const lines = wrapLyricText(cue.text, cueMaxChars);
         return {
           cue: { ...cue, text: lines.join("\n") },
           lines,
           lineCount: Math.max(1, lines.length),
+          fontFamily: cueFont,
         };
       }),
-    [shiftedCues, maxCharsPerLine]
+    [
+      shiftedCues,
+      maxCharsPerLine,
+      refWidth,
+      refHeight,
+      style.fontSizePx,
+      style.maxWidthPct,
+      style.bold,
+      style.fontFamily,
+    ]
   );
 
   const karaokeLinesByCue = useMemo<KaraokeWrappedLine[][]>(() => {
@@ -263,6 +280,12 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     () => buildFontFamilyWithEmoji(style.fontFamily, monochromeEmoji),
     [style.fontFamily, monochromeEmoji]
   );
+  const getCueFontFamilyCss = (cueIdx: number): string | undefined => {
+    if (cueIdx < 0 || cueIdx >= wrappedShiftedCues.length) return undefined;
+    const cueFont = wrappedShiftedCues[cueIdx].fontFamily;
+    if (cueFont.toLowerCase() === style.fontFamily.toLowerCase()) return undefined;
+    return buildFontFamilyWithEmoji(cueFont, monochromeEmoji);
+  };
 
   const buildKaraokeRenderProps = (
     cueIdx: number,
@@ -457,6 +480,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
                 right: 0,
                 top: `calc(50% + ${slot.yUnits * activeFontSize}px)`,
                 transform: "translateY(-50%)",
+                fontFamily: getCueFontFamilyCss(slot.cueIndex),
                 fontSize: `${activeFontSize}px`,
                 fontWeight: style.bold ? 700 : 400,
                 color: style.textColor,
@@ -549,6 +573,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
               right: 0,
               top: `calc(50% + ${topY}px)`,
               transform: "translateY(-50%)",
+              fontFamily: getCueFontFamilyCss(topIdx),
               fontSize: `${activeFontSize}px`,
               fontWeight: style.bold ? 700 : 400,
               color: style.textColor,
@@ -568,6 +593,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
               right: 0,
               top: `calc(50% + ${botY}px)`,
               transform: "translateY(-50%)",
+              fontFamily: getCueFontFamilyCss(botIdx),
               fontSize: `${activeFontSize}px`,
               fontWeight: style.bold ? 700 : 400,
               color: style.textColor,
@@ -681,7 +707,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         {renderCountdownOverlay(activeCountdown)}
         {evaluatedScrollSlots.map((slot) => {
           const isActive = slot.role === "active";
-          const slotCueIdx = isActive ? parseActiveCueIndexFromScrollKey(slot.key) : -1;
+          const slotCueIdx = slot.cueIndex;
           return (
             <div
               key={slot.key}
@@ -697,6 +723,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
                     : style.align === "right"
                       ? "right center"
                       : "center center",
+                fontFamily: getCueFontFamilyCss(slotCueIdx),
                 fontSize: `${activeFontSize}px`,
                 fontWeight: style.bold && isActive ? 700 : 400,
                 color: style.textColor,
@@ -762,6 +789,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
             right: 0,
             top: `calc(50% + ${prevCenterOffsetPx}px)`,
             transform: "translateY(-50%)",
+            fontFamily: isPlaceholderPreview ? undefined : getCueFontFamilyCss(previewCueIdx - 1),
             fontSize: `${dimFontSize}px`,
             color: hexToRgba(style.textColor, inactiveOp),
             lineHeight: ACTIVE_LINE_HEIGHT_MULT,
@@ -781,6 +809,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
             right: 0,
             top: "50%",
             transform: "translateY(-50%)",
+            fontFamily: isPlaceholderPreview ? undefined : getCueFontFamilyCss(previewCueIdx),
             fontSize: `${activeFontSize}px`,
             fontWeight: style.bold ? 700 : 400,
             color: style.textColor,
@@ -801,6 +830,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
             right: 0,
             top: `calc(50% + ${nextCenterOffsetPx}px)`,
             transform: "translateY(-50%)",
+            fontFamily: isPlaceholderPreview ? undefined : getCueFontFamilyCss(previewCueIdx + 1),
             fontSize: `${dimFontSize}px`,
             color: hexToRgba(style.textColor, inactiveOp),
             lineHeight: ACTIVE_LINE_HEIGHT_MULT,

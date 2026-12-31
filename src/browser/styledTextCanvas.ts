@@ -7,6 +7,7 @@ import {
   splitEmojiRuns,
   toMonochromeEmojiText,
 } from "../shared/emoji";
+import { sanitizeCssFontFamily } from "../shared/fonts";
 import { ACTIVE_LINE_HEIGHT_MULT } from "../shared/lyricLayout";
 import type { KaraokeEvaluatedLine } from "../shared/karaoke";
 
@@ -36,7 +37,8 @@ function buildTextGradient(
 }
 
 function buildPrimaryFont(fontFamily: string, fontSizePx: number, bold: boolean): string {
-  return `${bold ? 700 : 400} ${fontSizePx}px "${fontFamily}", sans-serif`;
+  const safeFamily = sanitizeCssFontFamily(fontFamily, "Segoe UI");
+  return `${bold ? 700 : 400} ${fontSizePx}px "${safeFamily}", sans-serif`;
 }
 
 function buildMonoEmojiFont(fontSizePx: number, bold: boolean): string {
@@ -287,17 +289,32 @@ export function measureStyledMultilineText(params: {
   return { lineLayouts, maxLineWidth, lineHeight, totalHeight };
 }
 
-export async function ensureMonochromeEmojiFontLoaded(fontSizePx = 48): Promise<void> {
+export async function ensureFontsLoaded(
+  fontFamilies: readonly string[],
+  fontSizePx = 48
+): Promise<void> {
   if (typeof document === "undefined" || !("fonts" in document)) return;
-  try {
-    await Promise.all([
-      document.fonts.load(`400 ${fontSizePx}px "${MONOCHROME_EMOJI_FONT_FAMILY}"`),
-      document.fonts.load(`700 ${fontSizePx}px "${MONOCHROME_EMOJI_FONT_FAMILY}"`),
-      document.fonts.ready,
-    ]);
-  } catch {
-    // Best-effort font load
+  const unique = new Set<string>([MONOCHROME_EMOJI_FONT_FAMILY]);
+  for (const fam of fontFamilies) {
+    const safe = sanitizeCssFontFamily(fam, "");
+    if (safe) unique.add(safe);
   }
+  try {
+    const loaders: Promise<unknown>[] = [document.fonts.ready];
+    for (const family of unique) {
+      loaders.push(
+        document.fonts.load(`400 ${fontSizePx}px "${family}"`).catch(() => []),
+        document.fonts.load(`700 ${fontSizePx}px "${family}"`).catch(() => [])
+      );
+    }
+    await Promise.all(loaders);
+  } catch {
+    // Best-effort font preload
+  }
+}
+
+export async function ensureMonochromeEmojiFontLoaded(fontSizePx = 48): Promise<void> {
+  await ensureFontsLoaded([MONOCHROME_EMOJI_FONT_FAMILY], fontSizePx);
 }
 
 export function drawStyledMultilineText(params: DrawStyledMultilineTextParams): void {
