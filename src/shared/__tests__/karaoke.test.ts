@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_LYRICS_STYLE, normalizeLyricsStyleConfig, type LyricCue } from "../types";
 import { syllabifyWord } from "../syllabifier";
 import {
+  VIDEOKE_LANE_GAP_MULT,
+  VIDEOKE_LINE_HEIGHT_MULT,
   areCueWordsAligned,
   buildKaraokeCountdowns,
   buildKaraokeLinesForCue,
   buildVideokeTwoLineTracks,
+  computeVideokeLaneYUnits,
   estimateWordTimings,
   evaluateCountdownAtTime,
   evaluateKaraokeCueAtTime,
@@ -166,9 +169,10 @@ describe("videoke 2-line alternating layout & countdown dots", () => {
   ];
   const wrapped = cues.map((cue) => ({ cue, lineCount: 1 }));
 
-  it("assigns alternating Top/Bottom fixed lanes with early verse preview", () => {
+  it("assigns alternating Top/Bottom fixed lanes with early verse preview and resets new phrases to Top", () => {
     const tracks = buildVideokeTwoLineTracks(wrapped, 240);
-    expect(tracks.map((t) => t.lane)).toEqual([0, 1, 0, 1]);
+    // Cue 3 starts a new phrase after a 6s instrumental break, so it resets cleanly to Top lane (0)
+    expect(tracks.map((t) => t.lane)).toEqual([0, 1, 0, 0]);
 
     // At 3.0s (2s before cue 1 starts at 5.0s), BOTH Line 1 (Top) and Line 2 (Bottom) are visible
     const previewSlots = evaluateVideokeTracksAtTime(tracks, 3.0);
@@ -184,6 +188,53 @@ describe("videoke 2-line alternating layout & countdown dots", () => {
     expect(midVerseSlots.map((s) => s.cueIndex).sort()).toEqual([1, 2]);
     const singing = midVerseSlots.find((s) => s.cueIndex === 1)!;
     expect(singing.isSinging).toBe(true);
+  });
+
+  it("never overlaps Top and Bottom lanes vertically or temporally when all cues wrap to 3 lines or mix 1..3 lines", () => {
+    const allThreeWrapped = [
+      { cue: { id: "a", startSec: 3.0, endSec: 6.0, text: "L1\nL2\nL3" }, lineCount: 3 },
+      { cue: { id: "b", startSec: 6.1, endSec: 9.0, text: "L1\nL2\nL3" }, lineCount: 3 },
+      { cue: { id: "c", startSec: 9.1, endSec: 12.0, text: "L1\nL2\nL3" }, lineCount: 3 },
+      { cue: { id: "d", startSec: 12.1, endSec: 15.0, text: "L1\nL2\nL3" }, lineCount: 3 },
+    ];
+    const mixedWrapped = [
+      { cue: { id: "m1", startSec: 3.0, endSec: 5.0, text: "Short" }, lineCount: 1 },
+      { cue: { id: "m2", startSec: 5.05, endSec: 8.0, text: "L1\nL2\nL3" }, lineCount: 3 },
+      { cue: { id: "m3", startSec: 8.05, endSec: 11.0, text: "L1\nL2\nL3" }, lineCount: 3 },
+      { cue: { id: "m4", startSec: 11.05, endSec: 13.0, text: "Short" }, lineCount: 1 },
+    ];
+
+    for (const dataset of [allThreeWrapped, mixedWrapped]) {
+      const tracks = buildVideokeTwoLineTracks(dataset, 240);
+
+      // Sample every 50ms across the entire song to verify strict spatial & temporal separation
+      for (let t = 0; t <= 16; t += 0.05) {
+        const slots = evaluateVideokeTracksAtTime(tracks, t);
+        const topSlots = slots.filter((s) => s.lane === 0);
+        const botSlots = slots.filter((s) => s.lane === 1);
+        expect(topSlots.length).toBeLessThanOrEqual(1);
+        expect(botSlots.length).toBeLessThanOrEqual(1);
+
+        if (topSlots.length === 1 && botSlots.length === 1) {
+          const top = topSlots[0];
+          const bot = botSlots[0];
+          // Check clearance even under Segoe UI ASS metric height (1.33x)
+          const topBottomEdge = top.yUnits + (top.lineCount * 1.33) / 2;
+          const botTopEdge = bot.yUnits - (bot.lineCount * 1.33) / 2;
+          expect(botTopEdge - topBottomEdge).toBeGreaterThan(0.4);
+        }
+      }
+    }
+
+    // Verify exact midline anchoring
+    expect(computeVideokeLaneYUnits(0, 3) + (3 * VIDEOKE_LINE_HEIGHT_MULT) / 2).toBeCloseTo(
+      -VIDEOKE_LANE_GAP_MULT / 2,
+      5
+    );
+    expect(computeVideokeLaneYUnits(1, 3) - (3 * VIDEOKE_LINE_HEIGHT_MULT) / 2).toBeCloseTo(
+      VIDEOKE_LANE_GAP_MULT / 2,
+      5
+    );
   });
 
   it("builds 3-beat countdown windows before song intro and after >=4s instrumental breaks", () => {

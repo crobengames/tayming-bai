@@ -21,6 +21,8 @@ interface StyledTextContentProps {
   gradientCss?: string;
   textShadow?: string;
   karaoke?: KaraokeTextRenderProps;
+  /** Keep explicit wrapped lines strictly single-line (`whitespace-pre`) to prevent extra CSS soft-wrapping */
+  preserveExplicitLines?: boolean;
 }
 
 const MONO_EMOJI_STYLE: CSSProperties = {
@@ -112,8 +114,10 @@ export function StyledTextContent({
   gradientCss,
   textShadow,
   karaoke,
+  preserveExplicitLines = false,
 }: StyledTextContentProps) {
   const hasEmoji = containsEmoji(text);
+  const wsClass = preserveExplicitLines ? "whitespace-pre" : "whitespace-pre-line";
 
   // Karaoke color-sweep / step-highlight rendering
   if (karaoke && karaoke.lines.length > 0) {
@@ -243,7 +247,7 @@ export function StyledTextContent({
 
   if (!gradientCss) {
     return (
-      <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
+      <span style={boxStyle} className={`inline-block max-w-full ${wsClass}`}>
         {hasEmoji ? renderSegmentedRuns(text, monochromeEmoji, "normal") : text}
       </span>
     );
@@ -252,12 +256,12 @@ export function StyledTextContent({
   const hasColorEmojiOverlay = hasEmoji && !monochromeEmoji;
 
   return (
-    <span style={boxStyle} className="inline-block max-w-full whitespace-pre-line">
-      <span className="relative inline-block max-w-full whitespace-pre-line">
+    <span style={boxStyle} className={`inline-block max-w-full ${wsClass}`}>
+      <span className={`relative inline-block max-w-full ${wsClass}`}>
         {/* Layer 1: Outline & drop shadow silhouette (covers both text and emoji) */}
         <span
           aria-hidden="true"
-          className="whitespace-pre-line"
+          className={wsClass}
           style={{
             color: "transparent",
             textShadow: textShadow || "none",
@@ -268,7 +272,7 @@ export function StyledTextContent({
 
         {/* Layer 2: Linear gradient fill (in color-emoji mode, emoji runs stay hidden here) */}
         <span
-          className="pointer-events-none absolute inset-0 whitespace-pre-line"
+          className={`pointer-events-none absolute inset-0 ${wsClass}`}
           style={{
             backgroundImage: gradientCss,
             WebkitBackgroundClip: "text",
@@ -291,7 +295,7 @@ export function StyledTextContent({
         {hasColorEmojiOverlay && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 whitespace-pre-line"
+            className={`pointer-events-none absolute inset-0 ${wsClass}`}
             style={{ textShadow: "none" }}
           >
             {renderSegmentedRuns(text, false, "only-color-emoji")}

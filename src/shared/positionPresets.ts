@@ -5,6 +5,7 @@ import {
   INACTIVE_LINE_HEIGHT_MULT,
   SLOT_GAP_MULT,
 } from "./lyricLayout.js";
+import { VIDEOKE_LANE_GAP_MULT, VIDEOKE_LINE_HEIGHT_MULT } from "./karaoke.js";
 
 /** Vertical (9:16) safe-area boundaries clearing Reels / TikTok / Shorts top & bottom UI chrome. */
 export const VERTICAL_SAFE_TOP = 0.15;
@@ -250,7 +251,7 @@ export function computeLyricsPositionPresets(params: {
     const contextExtraPx =
       SLOT_GAP_MULT * fontPx + contextLines * INACTIVE_LINE_HEIGHT_MULT * fontPx;
     const videokeHalfPx =
-      activeLines * ACTIVE_LINE_HEIGHT_MULT * fontPx + (SLOT_GAP_MULT * fontPx) / 2;
+      activeLines * VIDEOKE_LINE_HEIGHT_MULT * fontPx + (VIDEOKE_LANE_GAP_MULT * fontPx) / 2;
 
     const topExtentPx =
       params.displayMode === "videoke-2line"

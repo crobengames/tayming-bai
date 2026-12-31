@@ -5,7 +5,7 @@ import type {
   LyricWordTiming,
 } from "./types.js";
 import { round3 } from "./colorUtils.js";
-import { ACTIVE_LINE_HEIGHT_MULT, SLOT_GAP_MULT, computeBlockHeightUnits } from "./lyricLayout.js";
+import { ACTIVE_LINE_HEIGHT_MULT, computeBlockHeightUnits } from "./lyricLayout.js";
 import { estimateTokenWeight, syllabifyWord } from "./syllabifier.js";
 
 export const KARAOKE_COLOR_SWATCHES: ReadonlyArray<{
@@ -24,6 +24,8 @@ export const KARAOKE_COLOR_SWATCHES: ReadonlyArray<{
 export const VIDEOKE_GAP_THRESHOLD_SEC = 4.0;
 export const VIDEOKE_EARLY_PREVIEW_SEC = 2.8;
 export const VIDEOKE_POST_HOLD_SEC = 0.25;
+export const VIDEOKE_LINE_HEIGHT_MULT = 1.3;
+export const VIDEOKE_LANE_GAP_MULT = 0.65;
 export const COUNTDOWN_MIN_INTRO_SEC = 1.5;
 export const COUNTDOWN_GAP_THRESHOLD_SEC = 4.0;
 export const COUNTDOWN_BEAT_SEC = 0.8;
@@ -79,6 +81,7 @@ export interface EvaluatedVideokeSlot {
   lane: 0 | 1;
   cue: LyricCue;
   text: string;
+  lineCount: number;
   yUnits: number;
   opacity: number;
   isSinging: boolean;
@@ -415,29 +418,27 @@ export function evaluateKaraokeCueAtTime(
 }
 
 /**
- * Computes fixed Top/Bottom center offsets (in units of activeFontSize) for a
- * classic Philippine 2-line alternating videoke pair so lanes never collide.
+ * Computes fixed Top/Bottom center offsets (in units of activeFontSize) anchored strictly
+ * on opposite sides of the horizontal midline (y = 0):
+ * - Top lane (lane 0) bottom edge always sits at `-VIDEOKE_LANE_GAP_MULT / 2`
+ * - Bottom lane (lane 1) top edge always sits at `+VIDEOKE_LANE_GAP_MULT / 2`
+ *
+ * This mathematically guarantees Top and Bottom lanes NEVER overlap regardless of
+ * line count (1, 2, 3, or 4+ wrapped lines) or which partner cue is currently paired with them.
  */
-export function computeVideokeLaneYUnits(
-  lane: 0 | 1,
-  topLines: number,
-  bottomLines: number
-): number {
-  const topH = computeBlockHeightUnits(topLines, 1);
-  const botH = computeBlockHeightUnits(bottomLines, 1);
-  const totalH = topH + SLOT_GAP_MULT + botH;
-  if (lane === 0) {
-    return -(totalH / 2 - topH / 2);
-  }
-  return totalH / 2 - botH / 2;
+export function computeVideokeLaneYUnits(lane: 0 | 1, laneLineCount: number): number {
+  const blockH = Math.max(1, laneLineCount) * VIDEOKE_LINE_HEIGHT_MULT;
+  const offset = VIDEOKE_LANE_GAP_MULT / 2 + blockH / 2;
+  return lane === 0 ? -offset : offset;
 }
 
 /**
  * Builds deterministic fixed Top/Bottom alternating slot tracks for `displayMode === "videoke-2line"`.
- * - Even cues (0, 2, 4...) sit on the Top lane; odd cues (1, 3, 5...) sit on the Bottom lane.
+ * - Each musical phrase resets its first cue to Top lane (lane 0), then alternates Top (0) / Bottom (1).
  * - After intros or long instrumental breaks (>= 4s), both the first cue and its partner appear
  *   early (up to 2.8s before vocal entry) so the singer can read ahead.
- * - Once a cue finishes, it holds briefly (~0.25s) before swapping cleanly to the next cue in its lane.
+ * - Enforces a strict non-overlap invariant per lane: at any timestamp, at most one cue is
+ *   visible in Top lane and at most one cue is visible in Bottom lane.
  */
 export function buildVideokeTwoLineTracks(
   wrappedCues: Array<{ cue: LyricCue; lineCount: number }>,
@@ -450,22 +451,35 @@ export function buildVideokeTwoLineTracks(
 
   // Determine phrase boundaries (gaps > VIDEOKE_GAP_THRESHOLD_SEC start a fresh phrase)
   const startsNewPhrase: boolean[] = new Array(n).fill(false);
+  const phrasePos: number[] = new Array(n).fill(0);
+  const lanes: Array<0 | 1> = new Array(n).fill(0);
   startsNewPhrase[0] = true;
+  phrasePos[0] = 0;
+  lanes[0] = 0;
+
   for (let i = 1; i < n; i++) {
     const gap = wrappedCues[i].cue.startSec - wrappedCues[i - 1].cue.endSec;
     if (gap > VIDEOKE_GAP_THRESHOLD_SEC) {
       startsNewPhrase[i] = true;
+      phrasePos[i] = 0;
+    } else {
+      phrasePos[i] = phrasePos[i - 1] + 1;
     }
+    lanes[i] = phrasePos[i] % 2 === 0 ? 0 : 1;
   }
 
   const tracks: VideokeSlotTrack[] = [];
 
   for (let i = 0; i < n; i++) {
     const curr = wrappedCues[i];
-    const lane: 0 | 1 = i % 2 === 0 ? 0 : 1;
-    const prevSameLane = i >= 2 ? wrappedCues[i - 2] : null;
-    const nextSameLane = i + 2 < n ? wrappedCues[i + 2] : null;
-    const nextCue = i + 1 < n ? wrappedCues[i + 1] : null;
+    const lane = lanes[i];
+    const prevSameLaneIdx =
+      phrasePos[i] >= 2 ? i - 2 : -1;
+    const nextSameLaneIdx =
+      i + 2 < n && !startsNewPhrase[i + 1] && !startsNewPhrase[i + 2] ? i + 2 : -1;
+    const prevSameLane = prevSameLaneIdx >= 0 ? wrappedCues[prevSameLaneIdx] : null;
+    const nextSameLane = nextSameLaneIdx >= 0 ? wrappedCues[nextSameLaneIdx] : null;
+    const nextCue = i + 1 < n && !startsNewPhrase[i + 1] ? wrappedCues[i + 1] : null;
     const prevCue = i > 0 ? wrappedCues[i - 1] : null;
 
     // 1. Determine displayStartSec (when this cue becomes visible in its fixed lane)
@@ -473,7 +487,7 @@ export function buildVideokeTwoLineTracks(
     if (startsNewPhrase[i]) {
       const earliestAllowed = prevCue ? prevCue.cue.endSec + VIDEOKE_POST_HOLD_SEC + 0.15 : 0;
       displayStartSec = Math.max(earliestAllowed, curr.cue.startSec - VIDEOKE_EARLY_PREVIEW_SEC);
-    } else if (i > 0 && startsNewPhrase[i - 1]) {
+    } else if (phrasePos[i] === 1) {
       // Second line of a fresh phrase appears alongside the first line for advance reading
       const firstOfPhrase = wrappedCues[i - 1];
       const beforePhrase = i >= 2 ? wrappedCues[i - 2] : null;
@@ -494,19 +508,20 @@ export function buildVideokeTwoLineTracks(
 
     // 2. Determine displayEndSec (when this cue leaves its lane)
     const phraseEndsHere = i === n - 1 || startsNewPhrase[i + 1];
-    const partnerEndsPhrase = nextCue && (i + 1 === n - 1 || startsNewPhrase[i + 2]);
+    const partnerEndsPhrase = Boolean(nextCue && (i + 1 === n - 1 || startsNewPhrase[i + 2]));
     let displayEndSec: number;
 
     if (phraseEndsHere) {
       displayEndSec = curr.cue.endSec + Math.max(VIDEOKE_POST_HOLD_SEC, 0.4);
-    } else if (nextSameLane && !startsNewPhrase[i + 2]) {
+    } else if (nextSameLane) {
       // Hold briefly after finishing so completed color reads cleanly, then hand lane to i+2
       const desiredSwap = curr.cue.endSec + VIDEOKE_POST_HOLD_SEC;
-      displayEndSec = Math.min(nextSameLane.cue.startSec, desiredSwap);
-      displayEndSec = Math.max(curr.cue.endSec, displayEndSec);
+      displayEndSec = Math.max(curr.cue.endSec, Math.min(nextSameLane.cue.startSec, desiredSwap));
     } else if (partnerEndsPhrase && nextCue) {
-      // Stay gently visible or fade out after our own finish while partner finishes phrase
-      displayEndSec = Math.max(curr.cue.endSec + VIDEOKE_POST_HOLD_SEC, Math.min(nextCue.cue.endSec + 0.4, curr.cue.endSec + 0.6));
+      displayEndSec = Math.max(
+        curr.cue.endSec + VIDEOKE_POST_HOLD_SEC,
+        Math.min(nextCue.cue.endSec + 0.4, curr.cue.endSec + 0.6)
+      );
     } else {
       displayEndSec = curr.cue.endSec + VIDEOKE_POST_HOLD_SEC;
     }
@@ -515,24 +530,7 @@ export function buildVideokeTwoLineTracks(
       displayEndSec = displayStartSec + 0.15;
     }
 
-    // Partner line count for balanced vertical spacing
-    const partnerLines =
-      lane === 0
-        ? nextCue && !startsNewPhrase[i + 1]
-          ? nextCue.lineCount
-          : prevCue && !startsNewPhrase[i]
-            ? prevCue.lineCount
-            : 1
-        : prevCue
-          ? prevCue.lineCount
-          : 1;
-    const topLines = lane === 0 ? curr.lineCount : partnerLines;
-    const bottomLines = lane === 1 ? curr.lineCount : partnerLines;
-    const yUnits = computeVideokeLaneYUnits(lane, topLines, bottomLines);
-
-    const dur = displayEndSec - displayStartSec;
-    const fadeInSec = round3(Math.min(fadeSecBase, dur * 0.35));
-    const fadeOutSec = round3(Math.min(fadeSecBase * 0.85, dur * 0.3));
+    const yUnits = computeVideokeLaneYUnits(lane, curr.lineCount);
 
     tracks.push({
       key: `vk_${lane}_${i}`,
@@ -546,9 +544,32 @@ export function buildVideokeTwoLineTracks(
       singStartSec: curr.cue.startSec,
       singEndSec: curr.cue.endSec,
       yUnits,
-      fadeInSec,
-      fadeOutSec,
+      fadeInSec: 0,
+      fadeOutSec: 0,
     });
+  }
+
+  // 3. Enforce strict per-lane non-overlap invariant & compute safe fade durations
+  const lastTrackByLane: [VideokeSlotTrack | null, VideokeSlotTrack | null] = [null, null];
+  for (const tr of tracks) {
+    const prevInLane = lastTrackByLane[tr.lane];
+    if (prevInLane && prevInLane.displayEndSec > tr.displayStartSec) {
+      const boundary = round3(Math.max(prevInLane.singEndSec, Math.min(tr.singStartSec, tr.displayStartSec)));
+      prevInLane.displayEndSec = Math.min(prevInLane.displayEndSec, boundary);
+      if (tr.displayStartSec < prevInLane.displayEndSec) {
+        tr.displayStartSec = prevInLane.displayEndSec;
+      }
+      if (tr.displayEndSec <= tr.displayStartSec + 0.05) {
+        tr.displayEndSec = round3(tr.displayStartSec + 0.15);
+      }
+    }
+    lastTrackByLane[tr.lane] = tr;
+  }
+
+  for (const tr of tracks) {
+    const dur = Math.max(0.05, tr.displayEndSec - tr.displayStartSec);
+    tr.fadeInSec = round3(Math.min(fadeSecBase, dur * 0.35));
+    tr.fadeOutSec = round3(Math.min(fadeSecBase * 0.85, dur * 0.3));
   }
 
   return tracks;
@@ -590,6 +611,7 @@ export function evaluateVideokeTracksAtTime(
       lane: tr.lane,
       cue: tr.cue,
       text: tr.text,
+      lineCount: tr.lineCount,
       yUnits: tr.yUnits,
       opacity,
       isSinging,
@@ -641,9 +663,8 @@ export function buildKaraokeCountdowns(
     // Position dots cleanly above the upcoming active line (or above Top lane in videoke-2line)
     let topEdgeUnits: number;
     if (mode === "videoke-2line") {
-      const nextLineCount = i + 1 < wrappedCues.length ? wrappedCues[i + 1].lineCount : 1;
-      const lane0Center = computeVideokeLaneYUnits(0, curr.lineCount, nextLineCount);
-      topEdgeUnits = lane0Center - computeBlockHeightUnits(curr.lineCount, 1) / 2;
+      const lane0Center = computeVideokeLaneYUnits(0, curr.lineCount);
+      topEdgeUnits = lane0Center - (Math.max(1, curr.lineCount) * VIDEOKE_LINE_HEIGHT_MULT) / 2;
     } else {
       topEdgeUnits = -computeBlockHeightUnits(curr.lineCount, 1) / 2;
     }

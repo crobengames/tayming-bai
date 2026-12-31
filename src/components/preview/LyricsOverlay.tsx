@@ -18,6 +18,7 @@ import {
 } from "../../shared/lyricTimeline";
 import {
   COUNTDOWN_TOTAL_DOTS,
+  VIDEOKE_LINE_HEIGHT_MULT,
   buildKaraokeCountdowns,
   buildKaraokeLinesForCue,
   buildVideokeTwoLineTracks,
@@ -280,7 +281,8 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   const renderActiveTextSpan = (
     text: string,
     cueIdx = -1,
-    evalTimeSec = currentTime
+    evalTimeSec = currentTime,
+    preserveExplicitLines = false
   ) => (
     <StyledTextContent
       text={text}
@@ -289,14 +291,16 @@ export const LyricsOverlay = memo(function LyricsOverlay({
       gradientCss={useTextGradient ? textGradientCss : undefined}
       textShadow={textShadow}
       karaoke={buildKaraokeRenderProps(cueIdx, evalTimeSec)}
+      preserveExplicitLines={preserveExplicitLines}
     />
   );
 
-  const renderContextTextSpan = (text: string) => (
+  const renderContextTextSpan = (text: string, preserveExplicitLines = false) => (
     <StyledTextContent
       text={text}
       monochromeEmoji={monochromeEmoji}
       boxStyle={boxStyle}
+      preserveExplicitLines={preserveExplicitLines}
     />
   );
 
@@ -379,8 +383,8 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     if (!karaokeCountdownEnabled) return null;
     if (isPlaceholderPreview) {
       const topUnits = isVideokeTwoLine
-        ? computeVideokeLaneYUnits(0, placeholderLines.active.length, placeholderLines.next.length) -
-          (placeholderLines.active.length * ACTIVE_LINE_HEIGHT_MULT) / 2 -
+        ? computeVideokeLaneYUnits(0, placeholderLines.active.length) -
+          (placeholderLines.active.length * VIDEOKE_LINE_HEIGHT_MULT) / 2 -
           ACTIVE_LINE_HEIGHT_MULT * 0.68
         : -(placeholderLines.active.length * ACTIVE_LINE_HEIGHT_MULT) / 2 -
           ACTIVE_LINE_HEIGHT_MULT * 0.68;
@@ -418,10 +422,14 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     const useStaticVideokePreview =
       isPlaceholderPreview || (liveSlots.length === 0 && !isPlaying && previewCueIdx !== -1);
 
-    const staticHitHeight = activeFontSize * 4.4;
-
     if (!useStaticVideokePreview) {
       if (liveSlots.length === 0 && !activeCountdown) return null;
+
+      const maxHalfExtentUnits = liveSlots.reduce(
+        (max, s) => Math.max(max, Math.abs(s.yUnits) + (s.lineCount * VIDEOKE_LINE_HEIGHT_MULT) / 2),
+        2.2
+      );
+      const liveHitHeight = Math.max(activeFontSize * 4.4, maxHalfExtentUnits * 2 * activeFontSize);
 
       return (
         <div
@@ -431,7 +439,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
             left: `${style.x * 100}%`,
             top: `${style.y * 100}%`,
             width: `${style.maxWidthPct * 100}%`,
-            height: `${staticHitHeight}px`,
+            height: `${liveHitHeight}px`,
             textAlign: style.align,
             fontFamily: fontFamilyCss,
             zIndex,
@@ -454,11 +462,11 @@ export const LyricsOverlay = memo(function LyricsOverlay({
                 color: style.textColor,
                 opacity: slot.opacity,
                 lineHeight: ACTIVE_LINE_HEIGHT_MULT,
-                whiteSpace: "pre-line",
+                whiteSpace: "pre",
                 textShadow: karaokeEnabled || useTextGradient ? "none" : textShadow,
               }}
             >
-              {renderActiveTextSpan(slot.text, slot.cueIndex, currentTime)}
+              {renderActiveTextSpan(slot.text, slot.cueIndex, currentTime, true)}
             </div>
           ))}
         </div>
@@ -496,8 +504,15 @@ export const LyricsOverlay = memo(function LyricsOverlay({
       : botIdx >= 0
         ? wrappedShiftedCues[botIdx].lineCount
         : 1;
-    const topY = computeVideokeLaneYUnits(0, topLines, botLines) * activeFontSize;
-    const botY = computeVideokeLaneYUnits(1, topLines, botLines) * activeFontSize;
+    const topYUnits = computeVideokeLaneYUnits(0, topLines);
+    const botYUnits = computeVideokeLaneYUnits(1, botLines);
+    const topY = topYUnits * activeFontSize;
+    const botY = botYUnits * activeFontSize;
+    const staticHalfUnits = Math.max(
+      Math.abs(topYUnits) + (topLines * VIDEOKE_LINE_HEIGHT_MULT) / 2,
+      Math.abs(botYUnits) + (botLines * VIDEOKE_LINE_HEIGHT_MULT) / 2
+    );
+    const staticHitHeight = Math.max(activeFontSize * 4.4, staticHalfUnits * 2 * activeFontSize);
 
     const sampleEvalTime = isPlaceholderPreview
       ? 2.2
@@ -538,11 +553,11 @@ export const LyricsOverlay = memo(function LyricsOverlay({
               fontWeight: style.bold ? 700 : 400,
               color: style.textColor,
               lineHeight: ACTIVE_LINE_HEIGHT_MULT,
-              whiteSpace: "pre-line",
+              whiteSpace: "pre",
               textShadow: karaokeEnabled || useTextGradient ? "none" : textShadow,
             }}
           >
-            {renderActiveTextSpan(topText, topIdx, sampleEvalTime)}
+            {renderActiveTextSpan(topText, topIdx, sampleEvalTime, true)}
           </div>
         )}
         {botText && (
@@ -558,11 +573,11 @@ export const LyricsOverlay = memo(function LyricsOverlay({
               color: style.textColor,
               opacity: waitingOp,
               lineHeight: ACTIVE_LINE_HEIGHT_MULT,
-              whiteSpace: "pre-line",
+              whiteSpace: "pre",
               textShadow: textShadow,
             }}
           >
-            {renderContextTextSpan(botText)}
+            {renderContextTextSpan(botText, true)}
           </div>
         )}
       </div>
