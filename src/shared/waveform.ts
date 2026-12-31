@@ -382,6 +382,14 @@ export function timeToViewportRatio(
   return (trackRatio - viewport.viewStart) / span;
 }
 
+/**
+ * Resolves whether magnetic timeline snapping is active for the current drag event.
+ * Holding Shift temporarily inverts the user's snap toggle (bypasses when ON, snaps when OFF).
+ */
+export function isTimelineSnapActive(snapEnabled: boolean, shiftKey: boolean): boolean {
+  return snapEnabled ? !shiftKey : shiftKey;
+}
+
 export function snapTimeToTarget(
   sec: number,
   targetSec: number,
@@ -424,6 +432,60 @@ export function snapWindowToTarget(params: {
       return { startSec: targetSec, snappedEdge: "start" };
     }
     return { startSec: snappedEndStart, snappedEdge: "end" };
+  }
+
+  if (canSnapStart) {
+    return { startSec: targetSec, snappedEdge: "start" };
+  }
+  if (canSnapEnd) {
+    return { startSec: snappedEndStart, snappedEdge: "end" };
+  }
+
+  return { startSec: clampedStart, snappedEdge: null };
+}
+
+/**
+ * Magnetically snaps either the start edge or end edge of a max-length locked window
+ * to `targetSec` while allowing `startSec` to approach the end of the track (where end caps
+ * at `totalDurationSec`, matching `computeWindowRangeFromStart`).
+ */
+export function snapLockedWindowToTarget(params: {
+  desiredStartSec: number;
+  maxLengthSec: number;
+  totalDurationSec: number;
+  targetSec: number;
+  thresholdSec: number;
+}): WindowSnapResult {
+  const { desiredStartSec, maxLengthSec, totalDurationSec, targetSec, thresholdSec } = params;
+  if (totalDurationSec <= 0) {
+    return { startSec: 0, snappedEdge: null };
+  }
+
+  const minClip = Math.min(MIN_EXPORT_CLIP_SEC, totalDurationSec);
+  const safeMaxLen = clamp(maxLengthSec, minClip, totalDurationSec);
+  const maxStart = Math.max(0, totalDurationSec - minClip);
+  const clampedStart = clamp(desiredStartSec, 0, maxStart);
+
+  if (thresholdSec <= 0) {
+    return { startSec: clampedStart, snappedEdge: null };
+  }
+
+  const effectiveEnd = Math.min(totalDurationSec, clampedStart + safeMaxLen);
+  const distStart = Math.abs(clampedStart - targetSec);
+  const distEnd = Math.abs(effectiveEnd - targetSec);
+
+  const canSnapStart = distStart <= thresholdSec && targetSec >= 0 && targetSec <= maxStart;
+  const snappedEndStart = targetSec - safeMaxLen;
+  const canSnapEnd =
+    distEnd <= thresholdSec &&
+    targetSec <= totalDurationSec &&
+    snappedEndStart >= 0 &&
+    snappedEndStart <= maxStart;
+
+  if (canSnapStart && canSnapEnd) {
+    return distStart <= distEnd
+      ? { startSec: targetSec, snappedEdge: "start" }
+      : { startSec: snappedEndStart, snappedEdge: "end" };
   }
 
   if (canSnapStart) {

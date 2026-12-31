@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import type { ExportFadeMode, LyricCue, MediaAsset } from "../../shared/types";
-import type { ExportTrimRange } from "../../shared/exportTiming";
+import { resolveRestartTargetSec, type ExportTrimRange } from "../../shared/exportTiming";
 import { findActiveCueIndex } from "../../shared/subtitles";
 import type { FadeConfigPatch, TrimRangePatch } from "../../shared/waveform";
 import { useEditableDraft } from "../../hooks/useEditableDraft";
@@ -16,6 +16,7 @@ interface TransportBarProps {
   playbackStore: PlaybackTimeStore;
   duration: number;
   isPlaying: boolean;
+  isStoppedAtTrimEnd?: boolean;
   volume: number;
   isMuted: boolean;
   offsetMs: number;
@@ -30,13 +31,16 @@ interface TransportBarProps {
   fadeMode?: ExportFadeMode;
   isLengthLocked?: boolean;
   lockedLengthSec?: number;
+  timelineSnapEnabled?: boolean;
   onTogglePlay: () => void;
+  onRestart: () => void;
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
   onScrubEnd?: (sec: number) => void;
   onChangeTrimRange?: (patch: TrimRangePatch) => void;
   onChangeFade?: (patch: FadeConfigPatch) => void;
   onChangeLengthLock?: (locked: boolean, lengthSec?: number) => void;
+  onToggleTimelineSnap?: () => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   onChangeVolume: (vol: number) => void;
@@ -52,6 +56,7 @@ export const TransportBar = memo(function TransportBar({
   playbackStore,
   duration,
   isPlaying,
+  isStoppedAtTrimEnd = false,
   volume,
   isMuted,
   offsetMs,
@@ -66,13 +71,16 @@ export const TransportBar = memo(function TransportBar({
   fadeMode,
   isLengthLocked,
   lockedLengthSec,
+  timelineSnapEnabled = true,
   onTogglePlay,
+  onRestart,
   onSeek,
   onScrubStart,
   onScrubEnd,
   onChangeTrimRange,
   onChangeFade,
   onChangeLengthLock,
+  onToggleTimelineSnap,
   onDragStart,
   onDragEnd,
   onChangeVolume,
@@ -81,6 +89,12 @@ export const TransportBar = memo(function TransportBar({
 }: TransportBarProps) {
   const currentTime = usePlaybackTime(playbackStore);
   const activeIdx = findActiveCueIndex(shiftedCues, currentTime);
+  const restartTargetsTrimStart =
+    resolveRestartTargetSec({
+      currentTimeSec: currentTime,
+      trimRange: exportTrimRange,
+      stoppedAtTrimEnd: isStoppedAtTrimEnd,
+    }) > 0.01;
 
   // Draft-backed text input so typing "-" for negative lyric offsets works smoothly
   const offsetDraft = useEditableDraft<number>({
@@ -117,12 +131,14 @@ export const TransportBar = memo(function TransportBar({
         fadeMode={fadeMode}
         isLengthLocked={isLengthLocked}
         lockedLengthSec={lockedLengthSec}
+        timelineSnapEnabled={timelineSnapEnabled}
         onSeek={onSeek}
         onScrubStart={onScrubStart}
         onScrubEnd={onScrubEnd}
         onChangeTrimRange={onChangeTrimRange}
         onChangeFade={onChangeFade}
         onChangeLengthLock={onChangeLengthLock}
+        onToggleTimelineSnap={onToggleTimelineSnap}
         onEditDragStart={onDragStart}
         onEditDragEnd={onDragEnd}
       />
@@ -142,9 +158,9 @@ export const TransportBar = memo(function TransportBar({
           <button
             type="button"
             disabled={!audioAsset}
-            onClick={() => onSeek(exportTrimRange.isTrimmed ? exportTrimRange.startSec : 0)}
+            onClick={onRestart}
             className="flex h-8 w-8 items-center justify-center rounded border border-[#434343] bg-[#2c2c2c] text-neutral-300 hover:text-white disabled:opacity-40"
-            title={exportTrimRange.isTrimmed ? "Restart at Trim Start" : "Restart"}
+            title={restartTargetsTrimStart ? "Restart at Trim Start" : "Restart at 00:00"}
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>

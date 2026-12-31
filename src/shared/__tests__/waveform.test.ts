@@ -6,8 +6,10 @@ import {
   computeAutoFollowViewStart,
   computeSnappedFadeDrag,
   computeWaveformPeaksFromPcm,
+  isTimelineSnapActive,
   normalizeTrimRangePatch,
   resamplePeaksForViewport,
+  snapLockedWindowToTarget,
   snapTimeToTarget,
   snapWindowToTarget,
   stepZoomLevel,
@@ -156,6 +158,48 @@ describe("export trim playhead snapping", () => {
       thresholdSec: 1.0,
     });
     expect(res).toEqual({ startSec: 0, snappedEdge: null });
+  });
+
+  it("toggles timeline snap cleanly with Shift temporary override", () => {
+    expect(isTimelineSnapActive(true, false)).toBe(true);
+    expect(isTimelineSnapActive(true, true)).toBe(false);
+    expect(isTimelineSnapActive(false, false)).toBe(false);
+    expect(isTimelineSnapActive(false, true)).toBe(true);
+  });
+
+  it("snaps both left and right edges of a max-length locked window, including near track end", () => {
+    // Right edge near playhead at 100s (start ~40.4 -> end ~100.4)
+    expect(
+      snapLockedWindowToTarget({
+        desiredStartSec: 40.4,
+        maxLengthSec: 60,
+        totalDurationSec: 180,
+        targetSec: 100,
+        thresholdSec: 1.0,
+      })
+    ).toEqual({ startSec: 40, snappedEdge: "end" });
+
+    // Left edge near playhead at 150s (past totalDuration - maxLength, end caps at 180s)
+    expect(
+      snapLockedWindowToTarget({
+        desiredStartSec: 150.3,
+        maxLengthSec: 60,
+        totalDurationSec: 180,
+        targetSec: 150,
+        thresholdSec: 1.0,
+      })
+    ).toEqual({ startSec: 150, snappedEdge: "start" });
+
+    // Snap disabled (thresholdSec = 0) -> leaves start untouched
+    expect(
+      snapLockedWindowToTarget({
+        desiredStartSec: 40.4,
+        maxLengthSec: 60,
+        totalDurationSec: 180,
+        targetSec: 100,
+        thresholdSec: 0,
+      })
+    ).toEqual({ startSec: 40.4, snappedEdge: null });
   });
 });
 

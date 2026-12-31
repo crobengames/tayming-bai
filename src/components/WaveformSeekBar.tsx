@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Maximize2, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { Magnet, Maximize2, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import {
   DEFAULT_FADE_DURATION_SEC,
   MAX_FADE_DURATION_SEC,
@@ -21,8 +21,10 @@ import {
   clampViewport,
   computeAutoFollowViewStart,
   computeSnappedFadeDrag,
+  isTimelineSnapActive,
   normalizeTrimRangePatch,
   resolveFadeControlProps,
+  snapLockedWindowToTarget,
   snapTimeToTarget,
   stepZoomLevel,
   timeToViewportRatio,
@@ -55,12 +57,14 @@ interface WaveformSeekBarProps {
   fadeMode?: ExportFadeMode;
   isLengthLocked?: boolean;
   lockedLengthSec?: number;
+  timelineSnapEnabled?: boolean;
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
   onScrubEnd?: (sec: number) => void;
   onChangeTrimRange?: (patch: TrimRangePatch) => void;
   onChangeFade?: (patch: FadeConfigPatch) => void;
   onChangeLengthLock?: (locked: boolean, lengthSec?: number) => void;
+  onToggleTimelineSnap?: () => void;
   onEditDragStart?: () => void;
   onEditDragEnd?: () => void;
 }
@@ -98,12 +102,14 @@ export function WaveformSeekBar({
   fadeMode = "audio",
   isLengthLocked = false,
   lockedLengthSec = 60,
+  timelineSnapEnabled = true,
   onSeek,
   onScrubStart,
   onScrubEnd,
   onChangeTrimRange,
   onChangeFade,
   onChangeLengthLock,
+  onToggleTimelineSnap,
   onEditDragStart,
   onEditDragEnd,
 }: WaveformSeekBarProps) {
@@ -268,7 +274,7 @@ export function WaveformSeekBar({
   }, [hasAudio, shiftedCues, viewport.viewStart, viewport.viewEnd, duration]);
 
   /** Reads track rect ONCE per pointer event and derives ratio, time, and snap threshold together. */
-  const readPointerPosition = (clientX: number, bypassSnap: boolean) => {
+  const readPointerPosition = (clientX: number, enableSnap: boolean) => {
     const rect = trackRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || !hasAudio) {
       return { localRatio: 0, timeSec: 0, thresholdSec: 0 };
@@ -276,7 +282,7 @@ export function WaveformSeekBar({
     const localRatio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const timeSec = viewportRatioToTime(localRatio, viewport, duration);
     const visibleDurationSec = (viewport.viewEnd - viewport.viewStart) * duration;
-    const thresholdSec = bypassSnap ? 0 : (HANDLE_SNAP_PX / rect.width) * visibleDurationSec;
+    const thresholdSec = enableSnap ? (HANDLE_SNAP_PX / rect.width) * visibleDurationSec : 0;
     return { localRatio, timeSec, thresholdSec };
   };
 
@@ -333,16 +339,22 @@ export function WaveformSeekBar({
     }
 
     if (mode === "trim-start") {
-      const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
-      const maxStart = isLengthLocked
-        ? exportTrimRange.fullDurationSec - minClip
-        : exportTrimRange.endSec - minClip;
-      const canSnap = snapped.snapped && snapped.value <= maxStart;
-      setSnappedToPlayhead(canSnap);
-      const targetStart = Math.min(canSnap ? snapped.value : sec, maxStart);
       if (isLengthLocked) {
-        emitWindowFromStart(targetStart);
+        const winSnap = snapLockedWindowToTarget({
+          desiredStartSec: sec,
+          maxLengthSec: lockedLengthSec,
+          totalDurationSec: exportTrimRange.fullDurationSec,
+          targetSec: currentTime,
+          thresholdSec,
+        });
+        setSnappedToPlayhead(Boolean(winSnap.snappedEdge));
+        emitWindowFromStart(winSnap.startSec);
       } else {
+        const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
+        const maxStart = exportTrimRange.endSec - minClip;
+        const canSnap = snapped.snapped && snapped.value <= maxStart;
+        setSnappedToPlayhead(canSnap);
+        const targetStart = Math.min(canSnap ? snapped.value : sec, maxStart);
         emitTrimRange(targetStart, exportTrimRange.endSec);
       }
       return;
@@ -378,7 +390,7 @@ export function WaveformSeekBar({
   const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!hasAudio) return;
     e.preventDefault();
-    const { localRatio, timeSec } = readPointerPosition(e.clientX, true);
+    const { localRatio, timeSec } = readPointerPosition(e.clientX, false);
     setDragMode("scrub");
     setScrubTime(timeSec);
     setHoverInfo(buildHoverFromPos(localRatio, timeSec));
@@ -404,7 +416,8 @@ export function WaveformSeekBar({
 
   const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!hasAudio) return;
-    const { localRatio, timeSec, thresholdSec } = readPointerPosition(e.clientX, e.shiftKey);
+    const enableSnap = isTimelineSnapActive(timelineSnapEnabled, e.shiftKey);
+    const { localRatio, timeSec, thresholdSec } = readPointerPosition(e.clientX, enableSnap);
     setHoverInfo(buildHoverFromPos(localRatio, timeSec));
     if (!dragMode) return;
     applyActiveDrag(dragMode, timeSec, thresholdSec);
@@ -417,7 +430,7 @@ export function WaveformSeekBar({
     setSnappedToPlayhead(false);
 
     if (finishedMode === "scrub") {
-      const { timeSec } = readPointerPosition(e.clientX, true);
+      const { timeSec } = readPointerPosition(e.clientX, false);
       setScrubTime(timeSec);
       if (onScrubEnd) {
         onScrubEnd(timeSec);
@@ -663,6 +676,26 @@ export function WaveformSeekBar({
               )}
             </div>
           )}
+          {hasAudio && onToggleTimelineSnap && (
+            <button
+              type="button"
+              onClick={onToggleTimelineSnap}
+              aria-pressed={timelineSnapEnabled}
+              className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                timelineSnapEnabled
+                  ? "border-[#FF6600]/65 bg-[#FF6600]/15 text-amber-100 hover:bg-[#FF6600]/25"
+                  : "border-[#383838] bg-[#181818] text-neutral-400 hover:border-[#555] hover:text-neutral-200"
+              }`}
+              title={
+                timelineSnapEnabled
+                  ? "Timeline snap to playhead is ON (click to disable; hold Shift while dragging to bypass)"
+                  : "Timeline snap to playhead is OFF (click to enable; hold Shift while dragging to temporarily snap)"
+              }
+            >
+              <Magnet className="h-2.5 w-2.5" />
+              <span>Snap</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -841,7 +874,11 @@ export function WaveformSeekBar({
               className={`group/trimstart absolute top-0 bottom-0 z-20 w-3 cursor-ew-resize focus:outline-none ${
                 trimStartPct <= 1 ? "translate-x-0" : "-translate-x-1/2"
               }`}
-              title={`Drag to trim Start (${formatTimestamp(exportTrimRange.startSec)}) • Snaps to playhead (hold Shift to bypass)`}
+              title={`Drag to trim Start (${formatTimestamp(exportTrimRange.startSec)}) • ${
+                timelineSnapEnabled
+                  ? "Snaps to playhead while dragging (hold Shift to bypass)"
+                  : "Snap off (hold Shift while dragging to snap)"
+              }`}
             >
               <div
                 className={`absolute top-0 bottom-0 transition-all ${
@@ -874,7 +911,11 @@ export function WaveformSeekBar({
               className={`group/trimend absolute top-0 bottom-0 z-20 w-3 cursor-ew-resize focus:outline-none ${
                 trimEndPct >= 99 ? "-translate-x-full" : "-translate-x-1/2"
               }`}
-              title={`Drag to trim End (${formatTimestamp(exportTrimRange.endSec)}) • Snaps to playhead (hold Shift to bypass)`}
+              title={`Drag to trim End (${formatTimestamp(exportTrimRange.endSec)}) • ${
+                timelineSnapEnabled
+                  ? "Snaps to playhead while dragging (hold Shift to bypass)"
+                  : "Snap off (hold Shift while dragging to snap)"
+              }`}
             >
               <div
                 className={`absolute top-0 bottom-0 transition-all ${

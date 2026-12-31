@@ -75,6 +75,7 @@ import {
   loadInitialDraft,
   useClientSettings,
   useDebouncedDraftSave,
+  useTimelineSnapPreference,
 } from "./hooks/useProjectDraft";
 import { useEditorHistory, type CommitOptions } from "./hooks/useEditorHistory";
 import { useAudioPlayback } from "./hooks/useAudioPlayback";
@@ -137,9 +138,10 @@ export default function App() {
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [previewParticlesMotion, setPreviewParticlesMotion] = useState(false);
 
-  // Lifted export window length lock shared between WaveformSeekBar & ExportRangeSlider
+  // Lifted export window length lock & timeline snap preference shared between WaveformSeekBar & ExportRangeSlider
   const [isLengthLocked, setIsLengthLocked] = useState(false);
   const [lockedLengthSec, setLockedLengthSec] = useState(DEFAULT_CUSTOM_EXPORT_LENGTH_SEC);
+  const { timelineSnapEnabled, toggleTimelineSnap } = useTimelineSnapPreference();
 
   const [isHydratingMedia, setIsHydratingMedia] = useState(
     Boolean(
@@ -1552,17 +1554,21 @@ export default function App() {
           playbackStore={playback.playbackStore}
           duration={playback.duration}
           isPlaying={playback.isPlaying}
+          isStoppedAtTrimEnd={playback.isStoppedAtTrimEnd}
           volume={playback.volume}
           isMuted={playback.isMuted}
           isLengthLocked={isLengthLocked}
           lockedLengthSec={lockedLengthSec}
+          timelineSnapEnabled={timelineSnapEnabled}
           onTogglePlay={playback.handleTogglePlay}
+          onRestart={playback.handleRestart}
           onSeek={playback.handleSeek}
           onScrubStart={playback.handleScrubStart}
           onScrubEnd={playback.handleScrubEnd}
           onChangeTrimRange={handleChangeTrimRange}
           onChangeFade={handleChangeFade}
           onChangeLengthLock={handleChangeLengthLock}
+          onToggleTimelineSnap={toggleTimelineSnap}
           onChangeVolume={playback.handleChangeVolume}
           onToggleMute={playback.handleToggleMute}
           onChangeOffset={handleChangeOffset}
@@ -1680,6 +1686,7 @@ export default function App() {
                 isPreviewingClip={playback.isPreviewingClip}
                 isLengthLocked={isLengthLocked}
                 lockedLengthSec={lockedLengthSec}
+                timelineSnapEnabled={timelineSnapEnabled}
                 ffmpegAvailable={serverConfig.ffmpegAvailable}
                 browserCapabilities={browserCapabilities}
                 exportState={exportMgr.exportState}

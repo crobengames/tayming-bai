@@ -80,17 +80,21 @@ interface PreviewCanvasProps {
   playbackStore: PlaybackTimeStore;
   duration: number;
   isPlaying: boolean;
+  isStoppedAtTrimEnd?: boolean;
   volume: number;
   isMuted: boolean;
   isLengthLocked?: boolean;
   lockedLengthSec?: number;
+  timelineSnapEnabled?: boolean;
   onTogglePlay: () => void;
+  onRestart: () => void;
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
   onScrubEnd?: (sec: number) => void;
   onChangeTrimRange?: (patch: TrimRangePatch) => void;
   onChangeFade?: (patch: FadeConfigPatch) => void;
   onChangeLengthLock?: (locked: boolean, lengthSec?: number) => void;
+  onToggleTimelineSnap?: () => void;
   onChangeVolume: (vol: number) => void;
   onToggleMute: () => void;
   onChangeOffset: (offsetMs: number) => void;
@@ -176,17 +180,21 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   playbackStore,
   duration,
   isPlaying,
+  isStoppedAtTrimEnd = false,
   volume,
   isMuted,
   isLengthLocked,
   lockedLengthSec,
+  timelineSnapEnabled = true,
   onTogglePlay,
+  onRestart,
   onSeek,
   onScrubStart,
   onScrubEnd,
   onChangeTrimRange,
   onChangeFade,
   onChangeLengthLock,
+  onToggleTimelineSnap,
   onChangeVolume,
   onToggleMute,
   onChangeOffset,
@@ -801,6 +809,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         playbackStore={playbackStore}
         duration={duration}
         isPlaying={isPlaying}
+        isStoppedAtTrimEnd={isStoppedAtTrimEnd}
         volume={volume}
         isMuted={isMuted}
         offsetMs={offsetMs}
@@ -815,13 +824,16 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         fadeMode={fadeMode}
         isLengthLocked={isLengthLocked}
         lockedLengthSec={lockedLengthSec}
+        timelineSnapEnabled={timelineSnapEnabled}
         onTogglePlay={onTogglePlay}
+        onRestart={onRestart}
         onSeek={onSeek}
         onScrubStart={onScrubStart}
         onScrubEnd={onScrubEnd}
         onChangeTrimRange={onChangeTrimRange}
         onChangeFade={onChangeFade}
         onChangeLengthLock={onChangeLengthLock}
+        onToggleTimelineSnap={onToggleTimelineSnap}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         onChangeVolume={onChangeVolume}

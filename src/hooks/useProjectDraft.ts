@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_END_CARD_CONFIG,
@@ -49,6 +49,7 @@ import {
 
 const DRAFT_KEY = "tayming-bai:draft:v1";
 const SETTINGS_KEY = "tayming-bai:settings:v1";
+const TIMELINE_SNAP_KEY = "tayming-bai:timeline-snap:v1";
 
 export interface ProjectDraft {
   cues: LyricCue[];
@@ -331,4 +332,40 @@ export function useClientSettings(defaultModel: string) {
   };
 
   return { settings, setSettings };
+}
+
+export function useTimelineSnapPreference() {
+  const [timelineSnapEnabled, setTimelineSnapEnabledState] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(TIMELINE_SNAP_KEY);
+      if (raw === "false") return false;
+      if (raw === "true") return true;
+    } catch {
+      // Ignore storage errors
+    }
+    return true;
+  });
+
+  const setTimelineSnapEnabled = useCallback((next: boolean) => {
+    setTimelineSnapEnabledState(next);
+    try {
+      localStorage.setItem(TIMELINE_SNAP_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const toggleTimelineSnap = useCallback(() => {
+    setTimelineSnapEnabledState((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(TIMELINE_SNAP_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  return { timelineSnapEnabled, setTimelineSnapEnabled, toggleTimelineSnap };
 }

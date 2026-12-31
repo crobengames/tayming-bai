@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ExportConfig, MediaAsset } from "../shared/types";
 import {
+  PLAYBACK_BOUNDARY_EPSILON,
   computeFadeGainAtTime,
   resolveExportFadeConfig,
   resolveExportTrimRange,
+  resolvePlayStartDecision,
+  resolveRestartTargetSec,
+  shouldBindTrimEndOnSeek,
 } from "../shared/exportTiming";
 import { errorMessage } from "../api/client";
 import { createPlaybackTimeStore, type PlaybackTimeStore } from "./usePlaybackTimeStore";
@@ -28,13 +32,21 @@ export function useAudioPlayback({
   const audioRef = useRef<HTMLAudioElement>(null);
   const isScrubbingRef = useRef(false);
   const clipPreviewEndRef = useRef<number | null>(null);
+  const boundToTrimEndRef = useRef(false);
+  const stoppedAtTrimEndRef = useRef(false);
   const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
 
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPreviewingClip, setIsPreviewingClip] = useState(false);
+  const [isStoppedAtTrimEnd, setIsStoppedAtTrimEnd] = useState(false);
   const [volume, setVolume] = useState(0.9);
   const [isMuted, setIsMuted] = useState(false);
+
+  const setStoppedAtTrimEnd = useCallback((next: boolean) => {
+    stoppedAtTrimEndRef.current = next;
+    setIsStoppedAtTrimEnd((prev) => (prev === next ? prev : next));
+  }, []);
 
   const activeTrimRange = useMemo(
     () =>
@@ -89,8 +101,12 @@ export function useAudioPlayback({
     (el: HTMLAudioElement): boolean => {
       if (isScrubbingRef.current || el.seeking) return false;
       const { trimRange } = livePlaybackRef.current;
-      const stopAtSec =
-        clipPreviewEndRef.current ?? (trimRange.isTrimmed ? trimRange.endSec : null);
+
+      // Never clamp or snap the playhead when paused or during unbounded playback
+      const stopAtSec = el.paused
+        ? null
+        : clipPreviewEndRef.current ??
+          (boundToTrimEndRef.current && trimRange.isTrimmed ? trimRange.endSec : null);
 
       if (stopAtSec !== null && el.currentTime >= stopAtSec) {
         el.pause();
@@ -98,6 +114,8 @@ export function useAudioPlayback({
         playbackStore.setTime(stopAtSec);
         applyLiveAudioGain(el, stopAtSec);
         clipPreviewEndRef.current = null;
+        boundToTrimEndRef.current = false;
+        setStoppedAtTrimEnd(trimRange.isTrimmed);
         setIsPreviewingClip(false);
         return true;
       }
@@ -106,7 +124,7 @@ export function useAudioPlayback({
       playbackStore.setTime(el.currentTime);
       return false;
     },
-    [applyLiveAudioGain, playbackStore]
+    [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]
   );
 
   // Keep playback duration synced when audioAsset changes (including via undo/redo)
@@ -115,17 +133,37 @@ export function useAudioPlayback({
       setDuration(0);
       playbackStore.setTime(0);
       setIsPlaying(false);
+      boundToTrimEndRef.current = false;
+      setStoppedAtTrimEnd(false);
     } else if (audioAsset.durationSec) {
       setDuration(audioAsset.durationSec);
     }
-  }, [audioAsset?.id, audioAsset?.durationSec, playbackStore]);
+  }, [audioAsset?.id, audioAsset?.durationSec, playbackStore, setStoppedAtTrimEnd]);
 
-  // Sync volume, mute, and live fade gain to audio element immediately
+  // Sync volume, mute, and live fade gain to audio element immediately; also disarm trim bound
+  // if the user moved the trim end marker behind the active playhead so the playhead never snaps.
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
+    if (!activeTrimRange.isTrimmed) {
+      boundToTrimEndRef.current = false;
+      setStoppedAtTrimEnd(false);
+    } else {
+      if (
+        boundToTrimEndRef.current &&
+        el.currentTime >= activeTrimRange.endSec - PLAYBACK_BOUNDARY_EPSILON
+      ) {
+        boundToTrimEndRef.current = false;
+      }
+      if (
+        stoppedAtTrimEndRef.current &&
+        Math.abs(el.currentTime - activeTrimRange.endSec) > 0.05
+      ) {
+        setStoppedAtTrimEnd(false);
+      }
+    }
     applyLiveAudioGain(el, el.currentTime);
-  }, [volume, isMuted, activeTrimRange, activeFadeConfig, applyLiveAudioGain]);
+  }, [volume, isMuted, activeTrimRange, activeFadeConfig, applyLiveAudioGain, setStoppedAtTrimEnd]);
 
   // Smooth 60fps rAF time + live audio fade gain update during playback (pushes only to PlaybackTimeStore)
   useEffect(() => {
@@ -152,12 +190,14 @@ export function useAudioPlayback({
     (nextDuration = 0) => {
       pendingPlaybackRestoreRef.current = null;
       clipPreviewEndRef.current = null;
+      boundToTrimEndRef.current = false;
+      setStoppedAtTrimEnd(false);
       setIsPreviewingClip(false);
       playbackStore.setTime(0);
       setDuration(nextDuration);
       setIsPlaying(false);
     },
-    [playbackStore]
+    [playbackStore, setStoppedAtTrimEnd]
   );
 
   const schedulePlaybackRestore = useCallback(() => {
@@ -174,20 +214,28 @@ export function useAudioPlayback({
     setIsPreviewingClip(false);
     if (el.paused) {
       const { trimRange, onError: reportError } = livePlaybackRef.current;
-      if (
-        trimRange.isTrimmed &&
-        (el.currentTime < trimRange.startSec - 0.02 ||
-          el.currentTime >= trimRange.endSec - 0.05)
-      ) {
-        el.currentTime = trimRange.startSec;
-        playbackStore.setTime(trimRange.startSec);
+      const decision = resolvePlayStartDecision({
+        currentTimeSec: el.currentTime,
+        trimRange,
+        stoppedAtTrimEnd: stoppedAtTrimEndRef.current,
+      });
+      setStoppedAtTrimEnd(false);
+      boundToTrimEndRef.current = decision.boundToTrimEnd;
+      if (Math.abs(decision.startTimeSec - el.currentTime) > 1e-4) {
+        el.currentTime = decision.startTimeSec;
+        playbackStore.setTime(decision.startTimeSec);
       }
       applyLiveAudioGain(el, el.currentTime);
-      el.play().catch((err) => reportError(errorMessage(err, "Playback failed.")));
+      el.play().catch((err) => {
+        boundToTrimEndRef.current = false;
+        reportError(errorMessage(err, "Playback failed."));
+      });
     } else {
+      boundToTrimEndRef.current = false;
+      setStoppedAtTrimEnd(false);
       el.pause();
     }
-  }, [applyLiveAudioGain, playbackStore]);
+  }, [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]);
 
   const handleTogglePreviewClip = useCallback(() => {
     const el = audioRef.current;
@@ -197,6 +245,8 @@ export function useAudioPlayback({
 
     if (clipPreviewEndRef.current !== null) {
       clipPreviewEndRef.current = null;
+      boundToTrimEndRef.current = false;
+      setStoppedAtTrimEnd(false);
       setIsPreviewingClip(false);
       el.pause();
       return;
@@ -210,6 +260,8 @@ export function useAudioPlayback({
     el.currentTime = range.startSec;
     playbackStore.setTime(range.startSec);
     applyLiveAudioGain(el, range.startSec);
+    boundToTrimEndRef.current = false;
+    setStoppedAtTrimEnd(false);
     clipPreviewEndRef.current = range.endSec;
     setIsPreviewingClip(true);
     el.play().catch((err) => {
@@ -217,36 +269,82 @@ export function useAudioPlayback({
       setIsPreviewingClip(false);
       reportError(errorMessage(err, "Clip preview failed."));
     });
-  }, [applyLiveAudioGain, playbackStore]);
+  }, [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]);
 
   const handleSeek = useCallback(
     (sec: number) => {
       const el = audioRef.current;
-      const dur = livePlaybackRef.current.duration;
+      const { duration: dur, trimRange } = livePlaybackRef.current;
       const maxDur =
         dur > 0 ? dur : el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
       const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, sec) : sec);
       clipPreviewEndRef.current = null;
       setIsPreviewingClip(false);
+      setStoppedAtTrimEnd(false);
+      boundToTrimEndRef.current = shouldBindTrimEndOnSeek({
+        targetSec: clamped,
+        trimRange,
+        isPlaying: Boolean(el && !el.paused),
+      });
       playbackStore.setTime(clamped);
       if (el) {
         el.currentTime = clamped;
         applyLiveAudioGain(el, clamped);
       }
     },
-    [applyLiveAudioGain, playbackStore]
+    [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]
   );
+
+  const handleRestart = useCallback(() => {
+    const el = audioRef.current;
+    const { trimRange } = livePlaybackRef.current;
+    const currentSec = el ? el.currentTime : playbackStore.getTime();
+    const targetSec = resolveRestartTargetSec({
+      currentTimeSec: currentSec,
+      trimRange,
+      stoppedAtTrimEnd: stoppedAtTrimEndRef.current,
+    });
+    const isCurrentlyPlaying = Boolean(el && !el.paused);
+    clipPreviewEndRef.current = null;
+    setIsPreviewingClip(false);
+    setStoppedAtTrimEnd(false);
+    boundToTrimEndRef.current =
+      isCurrentlyPlaying &&
+      trimRange.isTrimmed &&
+      Math.abs(targetSec - trimRange.startSec) <= PLAYBACK_BOUNDARY_EPSILON;
+    playbackStore.setTime(targetSec);
+    if (el) {
+      el.currentTime = targetSec;
+      applyLiveAudioGain(el, targetSec);
+    }
+  }, [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]);
 
   const handlePlayFrom = useCallback(
     (sec: number) => {
-      handleSeek(sec);
       const el = audioRef.current;
+      const { duration: dur, trimRange } = livePlaybackRef.current;
+      const maxDur =
+        dur > 0 ? dur : el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+      const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, sec) : sec);
+      const decision = resolvePlayStartDecision({
+        currentTimeSec: clamped,
+        trimRange,
+        stoppedAtTrimEnd: false,
+      });
+      clipPreviewEndRef.current = null;
+      setIsPreviewingClip(false);
+      setStoppedAtTrimEnd(false);
+      boundToTrimEndRef.current = decision.boundToTrimEnd;
+      playbackStore.setTime(decision.startTimeSec);
       if (!el) return;
-      el.play().catch((err) =>
-        livePlaybackRef.current.onError(errorMessage(err, "Playback failed."))
-      );
+      el.currentTime = decision.startTimeSec;
+      applyLiveAudioGain(el, decision.startTimeSec);
+      el.play().catch((err) => {
+        boundToTrimEndRef.current = false;
+        livePlaybackRef.current.onError(errorMessage(err, "Playback failed."));
+      });
     },
-    [handleSeek]
+    [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]
   );
 
   const handleScrubStart = useCallback(() => {
@@ -311,15 +409,18 @@ export function useAudioPlayback({
       onPause: () => {
         setIsPlaying(false);
         clipPreviewEndRef.current = null;
+        boundToTrimEndRef.current = false;
         setIsPreviewingClip(false);
       },
       onEnded: () => {
         setIsPlaying(false);
         clipPreviewEndRef.current = null;
+        boundToTrimEndRef.current = false;
+        setStoppedAtTrimEnd(false);
         setIsPreviewingClip(false);
       },
     }),
-    [playbackStore, syncElementTimeAndBounds]
+    [playbackStore, setStoppedAtTrimEnd, syncElementTimeAndBounds]
   );
 
   return {
@@ -329,6 +430,7 @@ export function useAudioPlayback({
     setDuration,
     isPlaying,
     isPreviewingClip,
+    isStoppedAtTrimEnd,
     volume,
     isMuted,
     audioElementHandlers,
@@ -336,6 +438,7 @@ export function useAudioPlayback({
     handleTogglePlay,
     handleTogglePreviewClip,
     handleSeek,
+    handleRestart,
     handlePlayFrom,
     handleScrubStart,
     handleScrubEnd,

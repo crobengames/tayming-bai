@@ -87,6 +87,7 @@ interface ExportPanelProps {
   isPreviewingClip: boolean;
   isLengthLocked: boolean;
   lockedLengthSec: number;
+  timelineSnapEnabled?: boolean;
   ffmpegAvailable: boolean;
   browserCapabilities?: BrowserCapabilities | null;
   exportState: ExportState;
@@ -132,6 +133,7 @@ export const ExportPanel = memo(function ExportPanel({
   isPreviewingClip,
   isLengthLocked,
   lockedLengthSec,
+  timelineSnapEnabled = true,
   ffmpegAvailable,
   browserCapabilities,
   exportState,
@@ -347,6 +349,7 @@ export const ExportPanel = memo(function ExportPanel({
         isPreviewingClip={isPreviewingClip}
         isLengthLocked={isLengthLocked}
         lockedLengthSec={lockedLengthSec}
+        timelineSnapEnabled={timelineSnapEnabled}
         disabled={isRunning || !hasAudio}
         onChangeRange={(patch) => onChangeExport(patch)}
         onChangeFade={(patch) => onChangeExport(patch)}

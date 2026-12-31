@@ -12,8 +12,10 @@ import {
 } from "../shared/exportTiming";
 import {
   HANDLE_SNAP_PX,
+  isTimelineSnapActive,
   normalizeTrimRangePatch,
   resolveFadeControlProps,
+  snapLockedWindowToTarget,
   snapTimeToTarget,
   snapWindowToTarget,
   type FadeConfigPatch,
@@ -70,6 +72,7 @@ interface ExportRangeSliderProps {
   isPreviewingClip: boolean;
   isLengthLocked: boolean;
   lockedLengthSec: number;
+  timelineSnapEnabled?: boolean;
   disabled?: boolean;
   onChangeRange: (patch: TrimRangePatch) => void;
   onChangeFade: (patch: FadeConfigPatch) => void;
@@ -97,6 +100,7 @@ export function ExportRangeSlider({
   isPreviewingClip,
   isLengthLocked,
   lockedLengthSec,
+  timelineSnapEnabled = true,
   disabled = false,
   onChangeRange,
   onChangeFade,
@@ -163,7 +167,7 @@ export function ExportRangeSlider({
     onChangeRange({ trimStartSec: undefined, trimEndSec: undefined });
   };
 
-  const readTrackMetrics = (clientX: number, bypassSnap: boolean) => {
+  const readTrackMetrics = (clientX: number, enableSnap: boolean) => {
     const rect = trackRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || !hasDuration) {
       return { sec: 0, thresholdSec: 0 };
@@ -171,36 +175,37 @@ export function ExportRangeSlider({
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     return {
       sec: round2(ratio * range.fullDurationSec),
-      thresholdSec: bypassSnap ? 0 : (HANDLE_SNAP_PX / rect.width) * range.fullDurationSec,
+      thresholdSec: enableSnap ? (HANDLE_SNAP_PX / rect.width) * range.fullDurationSec : 0,
     };
   };
 
   const applyDrag = (mode: Exclude<DragMode, null>, clientX: number, shiftKey: boolean) => {
-    const { sec, thresholdSec } = readTrackMetrics(clientX, shiftKey);
+    const enableSnap = isTimelineSnapActive(timelineSnapEnabled, shiftKey);
+    const { sec, thresholdSec } = readTrackMetrics(clientX, enableSnap);
     const playheadSec = playbackStore.getTime();
 
     if (mode === "window") {
       const desiredStart = sec - dragWindowRef.current.offsetSec;
       const len = dragWindowRef.current.lengthSec;
 
-      const winSnap = snapWindowToTarget({
-        desiredStartSec: desiredStart,
-        windowLenSec: len,
-        totalDurationSec: range.fullDurationSec,
-        targetSec: playheadSec,
-        thresholdSec,
-      });
-
       if (isLengthLocked) {
-        if (winSnap.snappedEdge) {
-          setSnappedToPlayhead(true);
-          emitWindowFromStart(winSnap.startSec, len);
-        } else {
-          const startOnly = snapTimeToTarget(desiredStart, playheadSec, thresholdSec);
-          setSnappedToPlayhead(startOnly.snapped);
-          emitWindowFromStart(startOnly.value, len);
-        }
+        const winSnap = snapLockedWindowToTarget({
+          desiredStartSec: desiredStart,
+          maxLengthSec: len,
+          totalDurationSec: range.fullDurationSec,
+          targetSec: playheadSec,
+          thresholdSec,
+        });
+        setSnappedToPlayhead(Boolean(winSnap.snappedEdge));
+        emitWindowFromStart(winSnap.startSec, len);
       } else {
+        const winSnap = snapWindowToTarget({
+          desiredStartSec: desiredStart,
+          windowLenSec: len,
+          totalDurationSec: range.fullDurationSec,
+          targetSec: playheadSec,
+          thresholdSec,
+        });
         setSnappedToPlayhead(Boolean(winSnap.snappedEdge));
         const clampedStart = round2(winSnap.startSec);
         emitRange(clampedStart, clampedStart + len);
@@ -209,18 +214,23 @@ export function ExportRangeSlider({
     }
 
     if (mode === "start") {
-      const snapped = snapTimeToTarget(sec, playheadSec, thresholdSec);
-      const maxStart = isLengthLocked
-        ? range.fullDurationSec - minClip
-        : range.endSec - minClip;
-      const canUseSnap = snapped.snapped && snapped.value <= maxStart;
-      const targetStart = canUseSnap ? snapped.value : sec;
-      setSnappedToPlayhead(canUseSnap);
-
       if (isLengthLocked) {
-        emitWindowFromStart(targetStart, lockedLengthSec);
+        const winSnap = snapLockedWindowToTarget({
+          desiredStartSec: sec,
+          maxLengthSec: lockedLengthSec,
+          totalDurationSec: range.fullDurationSec,
+          targetSec: playheadSec,
+          thresholdSec,
+        });
+        setSnappedToPlayhead(Boolean(winSnap.snappedEdge));
+        emitWindowFromStart(winSnap.startSec, lockedLengthSec);
       } else {
-        emitRange(Math.min(targetStart, range.endSec - minClip), range.endSec);
+        const snapped = snapTimeToTarget(sec, playheadSec, thresholdSec);
+        const maxStart = range.endSec - minClip;
+        const canUseSnap = snapped.snapped && snapped.value <= maxStart;
+        const targetStart = canUseSnap ? snapped.value : sec;
+        setSnappedToPlayhead(canUseSnap);
+        emitRange(Math.min(targetStart, maxStart), range.endSec);
       }
       return;
     }
@@ -239,15 +249,14 @@ export function ExportRangeSlider({
     if (disabled || !hasDuration) return;
     e.preventDefault();
     onEditDragStart?.();
-    const { sec, thresholdSec } = readTrackMetrics(e.clientX, e.shiftKey);
-    const playheadSec = playbackStore.getTime();
+    // Never snap on a stationary pointer-down click; snapping only engages while dragging.
+    const { sec } = readTrackMetrics(e.clientX, false);
+    setSnappedToPlayhead(false);
 
     if (isLengthLocked) {
       dragWindowRef.current = { offsetSec: 0, lengthSec: lockedLengthSec };
       setDragMode("window");
-      const snapped = snapTimeToTarget(sec, playheadSec, thresholdSec);
-      setSnappedToPlayhead(snapped.snapped);
-      emitWindowFromStart(snapped.value, lockedLengthSec);
+      emitWindowFromStart(sec, lockedLengthSec);
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
@@ -256,7 +265,11 @@ export function ExportRangeSlider({
     const distEnd = Math.abs(sec - range.endSec);
     const chosen: "start" | "end" = distStart <= distEnd ? "start" : "end";
     setDragMode(chosen);
-    applyDrag(chosen, e.clientX, e.shiftKey);
+    if (chosen === "start") {
+      emitRange(Math.min(sec, range.endSec - minClip), range.endSec);
+    } else {
+      emitRange(range.startSec, Math.max(sec, range.startSec + minClip));
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -265,7 +278,7 @@ export function ExportRangeSlider({
     e.preventDefault();
     e.stopPropagation();
     onEditDragStart?.();
-    const { sec } = readTrackMetrics(e.clientX, true);
+    const { sec } = readTrackMetrics(e.clientX, false);
     dragWindowRef.current = {
       offsetSec: Math.max(0, sec - range.startSec),
       lengthSec: isLengthLocked ? lockedLengthSec : range.clipDurationSec,
@@ -412,7 +425,11 @@ export function ExportRangeSlider({
             className={`relative h-8 w-full touch-none select-none overflow-hidden rounded border border-[#353740] bg-[#18191f] ${
               disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
             }`}
-            title="Drag Start/End handles or slide clip window (snaps to playhead; hold Shift to bypass snap)"
+            title={
+              timelineSnapEnabled
+                ? "Drag Start/End handles or slide clip window (snaps to playhead while dragging; hold Shift to bypass)"
+                : "Drag Start/End handles or slide clip window (snap off; hold Shift while dragging to snap)"
+            }
           >
             <WaveformCanvas
               peaks={waveformPeaks}
@@ -455,7 +472,9 @@ export function ExportRangeSlider({
               }}
               title={
                 range.isTrimmed || isLengthLocked
-                  ? "Drag clip window to slide along waveform (snaps to playhead; hold Shift to bypass)"
+                  ? timelineSnapEnabled
+                    ? "Drag clip window to slide along waveform (snaps to playhead while dragging; hold Shift to bypass)"
+                    : "Drag clip window to slide along waveform (snap off; hold Shift while dragging to snap)"
                   : "Full audio length"
               }
               className={`absolute top-0 bottom-0 transition-colors ${
@@ -485,7 +504,11 @@ export function ExportRangeSlider({
                     isLengthLocked ? range.fullDurationSec - minClip : range.endSec - minClip
                   ),
                   now: Math.round(range.startSec),
-                  title: `Start: ${formatTimestamp(range.startSec)} (snaps to playhead; hold Shift to bypass)`,
+                  title: `Start: ${formatTimestamp(range.startSec)} (${
+                    timelineSnapEnabled
+                      ? "snaps to playhead while dragging; hold Shift to bypass"
+                      : "snap off; hold Shift while dragging to snap"
+                  })`,
                 },
                 {
                   id: "end" as const,
@@ -494,7 +517,11 @@ export function ExportRangeSlider({
                   min: Math.round(range.startSec + minClip),
                   max: Math.round(range.fullDurationSec),
                   now: Math.round(range.endSec),
-                  title: `End: ${formatTimestamp(range.endSec)} (snaps to playhead; hold Shift to bypass)`,
+                  title: `End: ${formatTimestamp(range.endSec)} (${
+                    timelineSnapEnabled
+                      ? "snaps to playhead while dragging; hold Shift to bypass"
+                      : "snap off; hold Shift while dragging to snap"
+                  })`,
                 },
               ] as const
             ).map((handle) => (

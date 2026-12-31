@@ -27,6 +27,9 @@ export function getOutputDimensions(
 
 export const MIN_EXPORT_CLIP_SEC = 0.5;
 export const DEFAULT_CUSTOM_EXPORT_LENGTH_SEC = 60;
+/** Tolerance (seconds) for comparing audio element timestamps against trim boundaries. */
+export const PLAYBACK_BOUNDARY_EPSILON = 0.02;
+const AUTO_STOP_END_TOLERANCE = 0.05;
 
 export interface ExportTrimRange {
   startSec: number;
@@ -36,6 +39,86 @@ export interface ExportTrimRange {
   isTrimmed: boolean;
   trimStartActive: boolean;
   trimEndActive: boolean;
+}
+
+export interface PlayStartDecision {
+  startTimeSec: number;
+  boundToTrimEnd: boolean;
+}
+
+/**
+ * Decides where playback starts and whether it should auto-stop at `trimRange.endSec`.
+ * - Auto-stopped at End after bounded playback -> replay from Start (bounded).
+ * - At Start (=== Start) or strictly inside (Start, End) -> play from current time (bounded).
+ * - Strictly before Start (< Start) or manually placed at/past End (>= End) -> play freely.
+ */
+export function resolvePlayStartDecision(params: {
+  currentTimeSec: number;
+  trimRange: ExportTrimRange;
+  stoppedAtTrimEnd: boolean;
+}): PlayStartDecision {
+  const { currentTimeSec, trimRange, stoppedAtTrimEnd } = params;
+  if (!trimRange.isTrimmed) {
+    return { startTimeSec: currentTimeSec, boundToTrimEnd: false };
+  }
+
+  if (
+    stoppedAtTrimEnd &&
+    Math.abs(currentTimeSec - trimRange.endSec) <= AUTO_STOP_END_TOLERANCE
+  ) {
+    return { startTimeSec: trimRange.startSec, boundToTrimEnd: true };
+  }
+
+  const atOrAfterStart = currentTimeSec >= trimRange.startSec - PLAYBACK_BOUNDARY_EPSILON;
+  const strictlyBeforeEnd = currentTimeSec < trimRange.endSec - PLAYBACK_BOUNDARY_EPSILON;
+
+  if (atOrAfterStart && strictlyBeforeEnd) {
+    return { startTimeSec: currentTimeSec, boundToTrimEnd: true };
+  }
+
+  return { startTimeSec: currentTimeSec, boundToTrimEnd: false };
+}
+
+/**
+ * Resolves the target timestamp for the transport Restart button:
+ * - Strictly inside (Start, End), or auto-stopped at End -> jump to trim Start.
+ * - At or before Start (<= Start), manually at/past End (>= End), or untrimmed -> jump to 00:00.
+ */
+export function resolveRestartTargetSec(params: {
+  currentTimeSec: number;
+  trimRange: ExportTrimRange;
+  stoppedAtTrimEnd: boolean;
+}): number {
+  const { currentTimeSec, trimRange, stoppedAtTrimEnd } = params;
+  if (!trimRange.isTrimmed) return 0;
+
+  if (
+    stoppedAtTrimEnd &&
+    Math.abs(currentTimeSec - trimRange.endSec) <= AUTO_STOP_END_TOLERANCE
+  ) {
+    return trimRange.startSec;
+  }
+
+  const strictlyAfterStart = currentTimeSec > trimRange.startSec + PLAYBACK_BOUNDARY_EPSILON;
+  const strictlyBeforeEnd = currentTimeSec < trimRange.endSec - PLAYBACK_BOUNDARY_EPSILON;
+  return strictlyAfterStart && strictlyBeforeEnd ? trimRange.startSec : 0;
+}
+
+/**
+ * Determines whether seeking to `targetSec` while actively playing should keep or arm
+ * the trim-end stop boundary. Seeking to <= Start or >= End disarms the stop so playback
+ * continues freely without snapping back to trim End.
+ */
+export function shouldBindTrimEndOnSeek(params: {
+  targetSec: number;
+  trimRange: ExportTrimRange;
+  isPlaying: boolean;
+}): boolean {
+  const { targetSec, trimRange, isPlaying } = params;
+  if (!isPlaying || !trimRange.isTrimmed) return false;
+  const strictlyAfterStart = targetSec > trimRange.startSec + PLAYBACK_BOUNDARY_EPSILON;
+  const strictlyBeforeEnd = targetSec < trimRange.endSec - PLAYBACK_BOUNDARY_EPSILON;
+  return strictlyAfterStart && strictlyBeforeEnd;
 }
 
 export interface ResolvedExportFadeConfig {
