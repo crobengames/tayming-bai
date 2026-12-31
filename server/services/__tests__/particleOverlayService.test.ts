@@ -16,8 +16,18 @@ import {
 import { getFfmpegPath } from "../binaries.js";
 import { startExportJob } from "../ffmpegExporter.js";
 
+function isFfmpegAvailable(): boolean {
+  try {
+    return spawnSync(getFfmpegPath(), ["-version"], { stdio: "ignore" }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
 describe("particleOverlayService & FFmpeg particle export integration", () => {
-  it("exports a real MP4 end-to-end with Super Heat midground particles and background heat warp", async () => {
+  it.skipIf(!isFfmpegAvailable())(
+    "exports a real MP4 end-to-end with Super Heat midground particles and background heat warp",
+    async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "tayming-particles-test-"));
     try {
       const ffmpeg = getFfmpegPath();
