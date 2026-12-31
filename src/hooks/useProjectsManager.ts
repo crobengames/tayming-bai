@@ -269,6 +269,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
             titleCardText: e.titleCardText,
             endCardText: e.endCardText,
             background: activeView.background,
+            particles: activeView.particles,
             logo: activeView.logo,
             style: activeView.style,
             visualizer: activeView.visualizer,

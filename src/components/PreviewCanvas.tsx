@@ -10,6 +10,7 @@ import type {
   LyricsStyleConfig,
   MediaAsset,
   OverlayLayerId,
+  ParticlesConfig,
   TitleCardConfig,
   TitleCardText,
   VisualizerConfig,
@@ -29,11 +30,16 @@ import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/t
 import type { VisualizerTrackData } from "../shared/visualizerEngine";
 import type { FadeConfigPatch, TrimRangePatch } from "../shared/waveform";
 import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
+import {
+  drawHeatWarpedBackgroundToCanvas,
+  type HeatWarpScratch,
+} from "../utils/particleCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { usePreviewZoom, type PreviewZoomActions } from "../hooks/usePreviewZoom";
 import { useStageDrag } from "../hooks/useStageDrag";
 import { LayerVisibilityBar } from "./preview/LayerVisibilityBar";
 import { LyricsOverlay } from "./preview/LyricsOverlay";
+import { ParticleOverlay } from "./preview/ParticleOverlay";
 import { PreviewZoomBar } from "./preview/PreviewZoomBar";
 import { SafeAreaOverlay } from "./preview/SafeAreaOverlay";
 import { TitleCardOverlay } from "./preview/TitleCardOverlay";
@@ -45,6 +51,7 @@ interface PreviewCanvasProps {
   bgAsset: MediaAsset | null;
   logoAsset: MediaAsset | null;
   background: BackgroundConfig;
+  particles: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
@@ -55,6 +62,7 @@ interface PreviewCanvasProps {
   endCardText: TitleCardText;
   endCardTiming: ResolvedEndCardTiming;
   layerOrder: OverlayLayerId[];
+  previewParticlesMotion?: boolean;
   visualizerTrack: VisualizerTrackData | null;
   waveformPeaks: readonly number[] | null;
   isWaveformLoading?: boolean;
@@ -94,6 +102,7 @@ interface PreviewCanvasProps {
   onDragStart?: () => void;
   onDragEnd?: () => void;
   onToggleBgVisible: () => void;
+  onToggleParticlesVisible: () => void;
   onToggleLogoVisible: () => void;
   onToggleVisualizerVisible: () => void;
   onToggleLyricsVisible: () => void;
@@ -138,6 +147,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   bgAsset,
   logoAsset,
   background,
+  particles,
   logo,
   style,
   visualizer,
@@ -148,6 +158,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   endCardText,
   endCardTiming,
   layerOrder,
+  previewParticlesMotion = false,
   visualizerTrack,
   waveformPeaks,
   isWaveformLoading = false,
@@ -187,6 +198,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onDragStart,
   onDragEnd,
   onToggleBgVisible,
+  onToggleParticlesVisible,
   onToggleLogoVisible,
   onToggleVisualizerVisible,
   onToggleLyricsVisible,
@@ -199,6 +211,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const stageBoxRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
+  const staticBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const heatWarpScratchRef = useRef<HeatWarpScratch | null>(null);
   const [loadedBgImg, setLoadedBgImg] = useState<HTMLImageElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [showSafeArea, setShowSafeArea] = useState(true);
@@ -313,6 +327,15 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     };
   }, [background.mode, bgAsset?.url]);
 
+  const bgImageVisible = isBackgroundImageVisible(background, Boolean(bgAsset));
+  const isHeatWarpActive = Boolean(
+    particles.enabled &&
+      particles.effect === "super-heat" &&
+      particles.bgHeatWarp &&
+      bgImageVisible &&
+      loadedBgImg
+  );
+
   // Coalesce rapid background slider / zoom redraws onto animation frames at zoom-scaled DPR
   useEffect(() => {
     const canvas = bgCanvasRef.current;
@@ -333,12 +356,104 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         canvas.width = w;
         canvas.height = h;
       }
-      renderBackgroundToCanvas(canvas, loadedBgImg, background);
+
+      if (isHeatWarpActive) {
+        let staticCanvas = staticBgCanvasRef.current;
+        if (!staticCanvas) {
+          staticCanvas = document.createElement("canvas");
+          staticBgCanvasRef.current = staticCanvas;
+        }
+        if (staticCanvas.width !== w || staticCanvas.height !== h) {
+          staticCanvas.width = w;
+          staticCanvas.height = h;
+        }
+        renderBackgroundToCanvas(staticCanvas, loadedBgImg, background);
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          heatWarpScratchRef.current = drawHeatWarpedBackgroundToCanvas({
+            targetCtx: ctx,
+            sourceCanvas: staticCanvas,
+            targetWidth: w,
+            targetHeight: h,
+            timeSec: playbackStore.getTime(),
+            seed: particles.seed,
+            strength: particles.bgHeatWarpStrength,
+            scratch: heatWarpScratchRef.current,
+            maxWorkLongEdge: 720,
+          });
+        }
+      } else {
+        renderBackgroundToCanvas(canvas, loadedBgImg, background);
+      }
     });
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [loadedBgImg, background, stageSize, zoom]);
+  }, [
+    loadedBgImg,
+    background,
+    stageSize,
+    zoom,
+    isHeatWarpActive,
+    particles.seed,
+    particles.bgHeatWarpStrength,
+    playbackStore,
+  ]);
+
+  // Animate optional Super Heat background heat-haze warp in sync with playbackStore (zero overhead when off)
+  useEffect(() => {
+    if (!isHeatWarpActive) return;
+
+    const paintWarped = (timeSec: number) => {
+      const canvas = bgCanvasRef.current;
+      const staticCanvas = staticBgCanvasRef.current;
+      if (!canvas || !staticCanvas || staticCanvas.width <= 0 || staticCanvas.height <= 0) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      heatWarpScratchRef.current = drawHeatWarpedBackgroundToCanvas({
+        targetCtx: ctx,
+        sourceCanvas: staticCanvas,
+        targetWidth: canvas.width,
+        targetHeight: canvas.height,
+        timeSec,
+        seed: particles.seed,
+        strength: particles.bgHeatWarpStrength,
+        scratch: heatWarpScratchRef.current,
+        maxWorkLongEdge: 720,
+      });
+    };
+
+    const unsub = playbackStore.subscribe(() => {
+      paintWarped(playbackStore.getTime());
+    });
+
+    if (isPlaying || !previewParticlesMotion) {
+      return unsub;
+    }
+
+    let rafId = 0;
+    let idleOffsetSec = 0;
+    let lastMs = performance.now();
+    const tick = (nowMs: number) => {
+      const dt = Math.min(0.1, Math.max(0, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      idleOffsetSec += dt;
+      paintWarped(playbackStore.getTime() + idleOffsetSec);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      unsub();
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [
+    isHeatWarpActive,
+    particles.seed,
+    particles.bgHeatWarpStrength,
+    playbackStore,
+    isPlaying,
+    previewParticlesMotion,
+  ]);
 
   const shiftedCues = useMemo(
     () => applyOffset(cues, offsetMs, duration > 0 ? duration : undefined),
@@ -346,7 +461,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   );
 
   const aspectMetrics = getAspectRatioMetrics(aspectRatio);
-  const bgImageVisible = isBackgroundImageVisible(background, Boolean(bgAsset));
+  const isParticlesVisible = Boolean(particles.enabled);
   const isLogoVisible = Boolean(logoAsset && logo.enabled);
   const isVisualizerVisible = Boolean(visualizer.enabled);
   const isLyricsVisible = style.enabled !== false;
@@ -355,11 +470,12 @@ export const PreviewCanvas = memo(function PreviewCanvas({
 
   const layerZIndex = useMemo(() => {
     const map: Record<OverlayLayerId, number> = {
-      visualizer: 2,
-      lyrics: 3,
-      titleCard: 4,
-      endCard: 5,
-      logo: 6,
+      particles: 2,
+      visualizer: 3,
+      lyrics: 4,
+      titleCard: 5,
+      endCard: 6,
+      logo: 7,
     };
     layerOrder.forEach((id, idx) => {
       map[id] = 2 + idx;
@@ -441,6 +557,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
               hasBgAsset={Boolean(bgAsset)}
               hasLogoAsset={Boolean(logoAsset)}
               isBgImageVisible={bgImageVisible}
+              isParticlesVisible={isParticlesVisible}
               isLogoVisible={isLogoVisible}
               isVisualizerVisible={isVisualizerVisible}
               isLyricsVisible={isLyricsVisible}
@@ -448,6 +565,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
               isEndCardVisible={isEndCardVisible}
               layerOrder={layerOrder}
               onToggleBgVisible={onToggleBgVisible}
+              onToggleParticlesVisible={onToggleParticlesVisible}
               onToggleLogoVisible={onToggleLogoVisible}
               onToggleVisualizerVisible={onToggleVisualizerVisible}
               onToggleLyricsVisible={onToggleLyricsVisible}
@@ -540,6 +658,22 @@ export const PreviewCanvas = memo(function PreviewCanvas({
 
               {/* Interactive draggable overlays (disabled while Hand pan tool is active) */}
               <div className={`absolute inset-0 ${handMode ? "pointer-events-none" : ""}`}>
+                {/* Optional Midground Particles Layer */}
+                {particles.enabled && (
+                  <ParticleOverlay
+                    particles={particles}
+                    hasAudio={Boolean(audioAsset)}
+                    visualizerTrack={visualizerTrack}
+                    playbackStore={playbackStore}
+                    isPlaying={isPlaying}
+                    previewMotionWhenPaused={previewParticlesMotion}
+                    trimRange={exportTrimRange}
+                    fadeConfig={liveFadeConfig}
+                    previewZoom={zoom}
+                    zIndex={layerZIndex.particles}
+                  />
+                )}
+
                 {/* Optional draggable Audio Visualizer */}
                 {visualizer.enabled && (
                   <VisualizerOverlay

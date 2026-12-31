@@ -18,6 +18,7 @@ interface LayerVisibilityBarProps {
   hasBgAsset: boolean;
   hasLogoAsset: boolean;
   isBgImageVisible: boolean;
+  isParticlesVisible: boolean;
   isLogoVisible: boolean;
   isVisualizerVisible: boolean;
   isLyricsVisible: boolean;
@@ -25,6 +26,7 @@ interface LayerVisibilityBarProps {
   isEndCardVisible: boolean;
   layerOrder: OverlayLayerId[];
   onToggleBgVisible: () => void;
+  onToggleParticlesVisible: () => void;
   onToggleLogoVisible: () => void;
   onToggleVisualizerVisible: () => void;
   onToggleLyricsVisible: () => void;
@@ -37,6 +39,7 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
   hasBgAsset,
   hasLogoAsset,
   isBgImageVisible,
+  isParticlesVisible,
   isLogoVisible,
   isVisualizerVisible,
   isLyricsVisible,
@@ -44,6 +47,7 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
   isEndCardVisible,
   layerOrder,
   onToggleBgVisible,
+  onToggleParticlesVisible,
   onToggleLogoVisible,
   onToggleVisualizerVisible,
   onToggleLyricsVisible,
@@ -87,6 +91,17 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
         : isBgImageVisible
           ? "Hide background image (Preview & Export)"
           : "Show background image",
+    },
+    {
+      id: "particles",
+      label: "Particles",
+      visible: isParticlesVisible,
+      disabled: false,
+      onClick: onToggleParticlesVisible,
+      activeClass: "border-[#FF6600]/60 bg-[#FF6600]/20 text-amber-100 hover:bg-[#FF6600]/30",
+      title: isParticlesVisible
+        ? "Hide midground particles (Preview & Export)"
+        : "Show midground particles (Preview & Export)",
     },
     {
       id: "logo",
@@ -155,6 +170,7 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
     layerOrder.some((id, idx) => id !== DEFAULT_LAYER_ORDER[idx]);
 
   const isOverlayActive = (id: OverlayLayerId): boolean => {
+    if (id === "particles") return isParticlesVisible;
     if (id === "logo") return isLogoVisible;
     if (id === "visualizer") return isVisualizerVisible;
     if (id === "lyrics") return isLyricsVisible;

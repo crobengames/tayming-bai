@@ -5,7 +5,9 @@ import {
   DEFAULT_END_CARD_SEED_TEXT,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_TITLE_CARD_CONFIG,
+  applyParticleEffectDefaults,
   normalizeLayerOrder,
+  normalizeParticlesConfig,
   stripMp4Extension,
   type AppServerConfig,
   type AspectRatio,
@@ -17,6 +19,8 @@ import {
   type LyricsStyleConfig,
   type MediaAsset,
   type OverlayLayerId,
+  type ParticleEffectType,
+  type ParticlesConfig,
   type TitleCardConfig,
   type TitleCardText,
   type VisualizerConfig,
@@ -55,6 +59,7 @@ import {
   END_CARD_CONTINUOUS_KEYS,
   EXPORT_CONTINUOUS_KEYS,
   LOGO_CONTINUOUS_KEYS,
+  PARTICLES_CONTINUOUS_KEYS,
   STYLE_CONTINUOUS_KEYS,
   TITLE_CARD_CONTINUOUS_KEYS,
   TITLE_CARD_TEXT_CONTINUOUS_KEYS,
@@ -130,6 +135,7 @@ export default function App() {
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const [isUploadingBg, setIsUploadingBg] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [previewParticlesMotion, setPreviewParticlesMotion] = useState(false);
 
   // Lifted export window length lock shared between WaveformSeekBar & ExportRangeSlider
   const [isLengthLocked, setIsLengthLocked] = useState(false);
@@ -184,8 +190,18 @@ export default function App() {
     views,
   } = editor;
   const activeView = views[exportConfig.aspectRatio];
-  const { bgAsset, logoAsset, background, logo, style, visualizer, titleCard, endCard, layerOrder } =
-    activeView;
+  const {
+    bgAsset,
+    logoAsset,
+    background,
+    particles,
+    logo,
+    style,
+    visualizer,
+    titleCard,
+    endCard,
+    layerOrder,
+  } = activeView;
 
   const commitActiveView = useCallback(
     (
@@ -343,6 +359,7 @@ export default function App() {
             v.background.imageAssetId ??
             (isHydratingMedia ? initView.background.imageAssetId : undefined),
         },
+        particles: v.particles,
         logo: {
           ...v.logo,
           assetId: v.logo.assetId ?? (isHydratingMedia ? initView.logo.assetId : undefined),
@@ -363,6 +380,7 @@ export default function App() {
       titleCardText,
       endCardText,
       background: activeSerialized.background,
+      particles: activeSerialized.particles,
       logo: activeSerialized.logo,
       style: activeSerialized.style,
       visualizer: activeSerialized.visualizer,
@@ -732,6 +750,40 @@ export default function App() {
       ),
     [commitActiveView]
   );
+
+  const handleChangeParticles = useCallback(
+    (patch: Partial<ParticlesConfig>) =>
+      commitActiveView(
+        (prevView) => ({
+          ...prevView,
+          particles: normalizeParticlesConfig({ ...prevView.particles, ...patch }),
+        }),
+        { coalesceKey: getPatchCoalesceKey("particles", patch, PARTICLES_CONTINUOUS_KEYS) }
+      ),
+    [commitActiveView]
+  );
+
+  const handleSelectParticleEffect = useCallback(
+    (effect: ParticleEffectType) =>
+      commitActiveView((prevView) => ({
+        ...prevView,
+        particles: applyParticleEffectDefaults(prevView.particles, effect),
+      })),
+    [commitActiveView]
+  );
+
+  const handleResetParticles = useCallback(
+    () =>
+      commitActiveView((prevView) => ({
+        ...prevView,
+        particles: applyParticleEffectDefaults(prevView.particles, prevView.particles.effect),
+      })),
+    [commitActiveView]
+  );
+
+  const handleTogglePreviewParticlesMotion = useCallback(() => {
+    setPreviewParticlesMotion((v) => !v);
+  }, []);
 
   const handleChangeLogo = useCallback(
     (patch: Partial<LogoConfig>) =>
@@ -1181,6 +1233,15 @@ export default function App() {
     });
   }, [commitActiveView]);
 
+  const handleToggleParticlesVisible = useCallback(
+    () =>
+      commitActiveView((prevView) => ({
+        ...prevView,
+        particles: { ...prevView.particles, enabled: !prevView.particles.enabled },
+      })),
+    [commitActiveView]
+  );
+
   const handleToggleLogoVisible = useCallback(() => {
     const cur = editorRef.current;
     if (!cur.views[cur.exportConfig.aspectRatio].logoAsset) return;
@@ -1417,8 +1478,11 @@ export default function App() {
           bgAsset={bgAsset}
           logoAsset={logoAsset}
           background={background}
+          particles={particles}
           logo={logo}
           aspectRatio={exportConfig.aspectRatio}
+          isPlaying={playback.isPlaying}
+          previewParticlesMotion={previewParticlesMotion}
           languageCode={languageCode}
           customLanguage={customLanguage}
           pastedLyrics={pastedLyrics}
@@ -1436,6 +1500,10 @@ export default function App() {
           onUploadLogo={handleUploadLogo}
           onRemoveLogo={handleRemoveLogo}
           onChangeBackground={handleChangeBackground}
+          onChangeParticles={handleChangeParticles}
+          onSelectParticleEffect={handleSelectParticleEffect}
+          onResetParticles={handleResetParticles}
+          onTogglePreviewParticlesMotion={handleTogglePreviewParticlesMotion}
           onChangeLogo={handleChangeLogo}
           onChangeLanguage={handleChangeLanguage}
           onChangeCustomLanguage={handleChangeCustomLanguage}
@@ -1455,6 +1523,7 @@ export default function App() {
           bgAsset={bgAsset}
           logoAsset={logoAsset}
           background={background}
+          particles={particles}
           logo={logo}
           style={style}
           visualizer={visualizer}
@@ -1465,6 +1534,7 @@ export default function App() {
           endCardText={endCardText}
           endCardTiming={endCardTiming}
           layerOrder={layerOrder}
+          previewParticlesMotion={previewParticlesMotion}
           visualizerTrack={visualizerTrack}
           waveformPeaks={waveformPeaks}
           isWaveformLoading={isWaveformLoading}
@@ -1504,6 +1574,7 @@ export default function App() {
           onDragStart={beginHistoryTransaction}
           onDragEnd={endHistoryTransaction}
           onToggleBgVisible={handleToggleBgVisible}
+          onToggleParticlesVisible={handleToggleParticlesVisible}
           onToggleLogoVisible={handleToggleLogoVisible}
           onToggleVisualizerVisible={handleToggleVisualizerVisible}
           onToggleLyricsVisible={handleToggleLyricsVisible}

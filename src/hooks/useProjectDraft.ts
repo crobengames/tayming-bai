@@ -8,6 +8,7 @@ import {
   DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  DEFAULT_PARTICLES_CONFIG,
   DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_TITLE_CARD_TEXT,
   DEFAULT_VISUALIZER_CONFIG,
@@ -15,6 +16,7 @@ import {
   normalizeExportConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
@@ -27,6 +29,7 @@ import {
   type LyricCue,
   type LyricsStyleConfig,
   type OverlayLayerId,
+  type ParticlesConfig,
   type TitleCardConfig,
   type TitleCardText,
   type VisualizerConfig,
@@ -55,6 +58,7 @@ export interface ProjectDraft {
   titleCardText: TitleCardText;
   endCardText: TitleCardText;
   background: BackgroundConfig;
+  particles: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
@@ -84,6 +88,7 @@ export const DEFAULT_DRAFT: ProjectDraft = {
   titleCardText: DEFAULT_TITLE_CARD_TEXT,
   endCardText: DEFAULT_END_CARD_TEXT,
   background: DEFAULT_BACKGROUND_CONFIG,
+  particles: DEFAULT_PARTICLES_CONFIG,
   logo: DEFAULT_LOGO_CONFIG,
   style: DEFAULT_LYRICS_STYLE,
   visualizer: DEFAULT_VISUALIZER_CONFIG,
@@ -117,6 +122,7 @@ function normalizeDraftView(raw?: Partial<AspectViewBase> | null): AspectViewBas
   return {
     customized: Boolean(raw?.customized),
     background,
+    particles: normalizeParticlesConfig(raw?.particles),
     logo,
     style: normalizeLyricsStyleConfig(raw?.style),
     visualizer: normalizeVisualizerConfig(raw?.visualizer),
@@ -166,6 +172,7 @@ export function loadInitialDraft(): ProjectDraft {
         normalizeDraftView({
           customized: false,
           background: parsed.background,
+          particles: parsed.particles,
           logo: parsed.logo,
           style: parsed.style,
           visualizer: parsed.visualizer,
@@ -184,6 +191,7 @@ export function loadInitialDraft(): ProjectDraft {
       const legacyView = normalizeDraftView({
         customized: false,
         background: parsed.background,
+        particles: parsed.particles,
         logo: parsed.logo,
         style: parsed.style,
         visualizer: parsed.visualizer,
@@ -218,6 +226,7 @@ export function loadInitialDraft(): ProjectDraft {
       titleCardText: normalizeTitleCardText(parsed.titleCardText),
       endCardText: normalizeTitleCardText(parsed.endCardText),
       background: activeView.background,
+      particles: activeView.particles,
       logo: activeView.logo,
       style: activeView.style,
       visualizer: activeView.visualizer,

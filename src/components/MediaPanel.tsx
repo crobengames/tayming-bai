@@ -18,10 +18,14 @@ import {
   type LogoConfig,
   type LyricJobProgress,
   type MediaAsset,
+  type ParticleEffectType,
+  type ParticlesConfig,
 } from "../shared/types";
+import { isBackgroundImageVisible } from "../shared/backgroundConfig";
 import { formatTimestamp, stripSectionHeaders } from "../shared/subtitles";
 import { BackgroundControls } from "./BackgroundControls";
 import { LogoControls } from "./LogoControls";
+import { ParticleControls } from "./ParticleControls";
 import { FileDropOverlay } from "./ui/FileDropOverlay";
 import { useFileDropZone } from "../hooks/useFileDropZone";
 
@@ -32,8 +36,11 @@ interface MediaPanelProps {
   bgAsset: MediaAsset | null;
   logoAsset: MediaAsset | null;
   background: BackgroundConfig;
+  particles: ParticlesConfig;
   logo: LogoConfig;
   aspectRatio: AspectRatio;
+  isPlaying: boolean;
+  previewParticlesMotion: boolean;
   languageCode: string;
   customLanguage: string;
   pastedLyrics: string;
@@ -51,6 +58,10 @@ interface MediaPanelProps {
   onUploadLogo: (file: File) => void;
   onRemoveLogo: () => void;
   onChangeBackground: (patch: Partial<BackgroundConfig>) => void;
+  onChangeParticles: (patch: Partial<ParticlesConfig>) => void;
+  onSelectParticleEffect: (effect: ParticleEffectType) => void;
+  onResetParticles: () => void;
+  onTogglePreviewParticlesMotion: () => void;
   onChangeLogo: (patch: Partial<LogoConfig>) => void;
   onChangeLanguage: (code: string) => void;
   onChangeCustomLanguage: (value: string) => void;
@@ -69,8 +80,11 @@ export const MediaPanel = memo(function MediaPanel({
   bgAsset,
   logoAsset,
   background,
+  particles,
   logo,
   aspectRatio,
+  isPlaying,
+  previewParticlesMotion,
   languageCode,
   customLanguage,
   pastedLyrics,
@@ -88,6 +102,10 @@ export const MediaPanel = memo(function MediaPanel({
   onUploadLogo,
   onRemoveLogo,
   onChangeBackground,
+  onChangeParticles,
+  onSelectParticleEffect,
+  onResetParticles,
+  onTogglePreviewParticlesMotion,
   onChangeLogo,
   onChangeLanguage,
   onChangeCustomLanguage,
@@ -235,6 +253,18 @@ export const MediaPanel = memo(function MediaPanel({
         onRemoveBg={onRemoveBg}
         onChangeBackground={onChangeBackground}
         onDropError={onDropError}
+      />
+
+      {/* 2b. Midground Particle Effects */}
+      <ParticleControls
+        particles={particles}
+        hasBgImageVisible={isBackgroundImageVisible(background, Boolean(bgAsset))}
+        isPlaying={isPlaying}
+        previewMotionWhenPaused={previewParticlesMotion}
+        onTogglePreviewMotion={onTogglePreviewParticlesMotion}
+        onChangeParticles={onChangeParticles}
+        onSelectEffect={onSelectParticleEffect}
+        onResetEffectDefaults={onResetParticles}
       />
 
       {/* 3. Optional Logo */}

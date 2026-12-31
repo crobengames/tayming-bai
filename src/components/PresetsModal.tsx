@@ -136,6 +136,7 @@ export function PresetsModal({
     Boolean(applyOptions.applyTitleCard) ||
     Boolean(applyOptions.applyEndCard) ||
     applyOptions.applyVisualizer ||
+    applyOptions.applyParticles !== false ||
     applyOptions.applyLogo ||
     applyOptions.applyBackground;
 
@@ -146,6 +147,7 @@ export function PresetsModal({
     applyOptions.applyTitleCard !== false &&
     applyOptions.applyEndCard !== false &&
     applyOptions.applyVisualizer &&
+    applyOptions.applyParticles !== false &&
     applyOptions.applyLogo &&
     applyOptions.applyBackground &&
     applyOptions.applyBundledImages;
@@ -156,13 +158,14 @@ export function PresetsModal({
     Boolean(applyOptions.applyTitleCard),
     Boolean(applyOptions.applyEndCard),
     applyOptions.applyVisualizer,
+    applyOptions.applyParticles !== false,
     applyOptions.applyLogo,
     applyOptions.applyBackground,
   ].filter(Boolean).length;
 
   const applySummaryLabel = isDefaultApplyOptions
     ? "All Views • All Sections"
-    : `${applyOptions.scope === "current" ? `${activeRatio} Only` : "All Views"} • ${activeSectionsCount}/7 Sections${
+    : `${applyOptions.scope === "current" ? `${activeRatio} Only` : "All Views"} • ${activeSectionsCount}/8 Sections${
         !applyOptions.applyBundledImages ? " • Keep Images" : ""
       }`;
 
@@ -430,6 +433,7 @@ export function PresetsModal({
                     { key: "applyTitleCard", label: "Title Card" },
                     { key: "applyEndCard", label: "End Card" },
                     { key: "applyVisualizer", label: "Visualizer" },
+                    { key: "applyParticles", label: "Particles" },
                     { key: "applyLogo", label: "Logo" },
                     { key: "applyBackground", label: "Background" },
                   ] as const

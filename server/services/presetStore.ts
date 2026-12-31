@@ -286,6 +286,7 @@ export async function savePreset(
       partialSaved[ratio] = normalizeSavedView({
         customized: viewPayload.customized,
         background: viewPayload.background,
+        particles: viewPayload.particles,
         logo: viewPayload.logo,
         style: viewPayload.style,
         visualizer: viewPayload.visualizer,

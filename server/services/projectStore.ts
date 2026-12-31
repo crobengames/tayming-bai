@@ -98,6 +98,7 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
   const topLevelView = normalizeSavedView({
     customized: true,
     background: raw.background,
+    particles: raw.particles,
     logo: raw.logo,
     style: raw.style,
     visualizer: raw.visualizer,
@@ -150,6 +151,7 @@ function normalizeLoadedProject(raw: Partial<ProjectData>, fallbackId: string): 
     titleCardText: normalizeTitleCardText(raw.titleCardText),
     endCardText: normalizeTitleCardText(raw.endCardText),
     background: activeView.background,
+    particles: activeView.particles,
     logo: activeView.logo,
     style: activeView.style,
     visualizer: activeView.visualizer,
@@ -261,6 +263,7 @@ export async function saveProject(
     incomingViews[ratio] = rawView ?? {
       customized: ratio === activeRatio,
       background: payload.background,
+      particles: payload.particles,
       logo: payload.logo,
       style: payload.style,
       visualizer: payload.visualizer,
@@ -313,6 +316,7 @@ export async function saveProject(
       partialSaved[ratio] = normalizeSavedView({
         customized: viewPayload.customized,
         background: viewPayload.background,
+        particles: viewPayload.particles,
         logo: viewPayload.logo,
         style: viewPayload.style,
         visualizer: viewPayload.visualizer,
@@ -351,6 +355,7 @@ export async function saveProject(
     titleCardText: normalizeTitleCardText(payload.titleCardText),
     endCardText: normalizeTitleCardText(payload.endCardText),
     background: activeSavedView.background,
+    particles: activeSavedView.particles,
     logo: activeSavedView.logo,
     style: activeSavedView.style,
     visualizer: activeSavedView.visualizer,

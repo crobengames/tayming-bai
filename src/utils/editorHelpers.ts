@@ -1,6 +1,7 @@
 import {
   normalizeEndCardConfig,
   normalizeLayerOrder,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   stripMp4Extension,
   type AspectRatio,
@@ -12,6 +13,7 @@ import {
   type LyricCue,
   type LyricsStyleConfig,
   type OverlayLayerId,
+  type ParticlesConfig,
   type SaveProjectViewPayload,
   type TitleCardConfig,
   type TitleCardText,
@@ -69,6 +71,7 @@ export function buildViewsFromLoadedProject(
     };
 
     const rawBg = savedView ? savedView.background : project.background;
+    const rawParticles = savedView ? savedView.particles : project.particles;
     const rawLogo = savedView ? savedView.logo : project.logo;
     const rawStyle = savedView ? savedView.style : project.style;
     const rawVisualizer = savedView ? savedView.visualizer : project.visualizer;
@@ -86,6 +89,7 @@ export function buildViewsFromLoadedProject(
         ...rawBg,
         imageAssetId: assets.bgAsset?.id,
       },
+      particles: normalizeParticlesConfig(rawParticles),
       logo: {
         ...rawLogo,
         assetId: assets.logoAsset?.id,
@@ -111,6 +115,7 @@ export function serializeViewsForSave(
     out[ratio] = {
       customized: v.customized,
       background: v.background,
+      particles: v.particles,
       logo: v.logo,
       style: v.style,
       visualizer: v.visualizer,
@@ -138,6 +143,7 @@ export function buildProjectFingerprint(params: {
     {
       customized: boolean;
       background: BackgroundConfig;
+      particles: ParticlesConfig;
       logo: LogoConfig;
       style: AspectViewSnapshot["style"];
       visualizer: AspectViewSnapshot["visualizer"];
@@ -154,6 +160,7 @@ export function buildProjectFingerprint(params: {
     normalizedViews[ratio] = {
       customized: v.customized,
       background: v.background,
+      particles: v.particles,
       logo: v.logo,
       style: v.style,
       visualizer: v.visualizer,
@@ -210,6 +217,21 @@ export const BG_CONTINUOUS_KEYS: ReadonlySet<keyof BackgroundConfig> = new Set([
   "offsetX",
   "offsetY",
   "rotation",
+]);
+
+export const PARTICLES_CONTINUOUS_KEYS: ReadonlySet<keyof ParticlesConfig> = new Set([
+  "count",
+  "speed",
+  "size",
+  "sizeVariance",
+  "wind",
+  "turbulence",
+  "randomness",
+  "opacity",
+  "color",
+  "secondaryColor",
+  "audioReactivity",
+  "bgHeatWarpStrength",
 ]);
 
 export const LOGO_CONTINUOUS_KEYS: ReadonlySet<keyof LogoConfig> = new Set([

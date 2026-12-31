@@ -12,6 +12,7 @@ import {
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeVisualizerConfig,
 } from "../../src/shared/types.js";
@@ -74,6 +75,7 @@ export function cloneSavedView(view: SavedProjectView, customized: boolean): Sav
   return {
     customized,
     background: { ...view.background },
+    particles: normalizeParticlesConfig(view.particles),
     logo: { ...view.logo },
     style: {
       ...view.style,
@@ -115,6 +117,7 @@ export function normalizeSavedView(
   return {
     customized: Boolean(rawView?.customized),
     background: normalizedBg,
+    particles: normalizeParticlesConfig(rawView?.particles),
     logo: normalizedLogo,
     style: normalizeLyricsStyleConfig(rawView?.style),
     visualizer: normalizeVisualizerConfig(rawView?.visualizer),

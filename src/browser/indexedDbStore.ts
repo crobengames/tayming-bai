@@ -6,6 +6,7 @@ import {
   normalizeExportConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
@@ -239,6 +240,7 @@ function stripAssetIdsFromView(view: SaveProjectViewPayload): SavedProjectView {
   return {
     customized: Boolean(view.customized),
     background,
+    particles: normalizeParticlesConfig(view.particles),
     logo,
     style: normalizeLyricsStyleConfig(view.style),
     visualizer: normalizeVisualizerConfig(view.visualizer),
@@ -331,6 +333,7 @@ export async function browserSaveProject(
     const rawView = payload.views?.[ratio] ?? {
       customized: ratio === activeRatio,
       background: payload.background,
+      particles: payload.particles,
       logo: payload.logo,
       style: payload.style,
       visualizer: payload.visualizer,
@@ -368,6 +371,7 @@ export async function browserSaveProject(
     titleCardText: normalizeTitleCardText(payload.titleCardText),
     endCardText: normalizeTitleCardText(payload.endCardText),
     background: activeView.background,
+    particles: activeView.particles,
     logo: activeView.logo,
     style: activeView.style,
     visualizer: activeView.visualizer,
