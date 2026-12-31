@@ -4,6 +4,7 @@ import {
   DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
+  DEFAULT_PARTICLES_CONFIG,
   DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_VISUALIZER_CONFIG,
   stripMp4Extension,
@@ -14,6 +15,7 @@ import {
   type LyricsStyleConfig,
   type MediaAsset,
   type OverlayLayerId,
+  type ParticlesConfig,
   type TitleCardConfig,
   type VisualizerConfig,
 } from "./types.js";
@@ -38,6 +40,7 @@ export const ASPECT_RATIO_META: Record<
 export interface AspectViewBase {
   customized: boolean;
   background: BackgroundConfig;
+  particles: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
@@ -59,6 +62,7 @@ export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "c
   return {
     ...rest,
     background: { ...view.background },
+    particles: { ...view.particles },
     logo: { ...view.logo },
     style: {
       ...view.style,
@@ -84,6 +88,7 @@ export function createDefaultAspectViewBase(customized = false): AspectViewBase 
   return {
     customized,
     background: { ...DEFAULT_BACKGROUND_CONFIG },
+    particles: { ...DEFAULT_PARTICLES_CONFIG },
     logo: { ...DEFAULT_LOGO_CONFIG },
     style: {
       ...DEFAULT_LYRICS_STYLE,

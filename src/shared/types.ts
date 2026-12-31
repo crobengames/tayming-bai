@@ -1,5 +1,34 @@
 import { clampNumber, normalizeHexColor } from "./colorUtils.js";
 import { BUNDLED_FONT_DEFINITIONS } from "./fonts.js";
+import type { ParticlesConfig } from "./particleConfig.js";
+
+export {
+  DEFAULT_PARTICLES_CONFIG,
+  PARTICLE_COUNT_MAX,
+  PARTICLE_COUNT_MIN,
+  PARTICLE_EFFECT_OPTIONS,
+  PARTICLE_HEAT_WARP_MAX,
+  PARTICLE_HEAT_WARP_MIN,
+  PARTICLE_OPACITY_MAX,
+  PARTICLE_OPACITY_MIN,
+  PARTICLE_PRESET_DEFAULTS,
+  PARTICLE_PRESET_PALETTES,
+  PARTICLE_SEED_MAX,
+  PARTICLE_SEED_MIN,
+  PARTICLE_SIZE_MAX,
+  PARTICLE_SIZE_MIN,
+  PARTICLE_SPEED_MAX,
+  PARTICLE_SPEED_MIN,
+  PARTICLE_WIND_MAX,
+  PARTICLE_WIND_MIN,
+  applyParticleEffectDefaults,
+  generateRandomParticleSeed,
+  normalizeParticlesConfig,
+  type ParticleColorMode,
+  type ParticleEffectDefaults,
+  type ParticleEffectType,
+  type ParticlesConfig,
+} from "./particleConfig.js";
 
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
@@ -80,12 +109,19 @@ export const VISUALIZER_MIN_HEIGHT_PCT = 0.04;
 export const VISUALIZER_MAX_HEIGHT_PCT = 0.85;
 export type GradientDirection = "horizontal" | "vertical";
 export type ExportFadeMode = "audio" | "audio-video";
-export type OverlayLayerId = "logo" | "visualizer" | "lyrics" | "titleCard" | "endCard";
+export type OverlayLayerId =
+  | "particles"
+  | "logo"
+  | "visualizer"
+  | "lyrics"
+  | "titleCard"
+  | "endCard";
 export type TitleCardBehavior = "auto" | "manual" | "always";
 export type EndCardBehavior = "auto" | "manual";
 export type TitleCardTransition = "fade" | "slide-up" | "slide-down" | "zoom" | "none";
 
 export const DEFAULT_LAYER_ORDER: readonly OverlayLayerId[] = [
+  "particles",
   "visualizer",
   "lyrics",
   "titleCard",
@@ -97,6 +133,7 @@ export const OVERLAY_LAYER_META: Record<
   OverlayLayerId,
   { label: string; shortLabel: string }
 > = {
+  particles: { label: "Particles (Midground)", shortLabel: "Particles" },
   logo: { label: "Logo", shortLabel: "Logo" },
   visualizer: { label: "Audio Visualizer", shortLabel: "Visualizer" },
   lyrics: { label: "Lyrics", shortLabel: "Lyrics" },
@@ -383,6 +420,7 @@ export interface SavedMediaMeta {
 export interface SavedProjectView {
   customized: boolean;
   background: Omit<BackgroundConfig, "imageAssetId">;
+  particles?: ParticlesConfig;
   logo: Omit<LogoConfig, "assetId">;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
@@ -398,6 +436,7 @@ export interface SavedProjectView {
 export interface SaveProjectViewPayload {
   customized: boolean;
   background: BackgroundConfig;
+  particles?: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
@@ -423,6 +462,7 @@ export interface ProjectData {
   titleCardText?: TitleCardText;
   endCardText?: TitleCardText;
   background: Omit<BackgroundConfig, "imageAssetId">;
+  particles?: ParticlesConfig;
   logo: Omit<LogoConfig, "assetId">;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
@@ -458,6 +498,7 @@ export interface SaveProjectPayload {
   titleCardText?: TitleCardText;
   endCardText?: TitleCardText;
   background: BackgroundConfig;
+  particles?: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
   visualizer: VisualizerConfig;
@@ -528,6 +569,7 @@ export interface PresetSummary {
   hasLogoImage: boolean;
   lyricsEnabled: boolean;
   visualizerEnabled: boolean;
+  particlesEnabled?: boolean;
   titleCardEnabled?: boolean;
   endCardEnabled?: boolean;
 }
@@ -568,6 +610,7 @@ export interface PresetApplyOptions {
   applyTitleCard?: boolean;
   applyEndCard?: boolean;
   applyVisualizer: boolean;
+  applyParticles?: boolean;
   applyLogo: boolean;
   applyBackground: boolean;
   applyBundledImages: boolean;
@@ -1206,6 +1249,10 @@ export function normalizeLayerOrder(raw?: unknown): OverlayLayerId[] {
         out.push(item as OverlayLayerId);
       }
     }
+  }
+  // Midground "particles" defaults right above Background (index 0) when migrating legacy saved orders
+  if (!out.includes("particles")) {
+    out.unshift("particles");
   }
   for (const id of DEFAULT_LAYER_ORDER) {
     if (!out.includes(id)) {

@@ -2,6 +2,7 @@ import {
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
@@ -14,6 +15,7 @@ import {
   type LogoConfig,
   type LyricsStyleConfig,
   type OverlayLayerId,
+  type ParticlesConfig,
   type PresetApplyOptions,
   type PresetData,
   type PresetSummary,
@@ -45,6 +47,7 @@ export const DEFAULT_PRESET_APPLY_OPTIONS: PresetApplyOptions = {
   applyTitleCard: true,
   applyEndCard: true,
   applyVisualizer: true,
+  applyParticles: true,
   applyLogo: true,
   applyBackground: true,
   applyBundledImages: true,
@@ -77,6 +80,7 @@ export function buildPresetSummary(
     hasLogoImage,
     lyricsEnabled: activeView.style.enabled !== false,
     visualizerEnabled: Boolean(activeView.visualizer.enabled),
+    particlesEnabled: Boolean(activeView.particles?.enabled),
     titleCardEnabled: Boolean(activeView.titleCard?.enabled),
     endCardEnabled: Boolean(activeView.endCard?.enabled),
   };
@@ -90,6 +94,7 @@ function mergePresetViewIntoSnapshot(
 ): AspectViewSnapshot {
   let nextBgAsset = currentView.bgAsset;
   let nextBackground: BackgroundConfig = { ...currentView.background };
+  let nextParticles: ParticlesConfig = { ...currentView.particles };
   let nextLogoAsset = currentView.logoAsset;
   let nextLogo: LogoConfig = { ...currentView.logo };
   let nextStyle: LyricsStyleConfig = {
@@ -142,6 +147,10 @@ function mergePresetViewIntoSnapshot(
       ...normalized,
       gradientColors: [...normalized.gradientColors],
     };
+  }
+
+  if (options.applyParticles !== false) {
+    nextParticles = normalizeParticlesConfig(presetView.particles);
   }
 
   if (options.applyLogo) {
@@ -199,6 +208,7 @@ function mergePresetViewIntoSnapshot(
     Boolean(options.applyTitleCard) &&
     Boolean(options.applyEndCard) &&
     Boolean(options.applyVisualizer) &&
+    options.applyParticles !== false &&
     Boolean(options.applyLogo);
   if (isFullOverlayApply && presetView.layerOrder) {
     nextLayerOrder = normalizeLayerOrder(presetView.layerOrder);
@@ -209,6 +219,7 @@ function mergePresetViewIntoSnapshot(
     bgAsset: nextBgAsset,
     logoAsset: nextLogoAsset,
     background: nextBackground,
+    particles: nextParticles,
     logo: nextLogo,
     style: nextStyle,
     visualizer: nextVisualizer,
@@ -244,6 +255,7 @@ export function applyPresetToState(
     options.applyTitleCard !== false &&
     options.applyEndCard !== false &&
     options.applyVisualizer &&
+    options.applyParticles !== false &&
     options.applyLogo &&
     options.applyBackground;
 

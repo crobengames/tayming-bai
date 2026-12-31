@@ -5,6 +5,7 @@ import {
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
+  normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeVisualizerConfig,
   type AspectRatio,
@@ -13,6 +14,7 @@ import {
   type LogoConfig,
   type LyricsStyleConfig,
   type OverlayLayerId,
+  type ParticlesConfig,
   type PresetData,
   type SavedPresetView,
   type TitleCardConfig,
@@ -34,6 +36,7 @@ export function isBuiltInPresetId(id: string | null | undefined): boolean {
 function makeSavedView(params: {
   customized: boolean;
   background?: Partial<BackgroundConfig>;
+  particles?: Partial<ParticlesConfig>;
   logo?: Partial<LogoConfig>;
   style?: Partial<LyricsStyleConfig>;
   visualizer?: Partial<VisualizerConfig>;
@@ -52,6 +55,7 @@ function makeSavedView(params: {
   return {
     customized: params.customized,
     background,
+    particles: normalizeParticlesConfig(params.particles),
     logo,
     style: normalizeLyricsStyleConfig(params.style),
     visualizer: normalizeVisualizerConfig(params.visualizer),
