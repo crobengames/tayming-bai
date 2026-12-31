@@ -13,11 +13,19 @@ import {
 import {
   createParticleRenderScratch,
   getHeatWarpMapDimensions,
+  getParticleExportRenderSize,
   renderHeatWarpMapFrame,
   renderParticlesToRgba,
 } from "../../src/shared/particleRenderer.js";
 import type { VisualizerTrackData } from "../../src/shared/visualizerEngine.js";
 import { getFfmpegPath } from "./binaries.js";
+
+export interface RenderedParticlesOverlay {
+  fileName: string;
+  renderW: number;
+  renderH: number;
+  isScaled: boolean;
+}
 
 export interface RenderedHeatWarpMaps {
   xMapFileName: string;
@@ -121,9 +129,102 @@ function spawnRawPipeEncoder(params: {
 }
 
 /**
+ * Streams deterministic RGBA particle frames directly into an FFmpeg process's `pipe:0`
+ * in a single pass (zero intermediate .mov file on disk). Used whenever Visualizer is off.
+ */
+export function streamParticlesRgbaFrames(params: {
+  proc: ChildProcess;
+  particles: ParticlesConfig;
+  renderW: number;
+  renderH: number;
+  fps: number;
+  durationSec: number;
+  trimRange: ExportTrimRange;
+  fadeConfig: ResolvedExportFadeConfig;
+  visualizerTrack: VisualizerTrackData | null;
+  isCancelled: () => boolean;
+}): void {
+  const {
+    proc,
+    renderW,
+    renderH,
+    fps,
+    durationSec,
+    trimRange,
+    fadeConfig,
+    visualizerTrack,
+    isCancelled,
+  } = params;
+  const stdin = proc.stdin;
+  if (!stdin) return;
+
+  const normalized = normalizeParticlesConfig(params.particles);
+  const totalFrames = Math.max(1, Math.ceil(durationSec * fps) + 1);
+  const frameBytes = renderW * renderH * 4;
+  const buffers = [Buffer.allocUnsafe(frameBytes), Buffer.allocUnsafe(frameBytes)];
+  const scratch = createParticleRenderScratch();
+
+  let closed = false;
+  const markClosed = () => {
+    closed = true;
+  };
+  stdin.on("error", markClosed);
+  stdin.on("close", markClosed);
+
+  const waitForDrain = createDrainWaiter(stdin, () => closed);
+
+  void (async () => {
+    try {
+      for (let f = 0; f < totalFrames; f++) {
+        if (closed || isCancelled() || stdin.destroyed) break;
+
+        const sourceTimeSec = trimRange.startSec + f / fps;
+        let audioEnergy = 0;
+        if (visualizerTrack && normalized.audioReactivity > 0.001) {
+          const { audioGain } = computeFadeGainAtTime({
+            timeSec: sourceTimeSec,
+            trimRange,
+            fade: fadeConfig,
+          });
+          audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceTimeSec, audioGain);
+        }
+
+        const buf = buffers[f & 1];
+        renderParticlesToRgba(
+          buf,
+          renderW,
+          renderH,
+          normalized,
+          sourceTimeSec,
+          audioEnergy,
+          scratch
+        );
+
+        const ok = stdin.write(buf);
+        if (!ok) {
+          await waitForDrain();
+        } else if ((f & 7) === 7) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+    } catch {
+      // Ignore broken-pipe / cancellation errors
+    } finally {
+      if (!stdin.destroyed && !stdin.writableEnded) {
+        try {
+          stdin.end();
+        } catch {
+          // Ignore pipe end errors on closing pipe
+        }
+      }
+    }
+  })();
+}
+
+/**
  * Renders the deterministic midground particle layer into a lossless RLE RGBA movie
- * (`particles_overlay.mov`) inside `jobDir` so it composites cleanly at any `layerOrder`
- * position alongside Visualizer, ASS/Color-Emoji Lyrics, Cards, and Logo.
+ * (`particles_overlay.mov`) inside `jobDir` at optimal export resolution when Visualizer
+ * already occupies `pipe:0`.
  */
 export async function renderParticlesOverlayMovie(params: {
   jobDir: string;
@@ -139,7 +240,7 @@ export async function renderParticlesOverlayMovie(params: {
   isCancelled: () => boolean;
   onProcess?: (proc: ChildProcess) => void;
   onProgress?: (fraction: number) => void;
-}): Promise<string> {
+}): Promise<RenderedParticlesOverlay> {
   const {
     jobDir,
     fileName,
@@ -156,8 +257,13 @@ export async function renderParticlesOverlayMovie(params: {
   } = params;
 
   const normalized = normalizeParticlesConfig(params.particles);
+  const { renderW, renderH, isScaled } = getParticleExportRenderSize(
+    width,
+    height,
+    normalized.effect
+  );
   const totalFrames = Math.max(1, Math.ceil(durationSec * fps) + 1);
-  const frameBytes = width * height * 4;
+  const frameBytes = renderW * renderH * 4;
   // Double-buffer RGBA frames so stdin.write never aliases a mutated buffer while queued
   const buffers = [Buffer.allocUnsafe(frameBytes), Buffer.allocUnsafe(frameBytes)];
   const scratch = createParticleRenderScratch();
@@ -165,8 +271,8 @@ export async function renderParticlesOverlayMovie(params: {
   const { proc, done, isClosed, waitForDrain } = spawnRawPipeEncoder({
     jobDir,
     fileName,
-    width,
-    height,
+    width: renderW,
+    height: renderH,
     fps,
     inputPixFmt: "rgba",
     outputPixFmt: "argb",
@@ -201,8 +307,8 @@ export async function renderParticlesOverlayMovie(params: {
       const buf = buffers[f & 1];
       renderParticlesToRgba(
         buf,
-        width,
-        height,
+        renderW,
+        renderH,
         normalized,
         sourceTimeSec,
         audioEnergy,
@@ -243,7 +349,7 @@ export async function renderParticlesOverlayMovie(params: {
   }
 
   await done;
-  return fileName;
+  return { fileName, renderW, renderH, isScaled };
 }
 
 /**

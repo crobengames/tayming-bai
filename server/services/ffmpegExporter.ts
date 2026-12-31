@@ -54,6 +54,7 @@ import {
   getRadialRingBounds,
   renderVisualizerMask,
 } from "../../src/shared/visualizerRenderer.js";
+import { getParticleExportRenderSize } from "../../src/shared/particleRenderer.js";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
   computeMaxCharsPerLine,
@@ -88,7 +89,9 @@ import type { StoredAsset } from "./mediaStore.js";
 import {
   renderHeatWarpMapMovies,
   renderParticlesOverlayMovie,
+  streamParticlesRgbaFrames,
   type RenderedHeatWarpMaps,
+  type RenderedParticlesOverlay,
 } from "./particleOverlayService.js";
 import { getOrExtractVisualizerTrack } from "./visualizerService.js";
 
@@ -468,6 +471,23 @@ class InputRegistry {
     );
     return idx;
   }
+
+  addRawRgbaPipe(width: number, height: number, fps: number): number {
+    const idx = this.nextIndex++;
+    this.args.push(
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgba",
+      "-s",
+      `${width}x${height}`,
+      "-r",
+      String(fps),
+      "-i",
+      "pipe:0"
+    );
+    return idx;
+  }
 }
 
 function appendLogoOverlayOnStream(params: {
@@ -713,6 +733,8 @@ export function buildFfmpegArgs(params: {
   backgroundImageHeight?: number;
   vignetteMaskFileName?: string;
   particlesOverlayFileName?: string;
+  particlesOverlay?: RenderedParticlesOverlay;
+  particlesPipe?: { renderW: number; renderH: number };
   heatWarpMaps?: RenderedHeatWarpMaps;
   logoImagePath?: string;
   visualizerGradientFileName?: string;
@@ -746,6 +768,8 @@ export function buildFfmpegArgs(params: {
     backgroundImageHeight,
     vignetteMaskFileName,
     particlesOverlayFileName,
+    particlesOverlay,
+    particlesPipe,
     heatWarpMaps,
     logoImagePath,
     visualizerGradientFileName,
@@ -804,11 +828,17 @@ export function buildFfmpegArgs(params: {
     normalizedBg.overlayOpacity > 0 &&
     Boolean(vignetteMaskFileName);
   const hasLogo = logo.enabled && Boolean(logoImagePath);
-  const hasParticles = Boolean(particlesOverlayFileName);
+  const resolvedParticlesFile = particlesOverlay?.fileName ?? particlesOverlayFileName;
+  const hasVisualizer = Boolean(visualizer?.enabled);
+  const useParticlesPipe = Boolean(particlesPipe && !hasVisualizer && !resolvedParticlesFile);
+  const hasParticles = Boolean(resolvedParticlesFile || useParticlesPipe);
+  const particlesRenderW =
+    particlesPipe?.renderW ?? particlesOverlay?.renderW ?? width;
+  const particlesRenderH =
+    particlesPipe?.renderH ?? particlesOverlay?.renderH ?? height;
   const useHeatWarp = Boolean(
     hasBgImage && heatWarpMaps?.xMapFileName && heatWarpMaps?.yMapFileName
   );
-  const hasVisualizer = Boolean(visualizer?.enabled);
   const useVizGradient =
     hasVisualizer &&
     visualizer?.colorMode === "gradient" &&
@@ -832,7 +862,9 @@ export function buildFfmpegArgs(params: {
   const vignetteMaskInputIdx = inputs.addIf(useVignetteMask, vignetteMaskFileName);
   const heatXMapInputIdx = inputs.addLoopingIf(useHeatWarp, heatWarpMaps?.xMapFileName);
   const heatYMapInputIdx = inputs.addLoopingIf(useHeatWarp, heatWarpMaps?.yMapFileName);
-  const particlesInputIdx = inputs.addIf(hasParticles, particlesOverlayFileName);
+  const particlesInputIdx = useParticlesPipe
+    ? inputs.addRawRgbaPipe(particlesRenderW, particlesRenderH, fps)
+    : inputs.addIf(hasParticles, resolvedParticlesFile);
   const logoInputIdx = inputs.addIf(hasLogo, logoImagePath);
   let vizMaskInputIdx = -1;
   if (hasVisualizer && visualizer) {
@@ -910,9 +942,17 @@ export function buildFfmpegArgs(params: {
   for (const layerId of activeOrderedLayers) {
     if (layerId === "particles" && hasParticles && particlesInputIdx >= 0) {
       const outLabel = lastActiveLayer === "particles" ? "vout" : "withparticles";
-      filters.push(
-        `[${currentLabel}][${particlesInputIdx}:v]overlay=0:0:eof_action=pass,format=yuv420p[${outLabel}]`
-      );
+      const eofOpt = useParticlesPipe ? "shortest=1" : "eof_action=pass";
+      if (particlesRenderW !== width || particlesRenderH !== height) {
+        filters.push(
+          `[${particlesInputIdx}:v]scale=${width}:${height}:flags=bilinear[particlesfull]`,
+          `[${currentLabel}][particlesfull]overlay=0:0:${eofOpt},format=yuv420p[${outLabel}]`
+        );
+      } else {
+        filters.push(
+          `[${currentLabel}][${particlesInputIdx}:v]overlay=0:0:${eofOpt},format=yuv420p[${outLabel}]`
+        );
+      }
       currentLabel = outLabel;
     } else if (layerId === "logo" && hasLogo) {
       currentLabel = appendLogoOverlayOnStream({
@@ -1636,11 +1676,21 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     },
   });
 
+  const streamParticlesDirect = hasParticles && !hasVisualizer;
+  const particleExportSize = getParticleExportRenderSize(
+    width,
+    height,
+    normalizedParticles.effect
+  );
+
   const job: ExportJob = {
     id,
     status: "running",
     progress: 0,
-    message: hasParticles ? "Rendering midground particles..." : "Starting FFmpeg render...",
+    message:
+      hasParticles && !streamParticlesDirect
+        ? "Rendering midground particles..."
+        : "Starting FFmpeg render...",
     outputPath,
     downloadName: params.destinationPath
       ? path.basename(params.destinationPath)
@@ -1651,12 +1701,12 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   jobs.set(id, job);
 
   const launchMainFfmpeg = (
-    particlesOverlayFileName?: string,
+    particlesOverlay?: RenderedParticlesOverlay,
     heatWarpMaps?: RenderedHeatWarpMaps
   ) => {
     if (job.status !== "running") return;
 
-    const progressBase = hasParticles ? 35 : 0;
+    const progressBase = particlesOverlay ? 35 : 0;
     const progressSpan = 100 - progressBase;
 
     const { args } = buildFfmpegArgs({
@@ -1665,7 +1715,10 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       backgroundImageWidth: params.backgroundImage?.width,
       backgroundImageHeight: params.backgroundImage?.height,
       vignetteMaskFileName,
-      particlesOverlayFileName,
+      particlesOverlay,
+      particlesPipe: streamParticlesDirect
+        ? { renderW: particleExportSize.renderW, renderH: particleExportSize.renderH }
+        : undefined,
       heatWarpMaps,
       logoImagePath: params.logoImage?.filePath,
       visualizerGradientFileName,
@@ -1693,7 +1746,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     });
 
     const ffmpegBin = getFfmpegPath();
-    const proc = hasVisualizer
+    const usesStdinPipe = hasVisualizer || streamParticlesDirect;
+    const proc = usesStdinPipe
       ? spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "pipe", "pipe"] })
       : spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["ignore", "pipe", "pipe"] });
     job.process = proc;
@@ -1710,6 +1764,19 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         safeDuration,
         trimRange,
         fadeConfig,
+      });
+    } else if (streamParticlesDirect) {
+      streamParticlesRgbaFrames({
+        proc,
+        particles: normalizedParticles,
+        renderW: particleExportSize.renderW,
+        renderH: particleExportSize.renderH,
+        fps,
+        durationSec: safeDuration,
+        trimRange,
+        fadeConfig,
+        visualizerTrack: vizTrack,
+        isCancelled: () => job.status !== "running",
       });
     }
 
@@ -1830,7 +1897,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     });
   };
 
-  if (hasParticles) {
+  if (hasParticles && !streamParticlesDirect) {
     void (async () => {
       try {
         const heatWarpPromise = needsHeatWarp
@@ -1875,7 +1942,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           },
         });
 
-        const [particlesFile, heatWarpMaps] = await Promise.all([
+        const [particlesOverlay, heatWarpMaps] = await Promise.all([
           particlesOverlayPromise,
           heatWarpPromise,
         ]);
@@ -1898,7 +1965,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           progress: 35,
           message: job.message,
         });
-        launchMainFfmpeg(particlesFile, heatWarpMaps);
+        launchMainFfmpeg(particlesOverlay, heatWarpMaps);
       } catch (err) {
         job.process = undefined;
         await cleanupJobDirAsync(jobDir);
@@ -1912,6 +1979,56 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           job.status = "error";
           job.error = (err as Error).message || "Failed to render midground particle layer.";
           job.message = "Particle render failed.";
+          job.emitter.emit("progress", {
+            status: "error",
+            progress: job.progress,
+            message: job.message,
+            error: job.error,
+          });
+        }
+        scheduleJobEviction(job);
+      }
+    })();
+  } else if (streamParticlesDirect && needsHeatWarp) {
+    void (async () => {
+      try {
+        const heatWarpMaps = await renderHeatWarpMapMovies({
+          jobDir,
+          xMapFileName: "heat_xmap.mov",
+          yMapFileName: "heat_ymap.mov",
+          videoWidth: width,
+          videoHeight: height,
+          fps,
+          seed: normalizedParticles.seed,
+          strength: normalizedParticles.bgHeatWarpStrength,
+          isCancelled: () => job.status !== "running",
+        });
+
+        if (job.status !== "running") {
+          await cleanupJobDirAsync(jobDir);
+          job.emitter.emit("progress", {
+            status: "cancelled",
+            progress: job.progress,
+            message: "Export cancelled.",
+          });
+          scheduleJobEviction(job);
+          return;
+        }
+
+        launchMainFfmpeg(undefined, heatWarpMaps);
+      } catch (err) {
+        job.process = undefined;
+        await cleanupJobDirAsync(jobDir);
+        if (job.status === "cancelled") {
+          job.emitter.emit("progress", {
+            status: "cancelled",
+            progress: job.progress,
+            message: "Export cancelled.",
+          });
+        } else {
+          job.status = "error";
+          job.error = (err as Error).message || "Failed to generate heat warp maps.";
+          job.message = "Heat warp prep failed.";
           job.emitter.emit("progress", {
             status: "error",
             progress: job.progress,

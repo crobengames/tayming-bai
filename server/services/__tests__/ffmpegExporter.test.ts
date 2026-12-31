@@ -1003,5 +1003,26 @@ describe("generateGradientPpmBuffer", () => {
     expect(reordered.filterComplex).toContain(
       "[withlyrics][1:v]overlay=0:0:eof_action=pass,format=yuv420p[vout]"
     );
+
+    // Single-pass direct RGBA pipe streaming at half-res with bilinear upscale when visualizer is off
+    const piped = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      particlesPipe: { renderW: 960, renderH: 540 },
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 20,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    expect(piped.args).toContain("rgba");
+    expect(piped.args).toContain("960x540");
+    expect(piped.args).toContain("pipe:0");
+    expect(piped.filterComplex).toContain("[1:v]scale=1920:1080:flags=bilinear[particlesfull]");
+    expect(piped.filterComplex).toContain(
+      "[bg][particlesfull]overlay=0:0:shortest=1,format=yuv420p[withparticles]"
+    );
   });
 });

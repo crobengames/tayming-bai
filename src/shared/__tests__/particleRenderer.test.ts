@@ -7,6 +7,7 @@ import {
 import {
   createParticleRenderScratch,
   getHeatWarpMapDimensions,
+  getParticleExportRenderSize,
   renderHeatWarpMapFrame,
   renderParticlesToRgba,
 } from "../particleRenderer";
@@ -131,5 +132,28 @@ describe("particleRenderer", () => {
     const maxX = Math.max(...xMap);
     expect(minX).toBeLessThan(128);
     expect(maxX).toBeGreaterThan(128);
+  });
+
+  it("uses 0.5x export render scale for soft glowing presets and full resolution for crisp presets", () => {
+    expect(getParticleExportRenderSize(1920, 1080, "fireflies")).toEqual({
+      renderW: 960,
+      renderH: 540,
+      isScaled: true,
+    });
+    expect(getParticleExportRenderSize(1280, 720, "super-heat")).toEqual({
+      renderW: 640,
+      renderH: 360,
+      isScaled: true,
+    });
+    expect(getParticleExportRenderSize(1920, 1080, "bubbles")).toEqual({
+      renderW: 1920,
+      renderH: 1080,
+      isScaled: false,
+    });
+    expect(getParticleExportRenderSize(1920, 1080, "rain")).toEqual({
+      renderW: 1920,
+      renderH: 1080,
+      isScaled: false,
+    });
   });
 });

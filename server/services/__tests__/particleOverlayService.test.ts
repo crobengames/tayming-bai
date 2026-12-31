@@ -127,6 +127,63 @@ describe("particleOverlayService & FFmpeg particle export integration", () => {
 
       expect(existsSync(outMp4)).toBe(true);
       expect(statSync(outMp4).size).toBeGreaterThan(2000);
+
+      // Also verify dual-active mode (Visualizer + Bubbles midground particles together)
+      const dualMp4 = path.join(tmpDir, "result-dual.mp4");
+      const bubblesParticles = {
+        ...applyParticleEffectDefaults(
+          { ...DEFAULT_PARTICLES_CONFIG, enabled: true, seed: 888 },
+          "bubbles"
+        ),
+        count: 30,
+      };
+      const dualJob = await startExportJob({
+        audio: {
+          id: "aud-test-dual",
+          filePath: audioPath,
+          originalName: "tone.wav",
+          mimeType: "audio/wav",
+          sizeBytes: statSync(audioPath).size,
+          kind: "audio",
+          durationSec: 0.8,
+        },
+        background: DEFAULT_BACKGROUND_CONFIG,
+        particles: bubblesParticles,
+        logo: DEFAULT_LOGO_CONFIG,
+        style: { ...DEFAULT_LYRICS_STYLE, enabled: false },
+        visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: true },
+        exportConfig: {
+          ...DEFAULT_EXPORT_CONFIG,
+          resolution: "720p",
+          aspectRatio: "16:9",
+          outputName: "particles-dual-test",
+        },
+        cues: [],
+        destinationPath: dualMp4,
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        if (dualJob.status === "done") {
+          resolve();
+          return;
+        }
+        if (dualJob.status === "error") {
+          reject(new Error(dualJob.error || dualJob.message));
+          return;
+        }
+        dualJob.emitter.on(
+          "progress",
+          (ev: { status: string; error?: string; message?: string }) => {
+            if (ev.status === "done") resolve();
+            else if (ev.status === "error" || ev.status === "cancelled") {
+              reject(new Error(ev.error || ev.message || ev.status));
+            }
+          }
+        );
+      });
+
+      expect(existsSync(dualMp4)).toBe(true);
+      expect(statSync(dualMp4).size).toBeGreaterThan(2000);
     } finally {
       await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
