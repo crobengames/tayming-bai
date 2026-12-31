@@ -106,6 +106,8 @@ export const OVERLAY_LAYER_META: Record<
 export const DEFAULT_FADE_DURATION_SEC = 1.5;
 export const MIN_FADE_DURATION_SEC = 0.1;
 export const MAX_FADE_DURATION_SEC = 15;
+export const MIN_KARAOKE_LEAD_IN_MS = -1000;
+export const MAX_KARAOKE_LEAD_IN_MS = 1000;
 
 export const MAX_GRADIENT_COLORS = 8;
 
@@ -261,7 +263,7 @@ export interface LyricsStyleConfig {
   karaokeHighlightColorMode: "solid" | "gradient";
   karaokeHighlightGradientColors: string[];
   karaokeHighlightGradientDirection: GradientDirection;
-  karaokeLeadInMs: number; // 0..300ms anticipation offset (0 = disabled/exact beat)
+  karaokeLeadInMs: number; // -1000..1000ms (+ = earlier anticipation, - = delayed later; 0 = exact beat)
   karaokeCountdownEnabled: boolean;
   karaokeCountdownColor: string;
 }
@@ -900,8 +902,8 @@ export function normalizeLyricsStyleConfig(
     karaokeLeadInMs: Math.round(
       clampNumber(
         src.karaokeLeadInMs ?? DEFAULT_LYRICS_STYLE.karaokeLeadInMs,
-        0,
-        300,
+        MIN_KARAOKE_LEAD_IN_MS,
+        MAX_KARAOKE_LEAD_IN_MS,
         DEFAULT_LYRICS_STYLE.karaokeLeadInMs
       )
     ),

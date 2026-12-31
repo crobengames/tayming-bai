@@ -1,8 +1,10 @@
-import type {
-  KaraokeEffectMode,
-  KaraokeTimingUnit,
-  LyricCue,
-  LyricWordTiming,
+import {
+  MAX_KARAOKE_LEAD_IN_MS,
+  MIN_KARAOKE_LEAD_IN_MS,
+  type KaraokeEffectMode,
+  type KaraokeTimingUnit,
+  type LyricCue,
+  type LyricWordTiming,
 } from "./types.js";
 import { round3 } from "./colorUtils.js";
 import { ACTIVE_LINE_HEIGHT_MULT, computeBlockHeightUnits } from "./lyricLayout.js";
@@ -112,9 +114,32 @@ function normalizeTokenComparison(text: string): string {
 }
 
 /**
- * Checks whether a cue's optional custom `words` array matches the words in `cue.text`.
- * If the user edited `cue.text` manually so words diverge, returns false so the karaoke engine
- * falls back cleanly to auto-estimated timings instead of rendering mismatched text.
+ * Strips punctuation and normalizes quotes/dashes for tolerant alignment comparison
+ * so Gemini word timestamps are still honored when punctuation (`,`, `.`, `!`, `?`, quotes)
+ * is omitted or formatted differently inside `cue.words`.
+ */
+function normalizeAlnumForComparison(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/['’`´]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .toLowerCase();
+}
+
+function tokensMatchTolerantly(a: string, b: string): boolean {
+  const alnumA = normalizeAlnumForComparison(a);
+  const alnumB = normalizeAlnumForComparison(b);
+  if (alnumA.length > 0 || alnumB.length > 0) {
+    return alnumA === alnumB;
+  }
+  return normalizeTokenComparison(a) === normalizeTokenComparison(b);
+}
+
+/**
+ * Checks whether a cue's optional custom `words` array matches the words in `cue.text`
+ * (tolerating punctuation differences such as commas/periods omitted by AI aligners).
+ * If the user edited `cue.text` manually so actual words diverge, returns false so the karaoke
+ * engine falls back cleanly to auto-estimated timings instead of rendering mismatched text.
  */
 export function areCueWordsAligned(text: string, words?: LyricWordTiming[]): boolean {
   if (!Array.isArray(words) || words.length === 0) return false;
@@ -124,15 +149,19 @@ export function areCueWordsAligned(text: string, words?: LyricWordTiming[]): boo
     .filter(Boolean);
   if (textWords.length === 0) return false;
 
-  // Case 1: 1-to-1 word match
+  // Case 1: 1-to-1 word match (punctuation-tolerant)
   if (words.length === textWords.length) {
-    const exactMatch = words.every(
-      (w, idx) => normalizeTokenComparison(w.text) === normalizeTokenComparison(textWords[idx])
-    );
-    if (exactMatch) return true;
+    const exactOrTolerant = words.every((w, idx) => tokensMatchTolerantly(w.text, textWords[idx]));
+    if (exactOrTolerant) return true;
   }
 
-  // Case 2: Custom syllable-level tokens (joining without spaces matches normalized text without spaces)
+  // Case 2: Custom syllable-level or split-hyphen tokens (joining alphanumerics matches text)
+  const joinedWordsAlnum = normalizeAlnumForComparison(words.map((w) => w.text).join(""));
+  const joinedTextAlnum = normalizeAlnumForComparison(text);
+  if (joinedWordsAlnum.length > 0 && joinedWordsAlnum === joinedTextAlnum) {
+    return true;
+  }
+
   const joinedWords = normalizeTokenComparison(words.map((w) => w.text).join("")).replace(/\s+/g, "");
   const joinedText = normalizeTokenComparison(text).replace(/\s+/g, "");
   return joinedWords.length > 0 && joinedWords === joinedText;
@@ -210,8 +239,8 @@ export function subdivideWordToSyllables(word: LyricWordTiming): LyricWordTiming
 
 /**
  * Resolves timed tokens for a cue (respecting custom `cue.words` when aligned,
- * or estimating cleanly from `[cue.startSec, cue.endSec]`), then expands into
- * per-word or per-syllable timed units.
+ * re-attaching original cue punctuation on 1-to-1 word matches, or estimating cleanly
+ * from `[cue.startSec, cue.endSec]`), then expands into per-word or per-syllable timed units.
  */
 export function resolveCueKaraokeUnits(
   cue: LyricCue,
@@ -224,17 +253,23 @@ export function resolveCueKaraokeUnits(
       .trim()
       .split(/\s+/)
       .filter(Boolean);
+    const isOneToOneWordMatch =
+      cue.words.length === textWords.length &&
+      cue.words.every((w, idx) => tokensMatchTolerantly(w.text, textWords[idx]));
     const isAlreadySyllableSplit = cue.words.length > textWords.length;
 
+    // Re-attach exact display text (including punctuation & capitalization) on 1-to-1 word matches
+    const normalizedCustom = cue.words.map((w, idx) => ({
+      text: isOneToOneWordMatch ? textWords[idx] : w.text,
+      startSec: round3(Math.max(0, w.startSec)),
+      endSec: round3(Math.max(w.startSec + 0.02, w.endSec)),
+    }));
+
     if (unit === "word" || isAlreadySyllableSplit) {
-      return cue.words.map((w) => ({
-        text: w.text,
-        startSec: round3(Math.max(0, w.startSec)),
-        endSec: round3(Math.max(w.startSec + 0.02, w.endSec)),
-      }));
+      return normalizedCustom;
     }
 
-    return cue.words.flatMap((w) => subdivideWordToSyllables(w));
+    return normalizedCustom.flatMap((w) => subdivideWordToSyllables(w));
   }
 
   const estimatedWords = estimateWordTimings(cue.text, cue.startSec, cue.endSec);
@@ -246,7 +281,8 @@ export function resolveCueKaraokeUnits(
 
 /**
  * Maps a cue's karaoke units onto pre-wrapped display lines (`wrapLyricText`) while preserving
- * exact characters, spaces, and line breaks, and applying the optional `leadInMs` anticipation shift.
+ * exact characters, spaces, and line breaks, and applying the signed `leadInMs` timing shift
+ * (`+` = earlier anticipation, `-` = delayed later).
  */
 export function buildKaraokeLinesForCue(params: {
   cue: LyricCue;
@@ -257,16 +293,22 @@ export function buildKaraokeLinesForCue(params: {
   const { cue, wrappedLines, unit } = params;
   if (wrappedLines.length === 0) return [];
 
-  const leadInSec = Math.max(0, Math.min(300, params.leadInMs ?? 0)) / 1000;
+  const leadInSec =
+    Math.max(MIN_KARAOKE_LEAD_IN_MS, Math.min(MAX_KARAOKE_LEAD_IN_MS, params.leadInMs ?? 0)) /
+    1000;
   const rawUnits = resolveCueKaraokeUnits(cue, unit);
 
   // Build flat stream of character-aligned karaoke tokens by walking each wrapped line
   // and matching consecutive timed units onto the non-whitespace runs of that line.
-  const units = rawUnits.map((u) => ({
-    text: u.text,
-    startSec: round3(Math.max(0, u.startSec - leadInSec)),
-    endSec: round3(Math.max(0.02, u.endSec - leadInSec)),
-  }));
+  const units = rawUnits.map((u) => {
+    const startSec = round3(Math.max(0, u.startSec - leadInSec));
+    const endSec = round3(Math.max(startSec + 0.02, u.endSec - leadInSec));
+    return {
+      text: u.text,
+      startSec,
+      endSec,
+    };
+  });
 
   let unitIdx = 0;
   let unitCharOffset = 0;
@@ -305,12 +347,13 @@ export function buildKaraokeLinesForCue(params: {
       }
 
       if (unitIdx >= units.length) {
-        // Defensive tail fallback if line has extra characters
+        // Defensive tail fallback if line has extra trailing punctuation/characters
         const rest = lineText.slice(pos);
-        const tEnd = round3(Math.max(0, cue.endSec - leadInSec));
+        const prev = tokens[tokens.length - 1];
+        const tEnd = prev ? prev.endSec : round3(Math.max(0, cue.endSec - leadInSec));
         tokens.push({
           text: rest,
-          startSec: Math.max(0, round3(tEnd - 0.05)),
+          startSec: Math.max(0, round3(tEnd - 0.02)),
           endSec: tEnd,
           isWhitespace: false,
         });
@@ -319,6 +362,28 @@ export function buildKaraokeLinesForCue(params: {
 
       const currUnit = units[unitIdx];
       const remainingUnitText = currUnit.text.slice(unitCharOffset);
+
+      // If cue text contains punctuation (e.g. hyphen or comma) omitted in sub-word custom units,
+      // absorb it onto adjacent timing without shifting subsequent character alignment.
+      const lineCh = lineText[pos];
+      const unitCh = remainingUnitText[0];
+      if (
+        unitCh &&
+        lineCh.toLowerCase() !== unitCh.toLowerCase() &&
+        !/[\p{L}\p{N}]/u.test(lineCh) &&
+        /[\p{L}\p{N}]/u.test(unitCh)
+      ) {
+        const prev = tokens[tokens.length - 1];
+        const punctTime = prev ? prev.endSec : currUnit.startSec;
+        tokens.push({
+          text: lineCh,
+          startSec: punctTime,
+          endSec: punctTime,
+          isWhitespace: false,
+        });
+        pos += 1;
+        continue;
+      }
 
       // Find end of current non-whitespace word in lineText
       let wordEnd = pos;
@@ -339,7 +404,9 @@ export function buildKaraokeLinesForCue(params: {
       tokens.push({
         text: chunk,
         startSec: round3(currUnit.startSec + uDur * fracStart),
-        endSec: round3(Math.max(currUnit.startSec + uDur * fracStart + 0.01, currUnit.startSec + uDur * fracEnd)),
+        endSec: round3(
+          Math.max(currUnit.startSec + uDur * fracStart + 0.01, currUnit.startSec + uDur * fracEnd)
+        ),
         isWhitespace: false,
       });
 
@@ -636,7 +703,9 @@ export function buildKaraokeCountdowns(
   if (wrappedCues.length === 0) return [];
 
   const mode = options?.displayMode ?? "three-line";
-  const leadInSec = Math.max(0, Math.min(300, options?.leadInMs ?? 0)) / 1000;
+  const leadInSec =
+    Math.max(MIN_KARAOKE_LEAD_IN_MS, Math.min(MAX_KARAOKE_LEAD_IN_MS, options?.leadInMs ?? 0)) /
+    1000;
   const windows: KaraokeCountdownWindow[] = [];
 
   for (let i = 0; i < wrappedCues.length; i++) {

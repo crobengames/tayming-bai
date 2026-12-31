@@ -157,6 +157,69 @@ describe("karaoke timing & evaluation", () => {
     // At 9.95s (50ms BEFORE nominal cue start 10.0s), anticipation has already started coloring!
     const anticipation = evaluateKaraokeCueAtTime(lines, 9.95, "wipe");
     expect(anticipation[0].tokens[0].progress).toBeCloseTo(0.05, 2);
+
+    // Negative leadInMs (-400 = +400ms later delay) delays the sweep cleanly when running too ahead
+    const delayedLines = buildKaraokeLinesForCue({
+      cue,
+      wrappedLines: ["Hello world"],
+      unit: "word",
+      leadInMs: -400, // shifts 0.4s later -> Hello is [10.4, 11.4], world is [11.4, 12.4]
+    });
+    expect(evaluateKaraokeCueAtTime(delayedLines, 10.2, "wipe")[0].tokens[0].progress).toBe(0);
+    expect(evaluateKaraokeCueAtTime(delayedLines, 10.9, "wipe")[0].tokens[0].progress).toBeCloseTo(
+      0.5,
+      2
+    );
+  });
+
+  it("honors Gemini word timestamps even when punctuation is omitted or hyphenated words are split", () => {
+    const punctuatedCue: LyricCue = {
+      id: "p1",
+      startSec: 1.0,
+      endSec: 4.0,
+      text: '"Salamat," pag-ibig ko!',
+      words: [
+        { text: "Salamat", startSec: 1.0, endSec: 2.0 },
+        { text: "pag-ibig", startSec: 2.1, endSec: 3.2 },
+        { text: "ko", startSec: 3.3, endSec: 4.0 },
+      ],
+    };
+    expect(areCueWordsAligned(punctuatedCue.text, punctuatedCue.words)).toBe(true);
+
+    const lines = buildKaraokeLinesForCue({
+      cue: punctuatedCue,
+      wrappedLines: ['"Salamat," pag-ibig ko!'],
+      unit: "word",
+    });
+    // Exact original punctuation preserved, exact Gemini timings honored
+    expect(lines[0].tokens.map((t) => t.text).join("")).toBe('"Salamat," pag-ibig ko!');
+    const nonWs = lines[0].tokens.filter((t) => !t.isWhitespace);
+    expect(nonWs[0]).toMatchObject({ text: '"Salamat,"', startSec: 1.0, endSec: 2.0 });
+    expect(nonWs[1]).toMatchObject({ text: "pag-ibig", startSec: 2.1, endSec: 3.2 });
+    expect(nonWs[2]).toMatchObject({ text: "ko!", startSec: 3.3, endSec: 4.0 });
+
+    // Split hyphenated token from Gemini (2 words for 1 hyphenated word)
+    const splitHyphenCue: LyricCue = {
+      id: "p2",
+      startSec: 1.0,
+      endSec: 3.0,
+      text: "pag-ibig!",
+      words: [
+        { text: "pag", startSec: 1.0, endSec: 1.6 },
+        { text: "ibig", startSec: 1.7, endSec: 2.9 },
+      ],
+    };
+    expect(areCueWordsAligned(splitHyphenCue.text, splitHyphenCue.words)).toBe(true);
+    const splitLines = buildKaraokeLinesForCue({
+      cue: splitHyphenCue,
+      wrappedLines: ["pag-ibig!"],
+      unit: "word",
+    });
+    expect(splitLines[0].tokens.map((t) => t.text).join("")).toBe("pag-ibig!");
+    expect(splitLines[0].tokens.find((t) => t.text === "ibig")).toMatchObject({
+      startSec: 1.7,
+      endSec: 2.9,
+    });
   });
 });
 

@@ -2,6 +2,8 @@ import { memo } from "react";
 import { Mic2 } from "lucide-react";
 import {
   DEFAULT_LYRICS_STYLE,
+  MAX_KARAOKE_LEAD_IN_MS,
+  MIN_KARAOKE_LEAD_IN_MS,
   type KaraokeEffectMode,
   type KaraokeTimingUnit,
   type LyricsStyleConfig,
@@ -27,7 +29,17 @@ export const KaraokeControls = memo(function KaraokeControls({
   const highlightGrad =
     style.karaokeHighlightGradientColors || DEFAULT_LYRICS_STYLE.karaokeHighlightGradientColors;
   const highlightGradDir = style.karaokeHighlightGradientDirection || "horizontal";
+  // Internal `karaokeLeadInMs` uses + = earlier anticipation, - = delayed later.
+  // In the UI we present `displayOffsetMs = -karaokeLeadInMs` so `-` = earlier and `+` = later,
+  // matching the transport bar's global Lyric Offset sign convention.
   const leadInMs = style.karaokeLeadInMs ?? 0;
+  const displayOffsetMs = -leadInMs;
+  const setDisplayOffsetMs = (nextOffsetMs: number) => {
+    const clampedLeadIn = Math.round(
+      Math.max(MIN_KARAOKE_LEAD_IN_MS, Math.min(MAX_KARAOKE_LEAD_IN_MS, -nextOffsetMs))
+    );
+    onChangeStyle({ karaokeLeadInMs: clampedLeadIn });
+  };
   const countdownEnabled = Boolean(style.karaokeCountdownEnabled);
   const countdownColor = style.karaokeCountdownColor || DEFAULT_LYRICS_STYLE.karaokeCountdownColor;
 
@@ -165,23 +177,54 @@ export const KaraokeControls = memo(function KaraokeControls({
             </div>
           </div>
 
-          {/* Anticipation / Lead-in Offset (0ms = disabled) */}
-          <div className="space-y-1 border-t border-[#3b3b3b] pt-2">
+          {/* Bidirectional Karaoke Timing Offset (-1000ms Earlier .. +1000ms Later) */}
+          <div className="space-y-1.5 border-t border-[#3b3b3b] pt-2">
             <SliderInput
-              label="Anticipation Lead-in"
-              value={leadInMs}
-              min={0}
-              max={300}
+              label="Karaoke Timing Offset"
+              value={displayOffsetMs}
+              min={-MAX_KARAOKE_LEAD_IN_MS}
+              max={-MIN_KARAOKE_LEAD_IN_MS}
               step={10}
               nudgeStep={10}
               suffix="ms"
-              inputWidthClass="w-13"
-              onChange={(ms) => onChangeStyle({ karaokeLeadInMs: Math.round(ms) })}
+              inputWidthClass="w-14"
+              onChange={(ms) => setDisplayOffsetMs(ms)}
             />
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setDisplayOffsetMs(displayOffsetMs - 50)}
+                  className="rounded border border-[#434343] bg-[#1c1c1c] px-1.5 py-0.5 text-[10px] text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  title="Shift karaoke sweep 50ms earlier (if color feels delayed)"
+                >
+                  -50ms Earlier
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisplayOffsetMs(displayOffsetMs + 50)}
+                  className="rounded border border-[#434343] bg-[#1c1c1c] px-1.5 py-0.5 text-[10px] text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  title="Delay karaoke sweep 50ms later (if color runs too ahead)"
+                >
+                  +50ms Later
+                </button>
+              </div>
+              {displayOffsetMs !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDisplayOffsetMs(0)}
+                  className="text-[10px] text-neutral-400 hover:text-white"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
             <div className="text-[10px] text-neutral-500">
-              {leadInMs > 0
-                ? `Color starts ${leadInMs}ms early so singers can anticipate each beat.`
-                : "0ms (off) — color changes right on the beat."}
+              {displayOffsetMs < 0
+                ? `Color sweeps ${Math.abs(displayOffsetMs)}ms earlier (anticipation lead-in).`
+                : displayOffsetMs > 0
+                  ? `Color sweep delayed ${displayOffsetMs}ms later (use if running ahead).`
+                  : "0ms — color sweeps right on the cue/word timestamps."}
             </div>
           </div>
 

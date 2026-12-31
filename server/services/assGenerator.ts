@@ -1,13 +1,15 @@
-import type {
-  CardVisualStyleConfig,
-  EndCardConfig,
-  KaraokeEffectMode,
-  LyricCue,
-  LyricsStyleConfig,
-  TextAlign,
-  TitleCardConfig,
-  TitleCardText,
-  TitleCardTransition,
+import {
+  MAX_KARAOKE_LEAD_IN_MS,
+  MIN_KARAOKE_LEAD_IN_MS,
+  type CardVisualStyleConfig,
+  type EndCardConfig,
+  type KaraokeEffectMode,
+  type LyricCue,
+  type LyricsStyleConfig,
+  type TextAlign,
+  type TitleCardConfig,
+  type TitleCardText,
+  type TitleCardTransition,
 } from "../../src/shared/types.js";
 import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
 import { clipCuesToRange } from "../../src/shared/exportTiming.js";
@@ -267,7 +269,10 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const karaokeEnabled = Boolean(style.karaokeEnabled);
   const karaokeMode: KaraokeEffectMode = style.karaokeMode === "step" ? "step" : "wipe";
   const karaokeUnit = style.karaokeUnit === "word" ? "word" : "syllable";
-  const karaokeLeadInMs = Math.max(0, Math.min(300, style.karaokeLeadInMs ?? 0));
+  const karaokeLeadInMs = Math.max(
+    MIN_KARAOKE_LEAD_IN_MS,
+    Math.min(MAX_KARAOKE_LEAD_IN_MS, style.karaokeLeadInMs ?? 0)
+  );
   const karaokeCountdownEnabled = karaokeEnabled && Boolean(style.karaokeCountdownEnabled);
   const isVideokeTwoLine = style.displayMode === "videoke-2line";
 

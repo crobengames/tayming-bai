@@ -544,6 +544,24 @@ describe("generateAssSubtitle karaoke & videoke modes", () => {
     // PrimaryColour = &H00FFB400 (#00b4ff), SecondaryColour = &H00FFFFFF (#ffffff)
     expect(ass).toContain("&H00FFB400,&H00FFFFFF,");
     expect(ass).toContain("{\\kf100}Ikaw {\\kf200}gihapon");
+
+    // Delayed karaoke offset (karaokeLeadInMs = -300 -> +300ms later) emits 30cs pre-delay {\k30}
+    const delayedAss = generateAssSubtitle({
+      cues,
+      style: {
+        ...DEFAULT_LYRICS_STYLE,
+        displayMode: "single",
+        transitionEffect: "none",
+        karaokeEnabled: true,
+        karaokeMode: "wipe",
+        karaokeUnit: "word",
+        karaokeLeadInMs: -300,
+      },
+      width: 1920,
+      height: 1080,
+      offsetMs: 0,
+    });
+    expect(delayedAss).toContain("{\\k30}{\\kf100}Ikaw {\\kf200}gihapon");
   });
 
   it("emits ASS \\k step tags in syllable mode and supports dual-pass gradient karaoke masks", () => {
