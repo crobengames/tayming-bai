@@ -143,11 +143,17 @@ function effectSalt(effect: ParticleEffectType): number {
       return 907;
     case "bubbles":
       return 1009;
-    case "dust":
+    case "fireworks":
       return 1103;
     case "fog":
       return 1213;
   }
+}
+
+/** Deterministic float in [0, 1) from (seed, a, b) for O(1) per-cycle burst randomization. */
+function hashUnit(seed: number, a: number, b: number): number {
+  const h = mixSeed(mixSeed(seed, a + 1), b + 31);
+  return h / 4294967296;
 }
 
 /**
@@ -599,34 +605,201 @@ export function evaluateParticlesFrame(
         break;
       }
 
-      case "dust": {
-        // Weightless lazy floating dust motes swirling in gentle air currents
-        const eddyX =
-          Math.sin(t * 0.32 * speedFactor * d.freqA + d.phaseA) * (0.025 + turb * 0.085) +
-          Math.cos(t * 0.19 * speedFactor * d.freqB + d.phaseB) * (0.012 + turb * 0.04);
-        const eddyY =
-          Math.cos(t * 0.28 * speedFactor * d.freqB + d.phaseB) * (0.02 + turb * 0.07) +
-          Math.sin(t * 0.15 * speedFactor * d.freqA + d.phaseA) * (0.01 + turb * 0.03);
-        const driftX = (wind * 0.1 + (d.variant - 0.5) * 0.02 * randSpread) * speedFactor * d.depth * safeTime;
-        const driftY = ((d.aspect - 1.0) * 0.018) * speedFactor * d.depth * safeTime;
-        x = wrapRange(d.x0 + eddyX + driftX, -0.05, 1.05);
-        y = wrapRange(d.y0 + eddyY + driftY, -0.05, 1.05);
+      case "fireworks": {
+        // Group particles into deterministic repeating sky firework bursts (16 sparks per shell).
+        // Each cycle generates a fresh seeded detonation point and color while staying 100% stateless.
+        const SPARKS_PER_BURST = 16;
+        const burstSlot = (i / SPARKS_PER_BURST) | 0;
+        const sparkIdx = i - burstSlot * SPARKS_PER_BURST;
 
-        // Subtle sunlight beam glint as specks rotate in air
-        const glint =
-          0.22 +
-          0.78 *
-            Math.pow(
-              0.5 + 0.5 * Math.sin(t * (0.7 + d.freqB * 1.1) * Math.max(0.35, speedMult) + d.phaseB),
-              2.2
-            );
-        radiusRefPx = (1.3 + d.depth * 3.1) * sizeFactor * energySizeBoost;
-        lengthRefPx = radiusRefPx;
-        softness = d.depth > 0.72 ? 0.75 : 0.45;
-        alpha = clamp01((0.24 + d.depth * 0.52) * glint * energyAlphaBoost * layerOpacity);
-        shape = "glow-orb";
-        additive = true;
-        break;
+        const baseCycle = (2.7 + hashUnit(config.seed, burstSlot, 1) * 1.9) / Math.max(0.25, speedMult);
+        const slotPhase = hashUnit(config.seed, burstSlot, 2) * baseCycle;
+        const shifted = safeTime + slotPhase;
+        const cycleNum = Math.floor(shifted / baseCycle);
+        const local = (shifted - cycleNum * baseCycle) / baseCycle; // [0, 1)
+
+        const cycleKey = burstSlot * 997 + cycleNum * 131;
+        const burstX = 0.14 + hashUnit(config.seed, cycleKey, 3) * 0.72;
+        const burstY = 0.14 + hashUnit(config.seed, cycleKey, 4) * 0.44;
+        const burstScale = (0.72 + hashUnit(config.seed, cycleKey, 5) * 0.56) * (0.78 + 0.38 * sizeMult);
+        const burstColorMix = hashUnit(config.seed, cycleKey, 6);
+
+        // Resolve burst color (in preset mode all sparks of a shell share a harmonious color + warm gold core)
+        const [br, bg, bb] = resolveParticleRgb(
+          config,
+          paletteRgb,
+          primaryRgb,
+          secondaryRgb,
+          config.colorMode === "preset" ? burstColorMix : d.colorMix
+        );
+
+        const launchFrac = 0.2;
+        if (local < launchFrac) {
+          // Rising rocket trail (only spark 0 renders during ascent; others skipped in O(1))
+          if (sparkIdx === 0) {
+            const p = local / launchFrac;
+            const eased = 1 - Math.pow(1 - p, 1.8);
+            const launchStartX = burstX - wind * 0.08 + (hashUnit(config.seed, cycleKey, 7) - 0.5) * 0.08;
+            x = launchStartX + (burstX - launchStartX) * eased;
+            y = 1.04 + (burstY - 1.04) * eased;
+            const vx = (burstX - launchStartX) * 1.8 * Math.pow(1 - p, 0.8);
+            const vy = (burstY - 1.04) * 1.8 * Math.pow(1 - p, 0.8);
+            angle = Math.atan2(vy, vx);
+            radiusRefPx = 2.4 * sizeMult;
+            lengthRefPx = (24 + 26 * (1 - p)) * sizeMult;
+            softness = 0.45;
+            alpha = clamp01(Math.sin(p * Math.PI) * 0.92 * layerOpacity);
+            shape = "streak";
+            additive = true;
+            // Warm white-gold rocket tail
+            const existingRocket = out[i];
+            if (existingRocket) {
+              existingRocket.x = x;
+              existingRocket.y = y;
+              existingRocket.radiusRefPx = radiusRefPx;
+              existingRocket.lengthRefPx = lengthRefPx;
+              existingRocket.angle = angle;
+              existingRocket.flipScale = 1;
+              existingRocket.softness = softness;
+              existingRocket.alpha = alpha;
+              existingRocket.r = 255;
+              existingRocket.g = 232;
+              existingRocket.b = 170;
+              existingRocket.shape = shape;
+              existingRocket.additive = true;
+            } else {
+              out[i] = {
+                x,
+                y,
+                radiusRefPx,
+                lengthRefPx,
+                angle,
+                flipScale: 1,
+                softness,
+                alpha,
+                r: 255,
+                g: 232,
+                b: 170,
+                shape,
+                additive: true,
+              };
+            }
+            continue;
+          } else {
+            alpha = 0;
+            shape = "glow-orb";
+          }
+        } else {
+          // Detonation & gravity-cascading spark trails
+          const age = (local - launchFrac) / (1 - launchFrac); // [0, 1)
+          if (sparkIdx === 0) {
+            // Brief radiant flash at burst center
+            if (age < 0.22) {
+              const fp = age / 0.22;
+              x = burstX;
+              y = burstY;
+              radiusRefPx = (18 + fp * 54) * burstScale * energySizeBoost;
+              lengthRefPx = radiusRefPx;
+              softness = 0.9;
+              alpha = clamp01(Math.pow(1 - fp, 1.8) * 0.85 * energyAlphaBoost * layerOpacity);
+              shape = "glow-orb";
+              additive = true;
+            } else {
+              alpha = 0;
+              shape = "glow-orb";
+            }
+          } else {
+            // Spherical 3D-projected burst angles with user-tunable randomness spread
+            const baseTheta = ((sparkIdx - 1) / (SPARKS_PER_BURST - 1)) * TWO_PI;
+            const jitterTheta = (d.phaseA - Math.PI) * 0.28 * randSpread;
+            const theta = baseTheta + jitterTheta;
+            // Projected 3D sphere radial speed (gives depth instead of a flat hollow ring)
+            const shellSpeed =
+              (0.11 + (0.35 + 0.65 * d.depth) * (0.14 + 0.08 * randSpread * (d.speedRand * 0.5 + 0.5))) *
+              burstScale *
+              (1 + safeEnergy * 0.24);
+
+            // Analytical air-drag displacement + gravity parabola
+            const dragK = 2.85;
+            const expDrag = Math.exp(-age * dragK);
+            const dragTravel = (1 - expDrag) / dragK;
+            const dragVel = expDrag;
+
+            const dirX = Math.cos(theta);
+            const dirY = Math.sin(theta);
+            const gravity = 0.22 * (0.75 + 0.5 * d.depth);
+            const curlX =
+              turb > 0.01
+                ? Math.sin(age * 10.0 * d.freqA + d.phaseB) * turb * 0.016 * age
+                : 0;
+
+            x = burstX + dirX * shellSpeed * dragTravel + wind * 0.14 * age * age + curlX;
+            y = burstY + dirY * shellSpeed * dragTravel + gravity * age * age;
+
+            // Instantaneous velocity for oriented spark streak
+            const vx = dirX * shellSpeed * dragVel + wind * 0.28 * age;
+            const vy = dirY * shellSpeed * dragVel + 2 * gravity * age;
+            const speedMag = Math.hypot(vx, vy);
+            angle = Math.atan2(vy, vx);
+
+            const glitter =
+              age > 0.45
+                ? 0.45 + 0.55 * Math.sin(safeTime * (14 + d.freqB * 12) + d.phaseB)
+                : 1.0;
+            const fadeOut = Math.pow(1 - age, 1.35);
+            const sparkRad = (1.6 + d.depth * 2.5) * sizeFactor * energySizeBoost;
+            const streakLen = Math.min(54, speedMag * 125) * sizeMult;
+
+            alpha = clamp01(fadeOut * glitter * (0.55 + d.depth * 0.45) * energyAlphaBoost * layerOpacity);
+            if (streakLen > sparkRad * 2.6 && age < 0.72) {
+              radiusRefPx = sparkRad * 0.8;
+              lengthRefPx = streakLen;
+              softness = 0.35;
+              shape = "streak";
+            } else {
+              radiusRefPx = sparkRad * 1.45;
+              lengthRefPx = radiusRefPx;
+              softness = 0.8;
+              shape = "glow-orb";
+            }
+            additive = true;
+          }
+        }
+
+        // Write burst-colored particle directly so preset-mode shells keep cohesive colors
+        const existingFw = out[i];
+        if (existingFw) {
+          existingFw.x = x;
+          existingFw.y = y;
+          existingFw.radiusRefPx = radiusRefPx;
+          existingFw.lengthRefPx = lengthRefPx;
+          existingFw.angle = angle;
+          existingFw.flipScale = 1;
+          existingFw.softness = softness;
+          existingFw.alpha = alpha;
+          existingFw.r = br;
+          existingFw.g = bg;
+          existingFw.b = bb;
+          existingFw.shape = shape;
+          existingFw.additive = additive;
+        } else {
+          out[i] = {
+            x,
+            y,
+            radiusRefPx,
+            lengthRefPx,
+            angle,
+            flipScale: 1,
+            softness,
+            alpha,
+            r: br,
+            g: bg,
+            b: bb,
+            shape,
+            additive,
+          };
+        }
+        continue;
       }
 
       case "fog": {

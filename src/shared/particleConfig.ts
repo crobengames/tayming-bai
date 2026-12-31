@@ -11,7 +11,7 @@ export type ParticleEffectType =
   | "confetti"
   | "starfield"
   | "bubbles"
-  | "dust"
+  | "fireworks"
   | "fog";
 
 export type ParticleColorMode = "preset" | "solid" | "dual";
@@ -133,10 +133,10 @@ export const PARTICLE_EFFECT_OPTIONS: ReadonlyArray<{
     description: "Rising translucent soap bubbles with glossy highlights and iridescent rims",
   },
   {
-    id: "dust",
-    label: "Dust",
-    shortLabel: "Dust",
-    description: "Weightless sunlit dust motes lazily drifting and glinting in air currents",
+    id: "fireworks",
+    label: "Fireworks",
+    shortLabel: "Fireworks",
+    description: "Seeded sky firework launches, radiant bursts, and cascading gravity sparks",
   },
   {
     id: "fog",
@@ -157,7 +157,7 @@ export const PARTICLE_PRESET_PALETTES: Record<ParticleEffectType, readonly strin
   confetti: ["#ff4d6d", "#ffb703", "#00b4d8", "#06d6a0", "#9b5de5", "#ff6600", "#ffd166"],
   starfield: ["#ffffff", "#cfe4ff", "#fff1cc", "#b8d4ff", "#ffd9b3"],
   bubbles: ["#a8e6ff", "#d8b4fe", "#99f6e4", "#fbcfe8", "#bae6fd"],
-  dust: ["#fff6e0", "#f5e6c8", "#e6d5b8", "#ffffff", "#dcd4c6"],
+  fireworks: ["#ff4d6d", "#ffd166", "#38bdf8", "#a855f7", "#34d399", "#fb923c", "#fff5b8"],
   fog: ["#dce6f2", "#c8d6e5", "#e8eef5", "#b8c7d9", "#f0f4f8"],
 };
 
@@ -295,17 +295,17 @@ export const PARTICLE_PRESET_DEFAULTS: Record<ParticleEffectType, ParticleEffect
     color: "#a8e6ff",
     secondaryColor: "#f0abfc",
   },
-  dust: {
-    count: 150,
-    speed: 0.45,
-    size: 0.85,
-    sizeVariance: 0.7,
-    wind: 0.06,
-    turbulence: 0.6,
-    randomness: 0.75,
-    opacity: 0.72,
-    color: "#fff6e0",
-    secondaryColor: "#dcd4c6",
+  fireworks: {
+    count: 160,
+    speed: 1.0,
+    size: 1.05,
+    sizeVariance: 0.45,
+    wind: 0.04,
+    turbulence: 0.3,
+    randomness: 0.6,
+    opacity: 0.92,
+    color: "#ffd166",
+    secondaryColor: "#ff4d6d",
   },
   fog: {
     count: 32,
@@ -339,10 +339,13 @@ export function normalizeParticlesConfig(
   raw?: Partial<ParticlesConfig> | null
 ): ParticlesConfig {
   const src = raw ?? {};
+  const rawEffect = src.effect as string | undefined;
   const effect: ParticleEffectType =
-    typeof src.effect === "string" && VALID_PARTICLE_EFFECTS.has(src.effect)
-      ? (src.effect as ParticleEffectType)
-      : DEFAULT_PARTICLES_CONFIG.effect;
+    rawEffect === "dust"
+      ? "fireworks"
+      : typeof rawEffect === "string" && VALID_PARTICLE_EFFECTS.has(rawEffect)
+        ? (rawEffect as ParticleEffectType)
+        : DEFAULT_PARTICLES_CONFIG.effect;
 
   const effectDefaults = PARTICLE_PRESET_DEFAULTS[effect];
   const colorMode: ParticleColorMode =

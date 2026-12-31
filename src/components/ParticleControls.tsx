@@ -140,7 +140,7 @@ export function ParticleControls({
 
       {!particles.enabled ? (
         <p className="mt-1.5 text-[11px] leading-snug text-neutral-500">
-          Add seeded midground particles (fireflies, embers, rain, snow, super heat, leaves, bubbles, dust, fog &amp; more).
+          Add seeded midground particles (fireflies, embers, rain, snow, super heat, leaves, bubbles, fireworks, fog &amp; more).
         </p>
       ) : (
         <div className="mt-2.5 space-y-2.5">

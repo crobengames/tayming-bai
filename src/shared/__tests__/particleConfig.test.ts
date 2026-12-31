@@ -66,8 +66,9 @@ describe("particleConfig", () => {
     expect(lowCount.count).toBe(PARTICLE_COUNT_MIN);
   });
 
-  it("supports all 12 particle presets including bubbles, dust, and fog and preserves seed/enabled when switching effects", () => {
+  it("supports all 12 particle presets including bubbles, fireworks, and fog and migrates legacy dust cleanly", () => {
     expect(PARTICLE_EFFECT_OPTIONS).toHaveLength(12);
+    expect(normalizeParticlesConfig({ effect: "dust" as never }).effect).toBe("fireworks");
     const base = normalizeParticlesConfig({
       enabled: true,
       effect: "fireflies",

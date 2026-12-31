@@ -91,6 +91,7 @@ const SOFT_GLOW_EFFECTS = new Set<ParticleEffectType>([
   "super-heat",
   "bokeh",
   "snow",
+  "fireworks",
   "fog",
 ]);
 
