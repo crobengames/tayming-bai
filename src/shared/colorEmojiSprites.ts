@@ -66,6 +66,8 @@ export interface AdvancedTextBlockPlan {
   lineHeight: number;
   maxLineWidth: number;
   totalHeight: number;
+  /** Optional horizontal offset from the card's default anchorX (for per-subtext align / free X). */
+  anchorOffsetX?: number;
   /** Vertical offset from the card/lyrics anchorY to this block's center. */
   centerOffsetY: number;
   scaleFactor: number;

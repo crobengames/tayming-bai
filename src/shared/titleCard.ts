@@ -20,6 +20,8 @@ import {
   type GradientDirection,
   type LyricCue,
   type SubtextEntryTimingMode,
+  type SubtextPositionMode,
+  type TextAlign,
   type TextIdleConfig,
   type TextTransitionOptions,
   type TitleCardConfig,
@@ -92,6 +94,18 @@ export interface TitleCardBlockLayout {
   gapAbovePx: number;
   /** Vertical offset from card center anchor (anchorY) to this block's vertical center. */
   centerOffsetPx: number;
+  /** Resolved horizontal alignment for this block. */
+  align: TextAlign;
+  /** Resolved placement mode (flow, pin-top/center/bottom, or free). */
+  positionMode: SubtextPositionMode;
+  /** Exact canvas pixel horizontal anchor X for drawing this block. */
+  anchorXPx: number;
+  /** Exact canvas pixel vertical center Y for drawing this block. */
+  centerYPx: number;
+  /** Normalized X (0..1) when positionMode === "free". */
+  freeX: number;
+  /** Normalized Y (0..1) when positionMode === "free". */
+  freeY: number;
   outlineColor: string;
   outlineWidth: number;
   shadowColor: string;
@@ -373,6 +387,11 @@ export interface TitleCardLayoutMetrics {
   titleCenterOffsetPx: number;
   /** Vertical offset from card center anchor (anchorY) to primary Subtext block center. */
   subtextCenterOffsetPx: number;
+  /** Card bounding box geometry in canvas pixels (centered on config.x, config.y). */
+  boxLeftPx: number;
+  boxTopPx: number;
+  boxWidthPx: number;
+  boxHeightPx: number;
   /** Full ordered list of visible blocks (Main Title + all non-empty Subtexts). */
   blocks: TitleCardBlockLayout[];
 }
@@ -729,6 +748,12 @@ export function computeTitleCardLayout(params: {
       blockHeightPx: titleBlockHeightPx,
       gapAbovePx: 0,
       centerOffsetPx: 0,
+      align: config.align,
+      positionMode: "flow",
+      anchorXPx: 0,
+      centerYPx: 0,
+      freeX: config.x,
+      freeY: config.y,
       outlineColor: config.outlineColor,
       outlineWidth: config.outlineWidth,
       shadowColor: config.shadowColor || "#000000",
@@ -761,8 +786,13 @@ export function computeTitleCardLayout(params: {
 
     const lineHeightMult = st.lineHeightMult || ACTIVE_LINE_HEIGHT_MULT;
     const blockHeightPx = lines.length * subSizePx * lineHeightMult;
-    const gapAbovePx = blocks.length > 0 ? st.gapPx * scaleFactor : 0;
+    const gapAbovePx = st.gapPx * scaleFactor;
     const useCustomStroke = st.strokeShadowMode === "custom";
+    const resolvedAlign: TextAlign =
+      st.alignOverride && st.alignOverride !== "match-card" ? st.alignOverride : config.align;
+    const positionMode: SubtextPositionMode = st.positionMode ?? "flow";
+    const freeX = st.freeX ?? 0.5;
+    const freeY = st.freeY ?? 0.82;
 
     blocks.push({
       id: subItem.id,
@@ -783,6 +813,12 @@ export function computeTitleCardLayout(params: {
       blockHeightPx,
       gapAbovePx,
       centerOffsetPx: 0,
+      align: resolvedAlign,
+      positionMode,
+      anchorXPx: 0,
+      centerYPx: 0,
+      freeX,
+      freeY,
       outlineColor: useCustomStroke ? (st.outlineColor ?? config.outlineColor) : config.outlineColor,
       outlineWidth: useCustomStroke ? (st.outlineWidth ?? config.outlineWidth) : config.outlineWidth,
       shadowColor: useCustomStroke
@@ -805,20 +841,98 @@ export function computeTitleCardLayout(params: {
     });
   }
 
-  let totalHeightPx = 0;
-  for (let i = 0; i < blocks.length; i++) {
-    totalHeightPx += blocks[i].gapAbovePx + blocks[i].blockHeightPx;
-  }
-  totalHeightPx = Math.max(0, totalHeightPx);
+  const baseX = config.x * width;
+  const baseY = config.y * height;
+  const boxWidthPx = Math.max(24, config.maxWidthPct * width);
+  const boxLeftPx = baseX - boxWidthPx / 2;
+  const boxRightPx = baseX + boxWidthPx / 2;
+  const boxAnchorX = (a: TextAlign): number =>
+    a === "left" ? boxLeftPx : a === "right" ? boxRightPx : baseX;
 
-  let cursorY = -totalHeightPx / 2;
-  for (let i = 0; i < blocks.length; i++) {
-    const blk = blocks[i];
-    cursorY += blk.gapAbovePx;
-    blk.centerOffsetPx = cursorY + blk.blockHeightPx / 2;
-    cursorY += blk.blockHeightPx;
+  const flowBlocks = blocks.filter((b) => b.positionMode === "flow");
+  const pinTopBlocks = blocks.filter((b) => b.positionMode === "pin-top");
+  const pinCenterBlocks = blocks.filter((b) => b.positionMode === "pin-center");
+  const pinBottomBlocks = blocks.filter((b) => b.positionMode === "pin-bottom");
+  const freeBlocks = blocks.filter((b) => b.positionMode === "free");
+
+  const measureStackHeight = (list: TitleCardBlockLayout[]): number => {
+    let h = 0;
+    for (let i = 0; i < list.length; i++) {
+      h += (i === 0 ? 0 : list[i].gapAbovePx) + list[i].blockHeightPx;
+    }
+    return Math.max(0, h);
+  };
+
+  // Preserve exact gapAbovePx=0 on first block in flow stack for backwards-compatible callers/tests
+  if (flowBlocks.length > 0) {
+    flowBlocks[0].gapAbovePx = 0;
+  }
+  const flowHeightPx = measureStackHeight(flowBlocks);
+  const pinTopHeightPx = measureStackHeight(pinTopBlocks);
+  const pinCenterHeightPx = measureStackHeight(pinCenterBlocks);
+  const pinBottomHeightPx = measureStackHeight(pinBottomBlocks);
+
+  const useCustomHeight = config.boxHeightMode === "custom";
+  const boxHeightPx = useCustomHeight
+    ? Math.max(24, (config.boxHeightPct ?? 0.75) * height)
+    : Math.max(flowHeightPx, pinTopHeightPx, pinCenterHeightPx, pinBottomHeightPx);
+  const boxTopPx = baseY - boxHeightPx / 2;
+  const boxBottomPx = baseY + boxHeightPx / 2;
+
+  const placeStack = (list: TitleCardBlockLayout[], startY: number) => {
+    let cursorY = startY;
+    for (let i = 0; i < list.length; i++) {
+      const blk = list[i];
+      if (i > 0) cursorY += blk.gapAbovePx;
+      blk.anchorXPx = boxAnchorX(blk.align);
+      blk.centerYPx = cursorY + blk.blockHeightPx / 2;
+      blk.centerOffsetPx = blk.centerYPx - baseY;
+      cursorY += blk.blockHeightPx;
+    }
+  };
+
+  // Position Flow blocks inside Card Box
+  if (flowBlocks.length > 0) {
+    const vAlign = useCustomHeight ? (config.verticalAlign ?? "center") : "center";
+    if (vAlign === "top") {
+      placeStack(flowBlocks, boxTopPx);
+    } else if (vAlign === "bottom") {
+      placeStack(flowBlocks, boxBottomPx - flowHeightPx);
+    } else if (vAlign === "space-between" && flowBlocks.length > 1) {
+      const pureBlocksH = flowBlocks.reduce((acc, b) => acc + b.blockHeightPx, 0);
+      const evenGap = (boxHeightPx - pureBlocksH) / (flowBlocks.length - 1);
+      let cursorY = boxTopPx;
+      for (let i = 0; i < flowBlocks.length; i++) {
+        const blk = flowBlocks[i];
+        blk.anchorXPx = boxAnchorX(blk.align);
+        blk.centerYPx = cursorY + blk.blockHeightPx / 2;
+        blk.centerOffsetPx = blk.centerYPx - baseY;
+        cursorY += blk.blockHeightPx + evenGap;
+      }
+    } else {
+      placeStack(flowBlocks, baseY - flowHeightPx / 2);
+    }
   }
 
+  // Position Pinned blocks cleanly against Card Box edges / center
+  if (pinTopBlocks.length > 0) {
+    placeStack(pinTopBlocks, boxTopPx);
+  }
+  if (pinCenterBlocks.length > 0) {
+    placeStack(pinCenterBlocks, baseY - pinCenterHeightPx / 2);
+  }
+  if (pinBottomBlocks.length > 0) {
+    placeStack(pinBottomBlocks, boxBottomPx - pinBottomHeightPx);
+  }
+
+  // Position Free blocks independently on the full frame
+  for (const blk of freeBlocks) {
+    blk.anchorXPx = blk.freeX * width;
+    blk.centerYPx = blk.freeY * height;
+    blk.centerOffsetPx = blk.centerYPx - baseY;
+  }
+
+  const totalHeightPx = boxHeightPx;
   const titleBlock = blocks.find((b) => b.role === "title");
   const firstSubBlock = blocks.find((b) => b.role === "subtext");
   const subtextLines = firstSubBlock ? firstSubBlock.lines : [];
@@ -839,6 +953,10 @@ export function computeTitleCardLayout(params: {
     totalHeightPx,
     titleCenterOffsetPx: titleBlock ? titleBlock.centerOffsetPx : 0,
     subtextCenterOffsetPx: firstSubBlock ? firstSubBlock.centerOffsetPx : 0,
+    boxLeftPx,
+    boxTopPx,
+    boxWidthPx,
+    boxHeightPx,
     blocks,
   };
 }

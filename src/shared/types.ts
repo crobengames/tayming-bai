@@ -187,6 +187,14 @@ export type SubtextEntryTimingMode =
   | "after-previous"
   | "custom-delay";
 export type CardDeadAirMode = "none" | "auto-fit" | "fixed";
+export type CardHeightMode = "auto" | "custom";
+export type CardVerticalAlign = "top" | "center" | "bottom" | "space-between";
+export type SubtextPositionMode =
+  | "flow"
+  | "pin-top"
+  | "pin-center"
+  | "pin-bottom"
+  | "free";
 
 export const DEFAULT_LAYER_ORDER: readonly OverlayLayerId[] = [
   "particles",
@@ -397,6 +405,10 @@ export interface VisualizerConfig {
   gradientColors: string[]; // 2..8 hex colors
   gradientDirection: GradientDirection;
   opacity: number; // 0.1..1
+  /** Optional: hide visualizer while the Title Card is visible (smooth crossfade; ignores "Always Show"). Default false. */
+  hideDuringTitleCard?: boolean;
+  /** Optional: hide visualizer while the End Card is visible (smooth crossfade). Default false. */
+  hideDuringEndCard?: boolean;
 }
 
 export const MAX_CARD_SUBTEXTS = 8;
@@ -428,6 +440,14 @@ export interface CardSubtextStyleConfig {
   gapPx: number; // -32..96 (negative allows overlapping collage rows)
   letterSpacingPx: number; // -8..32
   lineHeightMult: number; // 0.85..1.8
+  /** Placement mode: stacked flow, pinned to Card Box edge/center, or free X/Y position. */
+  positionMode?: SubtextPositionMode;
+  /** Normalized X (0..1) used when positionMode === "free". */
+  freeX?: number;
+  /** Normalized Y (0..1) used when positionMode === "free". */
+  freeY?: number;
+  /** Optional per-subtext horizontal text alignment override. */
+  alignOverride?: TextAlign | "match-card";
   /** Controls whether this subtext enters with the title, waits for previous block, or uses custom delay. */
   entryTimingMode?: SubtextEntryTimingMode;
   /** Stroke & shadow override: match-title inherits card outline/shadow, custom uses per-subtext controls. */
@@ -450,6 +470,12 @@ export interface CardVisualStyleConfig {
   x: number; // normalized 0..1 (center anchor)
   y: number; // normalized 0..1 (center anchor)
   maxWidthPct: number; // 0.3..0.95
+  /** Card height bounds mode: "auto" wraps content tightly; "custom" defines a box height for vertical alignment & edge pinning. */
+  boxHeightMode?: CardHeightMode;
+  /** Normalized card bounds height (0.15..0.95) used when boxHeightMode === "custom". */
+  boxHeightPct?: number;
+  /** Vertical distribution of Flow blocks inside the Card Box when boxHeightMode === "custom". */
+  verticalAlign?: CardVerticalAlign;
   align: TextAlign;
   fontFamily: string;
   monochromeEmoji: boolean;
@@ -881,6 +907,8 @@ export const DEFAULT_VISUALIZER_CONFIG: VisualizerConfig = {
   gradientColors: ["#3771c8", "#00aa00", "#ff6600"],
   gradientDirection: "horizontal",
   opacity: 0.85,
+  hideDuringTitleCard: false,
+  hideDuringEndCard: false,
 };
 
 export const DEFAULT_TITLE_CARD_TEXT: TitleCardText = {
@@ -902,6 +930,9 @@ const DEFAULT_CARD_VISUAL_STYLE: CardVisualStyleConfig = {
   x: 0.5,
   y: 0.5,
   maxWidthPct: 0.82,
+  boxHeightMode: "auto",
+  boxHeightPct: 0.75,
+  verticalAlign: "center",
   align: "center",
   fontFamily: "Segoe UI",
   monochromeEmoji: true,
@@ -1189,6 +1220,8 @@ export function normalizeVisualizerConfig(
       1,
       DEFAULT_VISUALIZER_CONFIG.opacity
     ),
+    hideDuringTitleCard: Boolean(src.hideDuringTitleCard),
+    hideDuringEndCard: Boolean(src.hideDuringEndCard),
   };
 }
 
@@ -1238,6 +1271,10 @@ export function createDefaultSubtextStyle(
     ),
     letterSpacingPx: 0,
     lineHeightMult: 1.22,
+    positionMode: "flow",
+    freeX: 0.5,
+    freeY: 0.82,
+    alignOverride: "match-card",
     entryTimingMode: "match-card",
     strokeShadowMode: "match-title",
     outlineColor: normalizeHexColor(
@@ -1284,6 +1321,19 @@ export function normalizeCardSubtextStyle(
     src.entryTimingMode === "custom-delay"
       ? src.entryTimingMode
       : "match-card";
+  const positionMode: SubtextPositionMode =
+    src.positionMode === "pin-top" ||
+    src.positionMode === "pin-center" ||
+    src.positionMode === "pin-bottom" ||
+    src.positionMode === "free"
+      ? src.positionMode
+      : "flow";
+  const alignOverride: TextAlign | "match-card" =
+    src.alignOverride === "left" ||
+    src.alignOverride === "center" ||
+    src.alignOverride === "right"
+      ? src.alignOverride
+      : "match-card";
   return {
     id: defaults.id,
     fontFamily:
@@ -1300,6 +1350,10 @@ export function normalizeCardSubtextStyle(
     gapPx: Math.round(clampNumber(src.gapPx ?? defaults.gapPx, -32, 96, defaults.gapPx)),
     letterSpacingPx: clampNumber(src.letterSpacingPx ?? 0, -8, 32, 0),
     lineHeightMult: clampNumber(src.lineHeightMult ?? 1.22, 0.85, 1.8, 1.22),
+    positionMode,
+    freeX: Number(clampNumber(src.freeX ?? defaults.freeX ?? 0.5, 0, 1, 0.5).toFixed(4)),
+    freeY: Number(clampNumber(src.freeY ?? defaults.freeY ?? 0.82, 0, 1, 0.82).toFixed(4)),
+    alignOverride,
     entryTimingMode,
     strokeShadowMode: src.strokeShadowMode === "custom" ? "custom" : "match-title",
     outlineColor: normalizeHexColor(src.outlineColor, defaults.outlineColor ?? "#000000"),
@@ -1410,6 +1464,20 @@ function normalizeCardVisualFields(
       1,
       DEFAULT_CARD_VISUAL_STYLE.maxWidthPct
     ),
+    boxHeightMode: (src.boxHeightMode === "custom" ? "custom" : "auto") as CardHeightMode,
+    boxHeightPct: Number(
+      clampNumber(
+        src.boxHeightPct ?? DEFAULT_CARD_VISUAL_STYLE.boxHeightPct ?? 0.75,
+        0.15,
+        0.95,
+        0.75
+      ).toFixed(4)
+    ),
+    verticalAlign: (src.verticalAlign === "top" ||
+    src.verticalAlign === "bottom" ||
+    src.verticalAlign === "space-between"
+      ? src.verticalAlign
+      : "center") as CardVerticalAlign,
     align,
     fontFamily:
       typeof src.fontFamily === "string" && src.fontFamily.trim()
@@ -1544,6 +1612,7 @@ export function hasAdvancedCardFeatures(
   ) {
     return true;
   }
+  if (config.boxHeightMode === "custom") return true;
   const subtexts = resolveCardSubtexts(text);
   const nonEmptySubtexts = subtexts.filter((s) => s.text.trim().length > 0);
   if (nonEmptySubtexts.length > 0 && config.subtextEntryOrder === "sequential") return true;
@@ -1557,6 +1626,10 @@ export function hasAdvancedCardFeatures(
     if (st.colorMode === "gradient") return true;
     if (Math.abs(st.letterSpacingPx) > 0.01 || Math.abs(st.lineHeightMult - 1.22) > 0.01) return true;
     if (st.gapPx < 0) return true;
+    if (st.positionMode && st.positionMode !== "flow") return true;
+    if (st.alignOverride && st.alignOverride !== "match-card" && st.alignOverride !== config.align) {
+      return true;
+    }
     if (st.entryTimingMode === "after-previous" || st.entryTimingMode === "custom-delay") return true;
     if (st.strokeShadowMode === "custom") return true;
     if (st.transitionMode === "custom") return true;

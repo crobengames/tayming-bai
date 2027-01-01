@@ -700,3 +700,90 @@ export function sampleVisualizerFrameAtTime(
 
   return out;
 }
+
+const DEFAULT_VIZ_CARD_CROSSFADE_SEC = 0.3;
+
+export interface VisualizerCardVisibilityTiming {
+  shouldRender: boolean;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  enterSec: number;
+  exitSec: number;
+}
+
+/**
+ * Computes the visualizer's smooth opacity multiplier [0, 1] when `hideDuringTitleCard`
+ * and/or `hideDuringEndCard` are enabled:
+ * - During Title Card (ignoring behavior === "always"): stays at 0 while the card is up,
+ *   then crossfades smoothly 0 -> 1 synced to the Title Card's exit transition (or 300ms).
+ * - During End Card: crossfades smoothly 1 -> 0 synced to the End Card's entry transition
+ *   (or 300ms), then stays at 0 through the end of the End Card.
+ * Shared identically across Live Preview, Browser MP4 Export, and Server FFmpeg Export.
+ */
+export function computeVisualizerCardVisibilityAlpha(params: {
+  timeSec: number;
+  hideDuringTitleCard?: boolean;
+  hideDuringEndCard?: boolean;
+  titleCardEnabled?: boolean;
+  titleCardBehavior?: string;
+  titleCardTiming?: VisualizerCardVisibilityTiming | null;
+  endCardEnabled?: boolean;
+  endCardTiming?: VisualizerCardVisibilityTiming | null;
+}): number {
+  const {
+    timeSec,
+    hideDuringTitleCard,
+    hideDuringEndCard,
+    titleCardEnabled,
+    titleCardBehavior,
+    titleCardTiming,
+    endCardEnabled,
+    endCardTiming,
+  } = params;
+
+  if (!hideDuringTitleCard && !hideDuringEndCard) {
+    return 1;
+  }
+
+  let alpha = 1;
+
+  if (
+    hideDuringTitleCard &&
+    titleCardEnabled &&
+    titleCardBehavior !== "always" &&
+    titleCardTiming?.shouldRender
+  ) {
+    if (timeSec >= titleCardTiming.startSec - 0.001 && timeSec < titleCardTiming.endSec) {
+      const fadeDur =
+        titleCardTiming.exitSec > 0.005
+          ? Math.min(titleCardTiming.exitSec, titleCardTiming.durationSec)
+          : Math.min(DEFAULT_VIZ_CARD_CROSSFADE_SEC, titleCardTiming.durationSec * 0.5);
+      const fadeStart = titleCardTiming.endSec - fadeDur;
+      if (timeSec <= fadeStart || fadeDur <= 0.005) {
+        alpha = 0;
+      } else {
+        const frac = (timeSec - fadeStart) / fadeDur;
+        alpha = Math.min(alpha, Math.max(0, Math.min(1, frac)));
+      }
+    }
+  }
+
+  if (hideDuringEndCard && endCardEnabled && endCardTiming?.shouldRender) {
+    if (timeSec >= endCardTiming.startSec - 0.001 && timeSec <= endCardTiming.endSec + 0.001) {
+      const fadeDur =
+        endCardTiming.enterSec > 0.005
+          ? Math.min(endCardTiming.enterSec, endCardTiming.durationSec)
+          : Math.min(DEFAULT_VIZ_CARD_CROSSFADE_SEC, endCardTiming.durationSec * 0.5);
+      const fadeEnd = endCardTiming.startSec + fadeDur;
+      if (timeSec >= fadeEnd || fadeDur <= 0.005) {
+        alpha = 0;
+      } else {
+        const frac = 1 - (timeSec - endCardTiming.startSec) / fadeDur;
+        alpha = Math.min(alpha, Math.max(0, Math.min(1, frac)));
+      }
+    }
+  }
+
+  return Math.max(0, Math.min(1, alpha));
+}

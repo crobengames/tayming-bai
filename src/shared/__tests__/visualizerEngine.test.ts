@@ -13,6 +13,7 @@ import {
   VIZ_BINS_COUNT,
   VIZ_FRAME_BYTES,
   analyzePcmForVisualizer,
+  computeVisualizerCardVisibilityAlpha,
   createVisualizerFrame,
   deserializeVisualizerTrack,
   fillDemoVisualizerFrame,
@@ -230,5 +231,98 @@ describe("visualizerRenderer & config normalization", () => {
         );
       }
     }
+  });
+
+  it("crossfades visualizer visibility cleanly during Title Card and End Card while ignoring Always Show", () => {
+    const titleTiming = {
+      shouldRender: true,
+      startSec: 0,
+      endSec: 4.0,
+      durationSec: 4.0,
+      enterSec: 0.5,
+      exitSec: 0.5,
+    };
+    const endTiming = {
+      shouldRender: true,
+      startSec: 26.0,
+      endSec: 30.0,
+      durationSec: 4.0,
+      enterSec: 0.5,
+      exitSec: 0,
+    };
+
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 1.0,
+        hideDuringTitleCard: false,
+        hideDuringEndCard: false,
+        titleCardEnabled: true,
+        titleCardBehavior: "auto",
+        titleCardTiming: titleTiming,
+      })
+    ).toBe(1);
+
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 1.5,
+        hideDuringTitleCard: true,
+        titleCardEnabled: true,
+        titleCardBehavior: "auto",
+        titleCardTiming: titleTiming,
+      })
+    ).toBe(0);
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 3.75,
+        hideDuringTitleCard: true,
+        titleCardEnabled: true,
+        titleCardBehavior: "auto",
+        titleCardTiming: titleTiming,
+      })
+    ).toBeCloseTo(0.5, 2);
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 4.1,
+        hideDuringTitleCard: true,
+        titleCardEnabled: true,
+        titleCardBehavior: "auto",
+        titleCardTiming: titleTiming,
+      })
+    ).toBe(1);
+
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 1.5,
+        hideDuringTitleCard: true,
+        titleCardEnabled: true,
+        titleCardBehavior: "always",
+        titleCardTiming: titleTiming,
+      })
+    ).toBe(1);
+
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 25.0,
+        hideDuringEndCard: true,
+        endCardEnabled: true,
+        endCardTiming: endTiming,
+      })
+    ).toBe(1);
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 26.25,
+        hideDuringEndCard: true,
+        endCardEnabled: true,
+        endCardTiming: endTiming,
+      })
+    ).toBeCloseTo(0.5, 2);
+    expect(
+      computeVisualizerCardVisibilityAlpha({
+        timeSec: 28.0,
+        hideDuringEndCard: true,
+        endCardEnabled: true,
+        endCardTiming: endTiming,
+      })
+    ).toBe(0);
   });
 });

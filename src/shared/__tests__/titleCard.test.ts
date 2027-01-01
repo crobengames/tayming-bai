@@ -845,4 +845,86 @@ describe("subtext color accuracy, stroke/shadow, sequencing & dead air", () => {
     expect(observed).toEqual([-3.0, -2.5, -1.0, 0]);
     expect(store.getTime()).toBe(0);
   });
+
+  it("positions flow, pin-top/bottom, free X/Y, and per-subtext aligned blocks inside Custom Card Height bounds", () => {
+    const subTop = createDefaultSubtextStyle("sub_top", DEFAULT_TITLE_CARD_CONFIG);
+    const subBot1 = createDefaultSubtextStyle("sub_bot1", DEFAULT_TITLE_CARD_CONFIG);
+    const subBot2 = createDefaultSubtextStyle("sub_bot2", DEFAULT_TITLE_CARD_CONFIG);
+    const subFree = createDefaultSubtextStyle("sub_free", DEFAULT_TITLE_CARD_CONFIG);
+
+    const cfg = normalizeTitleCardConfig({
+      enabled: true,
+      x: 0.5,
+      y: 0.5,
+      maxWidthPct: 0.8,
+      boxHeightMode: "custom",
+      boxHeightPct: 0.8,
+      verticalAlign: "center",
+      align: "center",
+      subtextStyles: [
+        { ...subTop, positionMode: "pin-top", alignOverride: "left" },
+        { ...subBot1, positionMode: "pin-bottom", alignOverride: "right", gapPx: 10 },
+        { ...subBot2, positionMode: "pin-bottom", alignOverride: "center", gapPx: 10 },
+        { ...subFree, positionMode: "free", freeX: 0.2, freeY: 0.9, alignOverride: "left" },
+      ],
+    });
+    const text = normalizeTitleCardText({
+      title: "Center Song",
+      subtext: "Top Left Tag",
+      subtexts: [
+        { id: "sub_top", text: "Top Left Tag" },
+        { id: "sub_bot1", text: "Bottom Credit 1" },
+        { id: "sub_bot2", text: "Bottom Credit 2" },
+        { id: "sub_free", text: "Free Corner Note" },
+      ],
+    });
+
+    const layout = computeTitleCardLayout({ text, config: cfg, width: 1000, height: 1000 });
+    expect(layout.boxWidthPx).toBeCloseTo(800, 1);
+    expect(layout.boxHeightPx).toBeCloseTo(800, 1);
+    expect(layout.boxLeftPx).toBeCloseTo(100, 1);
+    expect(layout.boxTopPx).toBeCloseTo(100, 1);
+    expect(hasAdvancedCardFeatures(cfg, text)).toBe(true);
+
+    const [titleBlk, topBlk, bot1Blk, bot2Blk, freeBlk] = layout.blocks;
+    // Title is centered vertically in the 800px box
+    expect(titleBlk.centerYPx).toBeCloseTo(500, 1);
+    expect(titleBlk.anchorXPx).toBeCloseTo(500, 1);
+    // Top-pinned left-aligned subtext anchors to box left (100px) and top edge (100px + h/2)
+    expect(topBlk.align).toBe("left");
+    expect(topBlk.anchorXPx).toBeCloseTo(100, 1);
+    expect(topBlk.centerYPx - topBlk.blockHeightPx / 2).toBeCloseTo(100, 1);
+    // Bottom-pinned subtexts stack cleanly flush against box bottom (900px)
+    expect(bot1Blk.align).toBe("right");
+    expect(bot1Blk.anchorXPx).toBeCloseTo(900, 1);
+    expect(bot2Blk.centerYPx).toBeGreaterThan(bot1Blk.centerYPx);
+    expect(bot2Blk.centerYPx + bot2Blk.blockHeightPx / 2).toBeCloseTo(900, 1);
+    // Free subtext places directly at normalized (freeX, freeY)
+    expect(freeBlk.positionMode).toBe("free");
+    expect(freeBlk.anchorXPx).toBeCloseTo(200, 1);
+    expect(freeBlk.centerYPx).toBeCloseTo(900, 1);
+
+    // Space-between distributes flow blocks across full card height
+    const spreadCfg = normalizeTitleCardConfig({
+      enabled: true,
+      x: 0.5,
+      y: 0.5,
+      boxHeightMode: "custom",
+      boxHeightPct: 0.8,
+      verticalAlign: "space-between",
+      subtextStyles: [{ ...createDefaultSubtextStyle("sub_0", DEFAULT_TITLE_CARD_CONFIG), positionMode: "flow" }],
+    });
+    const spreadLayout = computeTitleCardLayout({
+      text: normalizeTitleCardText({
+        title: "Top Flow Title",
+        subtext: "Bottom Flow Sub",
+        subtexts: [{ id: "sub_0", text: "Bottom Flow Sub" }],
+      }),
+      config: spreadCfg,
+      width: 1000,
+      height: 1000,
+    });
+    expect(spreadLayout.blocks[0].centerYPx - spreadLayout.blocks[0].blockHeightPx / 2).toBeCloseTo(100, 1);
+    expect(spreadLayout.blocks[1].centerYPx + spreadLayout.blocks[1].blockHeightPx / 2).toBeCloseTo(900, 1);
+  });
 });
