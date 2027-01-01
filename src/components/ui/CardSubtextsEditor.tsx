@@ -21,12 +21,14 @@ import {
   type CardSubtextTextItem,
   type CardVisualStyleConfig,
   type MediaAsset,
+  type SubtextEntryTimingMode,
   type TitleCardText,
   type TitleCardTransition,
 } from "../../shared/types";
 import { SliderInput } from "../SliderInput";
 import { CharBgControls } from "./CharBgControls";
 import { ColorFillControl } from "./ColorFillControl";
+import { ColorHexInput } from "./ColorHexInput";
 import { FontPicker } from "./FontPicker";
 import { IdleEffectControls, TransitionDropdownControls } from "./TextEffectsControls";
 
@@ -327,22 +329,42 @@ export const CardSubtextsEditor = memo(function CardSubtextsEditor({
                     </div>
 
                     {/* Color / Gradient Fill & Opacity */}
-                    <ColorFillControl
-                      label="Color"
-                      colorMode={st.colorMode}
-                      solidColor={st.color}
-                      gradientColors={st.gradientColors}
-                      gradientDirection={st.gradientDirection}
-                      defaultGradientColors={cardConfig.titleGradientColors}
-                      onChangeMode={(colorMode) => handleUpdateStyle(idx, { colorMode })}
-                      onChangeSolidColor={(color) => handleUpdateStyle(idx, { color })}
-                      onChangeGradientColors={(gradientColors) =>
-                        handleUpdateStyle(idx, { gradientColors })
-                      }
-                      onChangeGradientDirection={(gradientDirection) =>
-                        handleUpdateStyle(idx, { gradientDirection })
-                      }
-                    />
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateStyle(idx, {
+                              colorMode: cardConfig.titleColorMode || "solid",
+                              color: cardConfig.titleColor,
+                              gradientColors: [...cardConfig.titleGradientColors],
+                              gradientDirection: cardConfig.titleGradientDirection,
+                              opacity: 1,
+                            })
+                          }
+                          className="rounded border border-[#434343] bg-[#161616] px-2 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                          title="Match Main Title color fill and set Opacity to 100%"
+                        >
+                          Match Title Color (100%)
+                        </button>
+                      </div>
+                      <ColorFillControl
+                        label="Color"
+                        colorMode={st.colorMode}
+                        solidColor={st.color}
+                        gradientColors={st.gradientColors}
+                        gradientDirection={st.gradientDirection}
+                        defaultGradientColors={cardConfig.titleGradientColors}
+                        onChangeMode={(colorMode) => handleUpdateStyle(idx, { colorMode })}
+                        onChangeSolidColor={(color) => handleUpdateStyle(idx, { color })}
+                        onChangeGradientColors={(gradientColors) =>
+                          handleUpdateStyle(idx, { gradientColors })
+                        }
+                        onChangeGradientDirection={(gradientDirection) =>
+                          handleUpdateStyle(idx, { gradientDirection })
+                        }
+                      />
+                    </div>
 
                     <SliderInput
                       label="Opacity"
@@ -354,6 +376,83 @@ export const CardSubtextsEditor = memo(function CardSubtextsEditor({
                       suffix="%"
                       onChange={(opacity) => handleUpdateStyle(idx, { opacity })}
                     />
+
+                    {/* Per-Subtext Stroke & Shadow */}
+                    <div className="space-y-2 border-t border-[#333] pt-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                          Stroke &amp; Shadow
+                        </span>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { id: "match-title", label: "Match Title" },
+                              { id: "custom", label: "Custom" },
+                            ] as const
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleUpdateStyle(idx, { strokeShadowMode: m.id })}
+                              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                                (st.strokeShadowMode ?? "match-title") === m.id
+                                  ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                                  : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {st.strokeShadowMode === "custom" && (
+                        <div className="space-y-2 rounded border border-[#383838] bg-[#181818] p-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <span className="block text-[10px] text-neutral-400">Stroke Color</span>
+                              <ColorHexInput
+                                value={st.outlineColor ?? cardConfig.outlineColor}
+                                fallback="#000000"
+                                onChange={(outlineColor) =>
+                                  handleUpdateStyle(idx, { outlineColor })
+                                }
+                                swatchClassName="h-6 w-7 shrink-0 rounded"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <span className="block text-[10px] text-neutral-400">Shadow Color</span>
+                              <ColorHexInput
+                                value={st.shadowColor ?? cardConfig.shadowColor ?? "#000000"}
+                                fallback="#000000"
+                                onChange={(shadowColor) => handleUpdateStyle(idx, { shadowColor })}
+                                swatchClassName="h-6 w-7 shrink-0 rounded"
+                              />
+                            </div>
+                          </div>
+                          <SliderInput
+                            label="Stroke Width"
+                            value={st.outlineWidth ?? cardConfig.outlineWidth}
+                            min={0}
+                            max={8}
+                            step={0.5}
+                            decimals={2}
+                            nudgeStep={0.5}
+                            onChange={(outlineWidth) => handleUpdateStyle(idx, { outlineWidth })}
+                          />
+                          <SliderInput
+                            label="Drop Shadow"
+                            value={st.shadowDepth ?? cardConfig.shadowDepth}
+                            min={0}
+                            max={8}
+                            step={0.5}
+                            decimals={2}
+                            nudgeStep={0.5}
+                            onChange={(shadowDepth) => handleUpdateStyle(idx, { shadowDepth })}
+                          />
+                        </div>
+                      )}
+                    </div>
 
                     {/* Spacing Controls: Gap Above (allows negative overlap!), Letter Spacing, Line Height */}
                     <div className="space-y-1.5 border-t border-[#333] pt-2">
@@ -397,8 +496,52 @@ export const CardSubtextsEditor = memo(function CardSubtextsEditor({
                       </div>
                     </div>
 
-                    {/* Transition Override */}
-                    <div className="space-y-1.5 border-t border-[#333] pt-2">
+                    {/* Entry Timing & Transition Override */}
+                    <div className="space-y-2 border-t border-[#333] pt-2">
+                      <div className="space-y-1">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                          Entry Timing
+                        </span>
+                        <select
+                          value={st.entryTimingMode ?? "match-card"}
+                          onChange={(e) =>
+                            handleUpdateStyle(idx, {
+                              entryTimingMode: e.target.value as SubtextEntryTimingMode,
+                            })
+                          }
+                          className="w-full rounded border border-[#434343] bg-[#161616] px-2 py-1 text-[11px] text-neutral-100 focus:border-[#FF6600] focus:outline-none"
+                          aria-label={`Subtext ${idx + 1} Entry Timing`}
+                        >
+                          <option value="match-card">
+                            Follow Card ({cardConfig.subtextEntryOrder === "sequential" ? "One After Another" : "Together with Title"})
+                          </option>
+                          <option value="together">Show Together with Title</option>
+                          <option value="after-previous">Wait for Previous to Finish</option>
+                          <option value="custom-delay">Custom Delay (ms)</option>
+                        </select>
+                      </div>
+
+                      {st.entryTimingMode === "custom-delay" && (
+                        <SliderInput
+                          label="Entry Delay"
+                          value={st.transitionOptions.enterDelayMs ?? 0}
+                          min={0}
+                          max={5000}
+                          step={50}
+                          nudgeStep={25}
+                          suffix="ms"
+                          inputWidthClass="w-14"
+                          onChange={(enterDelayMs) =>
+                            handleUpdateStyle(idx, {
+                              transitionOptions: {
+                                ...st.transitionOptions,
+                                enterDelayMs: Math.round(enterDelayMs),
+                              },
+                            })
+                          }
+                        />
+                      )}
+
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
                           Entry / Transition
@@ -431,7 +574,7 @@ export const CardSubtextsEditor = memo(function CardSubtextsEditor({
                           transitionEffect={st.transitionEffect}
                           transitionMs={st.transitionMs}
                           transitionOptions={st.transitionOptions}
-                          showEnterDelay
+                          showEnterDelay={st.entryTimingMode !== "custom-delay"}
                           onChangeTransitionEffect={(transitionEffect) =>
                             handleUpdateStyle(idx, { transitionEffect })
                           }

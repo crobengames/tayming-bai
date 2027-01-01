@@ -24,6 +24,8 @@ interface ParticleOverlayProps {
   previewMotionWhenPaused: boolean;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
+  introDeadAirSec?: number;
+  outroDeadAirSec?: number;
   previewZoom?: number;
   zIndex?: number;
 }
@@ -41,6 +43,8 @@ export const ParticleOverlay = memo(function ParticleOverlay({
   previewMotionWhenPaused,
   trimRange,
   fadeConfig,
+  introDeadAirSec = 0,
+  outroDeadAirSec = 0,
   previewZoom = 1,
   zIndex,
 }: ParticleOverlayProps) {
@@ -56,6 +60,8 @@ export const ParticleOverlay = memo(function ParticleOverlay({
     playbackStore,
     trimRange,
     fadeConfig,
+    introDeadAirSec,
+    outroDeadAirSec,
     previewZoom,
   });
   liveParamsRef.current = {
@@ -65,6 +71,8 @@ export const ParticleOverlay = memo(function ParticleOverlay({
     playbackStore,
     trimRange,
     fadeConfig,
+    introDeadAirSec,
+    outroDeadAirSec,
     previewZoom,
   };
 
@@ -82,6 +90,8 @@ export const ParticleOverlay = memo(function ParticleOverlay({
       visualizerTrack: track,
       trimRange: activeTrim,
       fadeConfig: activeFade,
+      introDeadAirSec: introPad,
+      outroDeadAirSec: outroPad,
       previewZoom: activeZoom,
     } = liveParamsRef.current;
 
@@ -108,7 +118,10 @@ export const ParticleOverlay = memo(function ParticleOverlay({
     surfaceRef.current = surface;
 
     let audioEnergy = 0;
-    if (allowAudioEnergy && audioLoaded && track && cfg.audioReactivity > 0.001) {
+    const inSilentDeadAir =
+      (introPad > 0.001 && timeSec < activeTrim.startSec - 0.001) ||
+      (outroPad > 0.001 && timeSec > activeTrim.endSec + 0.001);
+    if (!inSilentDeadAir && allowAudioEnergy && audioLoaded && track && cfg.audioReactivity > 0.001) {
       const { audioGain } = computeFadeGainAtTime({
         timeSec,
         trimRange: activeTrim,

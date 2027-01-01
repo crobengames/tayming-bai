@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ExportConfig, MediaAsset } from "../shared/types";
 import {
   PLAYBACK_BOUNDARY_EPSILON,
@@ -12,15 +12,22 @@ import {
 import { errorMessage } from "../api/client";
 import { createPlaybackTimeStore, type PlaybackTimeStore } from "./usePlaybackTimeStore";
 
+export interface PlaybackDeadAirBounds {
+  introDeadAirSec: number;
+  outroDeadAirSec: number;
+}
+
 interface UseAudioPlaybackParams {
   audioAsset: MediaAsset | null;
   exportConfig: ExportConfig;
+  deadAirRef?: RefObject<PlaybackDeadAirBounds>;
   onError: (msg: string) => void;
 }
 
 export function useAudioPlayback({
   audioAsset,
   exportConfig,
+  deadAirRef,
   onError,
 }: UseAudioPlaybackParams) {
   const playbackStoreRef = useRef<PlaybackTimeStore | null>(null);
@@ -35,6 +42,13 @@ export function useAudioPlayback({
   const boundToTrimEndRef = useRef(false);
   const stoppedAtTrimEndRef = useRef(false);
   const pendingPlaybackRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+
+  // Virtual silent dead-air playback clock (active only when intro/outro dead air > 0)
+  const virtualModeRef = useRef<"none" | "intro" | "outro">("none");
+  const virtualTimeRef = useRef(0);
+  const virtualLastMsRef = useRef(0);
+  const virtualIntroTargetAudioSecRef = useRef(0);
+  const virtualOutroEndSecRef = useRef(0);
 
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -96,10 +110,18 @@ export function useAudioPlayback({
     el.volume = Math.max(0, Math.min(1, baseVol * audioGain));
   }, []);
 
+  const getDeadAir = useCallback((): PlaybackDeadAirBounds => {
+    const raw = deadAirRef?.current;
+    return {
+      introDeadAirSec: Math.max(0, raw?.introDeadAirSec ?? 0),
+      outroDeadAirSec: Math.max(0, raw?.outroDeadAirSec ?? 0),
+    };
+  }, [deadAirRef]);
+
   /** Shared tick logic used by both rAF playback loop and <audio onTimeUpdate>. Returns true if playback stopped at bound. */
   const syncElementTimeAndBounds = useCallback(
     (el: HTMLAudioElement): boolean => {
-      if (isScrubbingRef.current || el.seeking) return false;
+      if (isScrubbingRef.current || el.seeking || virtualModeRef.current !== "none") return false;
       const { trimRange } = livePlaybackRef.current;
 
       // Never clamp or snap the playhead when paused or during unbounded playback
@@ -109,6 +131,18 @@ export function useAudioPlayback({
           (boundToTrimEndRef.current && trimRange.isTrimmed ? trimRange.endSec : null);
 
       if (stopAtSec !== null && el.currentTime >= stopAtSec) {
+        const { outroDeadAirSec } = getDeadAir();
+        if (outroDeadAirSec > 0.001) {
+          virtualModeRef.current = "outro";
+          virtualTimeRef.current = stopAtSec;
+          virtualOutroEndSecRef.current = stopAtSec + outroDeadAirSec;
+          virtualLastMsRef.current = performance.now();
+          el.pause();
+          el.currentTime = stopAtSec;
+          playbackStore.setTime(stopAtSec);
+          applyLiveAudioGain(el, stopAtSec);
+          return false;
+        }
         el.pause();
         el.currentTime = stopAtSec;
         playbackStore.setTime(stopAtSec);
@@ -124,12 +158,13 @@ export function useAudioPlayback({
       playbackStore.setTime(el.currentTime);
       return false;
     },
-    [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]
+    [applyLiveAudioGain, getDeadAir, playbackStore, setStoppedAtTrimEnd]
   );
 
   // Keep playback duration synced when audioAsset changes (including via undo/redo)
   useEffect(() => {
     if (!audioAsset) {
+      virtualModeRef.current = "none";
       setDuration(0);
       playbackStore.setTime(0);
       setIsPlaying(false);
@@ -165,12 +200,65 @@ export function useAudioPlayback({
     applyLiveAudioGain(el, el.currentTime);
   }, [volume, isMuted, activeTrimRange, activeFadeConfig, applyLiveAudioGain, setStoppedAtTrimEnd]);
 
-  // Smooth 60fps rAF time + live audio fade gain update during playback (pushes only to PlaybackTimeStore)
+  // Smooth 60fps rAF time + live audio fade gain update during playback (including silent intro/outro dead air)
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
-    const tick = () => {
+    const tick = (nowMs: number) => {
       const el = audioRef.current;
+      const vMode = virtualModeRef.current;
+
+      if (vMode === "intro") {
+        const dt = Math.min(0.1, Math.max(0, (nowMs - virtualLastMsRef.current) / 1000));
+        virtualLastMsRef.current = nowMs;
+        virtualTimeRef.current += dt;
+        const targetAudioSec = virtualIntroTargetAudioSecRef.current;
+        if (virtualTimeRef.current >= targetAudioSec) {
+          virtualModeRef.current = "none";
+          playbackStore.setTime(targetAudioSec);
+          if (el) {
+            el.currentTime = targetAudioSec;
+            applyLiveAudioGain(el, targetAudioSec);
+            el.play().catch((err) => {
+              boundToTrimEndRef.current = false;
+              clipPreviewEndRef.current = null;
+              setIsPreviewingClip(false);
+              setIsPlaying(false);
+              livePlaybackRef.current.onError(errorMessage(err, "Playback failed."));
+            });
+          } else {
+            setIsPlaying(false);
+            return;
+          }
+        } else {
+          playbackStore.setTime(virtualTimeRef.current);
+        }
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (vMode === "outro") {
+        const dt = Math.min(0.1, Math.max(0, (nowMs - virtualLastMsRef.current) / 1000));
+        virtualLastMsRef.current = nowMs;
+        virtualTimeRef.current += dt;
+        const endTarget = virtualOutroEndSecRef.current;
+        if (virtualTimeRef.current >= endTarget) {
+          virtualModeRef.current = "none";
+          virtualTimeRef.current = endTarget;
+          playbackStore.setTime(endTarget);
+          const { trimRange } = livePlaybackRef.current;
+          clipPreviewEndRef.current = null;
+          boundToTrimEndRef.current = false;
+          setIsPreviewingClip(false);
+          setStoppedAtTrimEnd(trimRange.isTrimmed);
+          setIsPlaying(false);
+          return;
+        }
+        playbackStore.setTime(virtualTimeRef.current);
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       if (el) {
         const stopped = syncElementTimeAndBounds(el);
         if (stopped) return;
@@ -179,7 +267,7 @@ export function useAudioPlayback({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, syncElementTimeAndBounds]);
+  }, [isPlaying, applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd, syncElementTimeAndBounds]);
 
   const stopClipPreview = useCallback(() => {
     clipPreviewEndRef.current = null;
@@ -189,6 +277,7 @@ export function useAudioPlayback({
   const resetPlayback = useCallback(
     (nextDuration = 0) => {
       pendingPlaybackRestoreRef.current = null;
+      virtualModeRef.current = "none";
       clipPreviewEndRef.current = null;
       boundToTrimEndRef.current = false;
       setStoppedAtTrimEnd(false);
@@ -212,30 +301,91 @@ export function useAudioPlayback({
     if (!el) return;
     clipPreviewEndRef.current = null;
     setIsPreviewingClip(false);
-    if (el.paused) {
-      const { trimRange, onError: reportError } = livePlaybackRef.current;
-      const decision = resolvePlayStartDecision({
-        currentTimeSec: el.currentTime,
-        trimRange,
-        stoppedAtTrimEnd: stoppedAtTrimEndRef.current,
-      });
-      setStoppedAtTrimEnd(false);
-      boundToTrimEndRef.current = decision.boundToTrimEnd;
-      if (Math.abs(decision.startTimeSec - el.currentTime) > 1e-4) {
-        el.currentTime = decision.startTimeSec;
-        playbackStore.setTime(decision.startTimeSec);
-      }
-      applyLiveAudioGain(el, el.currentTime);
-      el.play().catch((err) => {
-        boundToTrimEndRef.current = false;
-        reportError(errorMessage(err, "Playback failed."));
-      });
-    } else {
+
+    const currentlyPlaying = virtualModeRef.current !== "none" || !el.paused;
+    if (currentlyPlaying) {
+      virtualModeRef.current = "none";
       boundToTrimEndRef.current = false;
       setStoppedAtTrimEnd(false);
-      el.pause();
+      if (!el.paused) el.pause();
+      setIsPlaying(false);
+      return;
     }
-  }, [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]);
+
+    const { trimRange, duration: dur, onError: reportError } = livePlaybackRef.current;
+    const { introDeadAirSec, outroDeadAirSec } = getDeadAir();
+    const storeTime = playbackStore.getTime();
+    const endAudioSec = trimRange.isTrimmed ? trimRange.endSec : dur;
+
+    // Resume inside silent intro dead air
+    if (introDeadAirSec > 0.001 && storeTime < trimRange.startSec - 0.001) {
+      const startSec = Math.max(trimRange.startSec - introDeadAirSec, storeTime);
+      setStoppedAtTrimEnd(false);
+      boundToTrimEndRef.current = trimRange.isTrimmed;
+      el.currentTime = trimRange.startSec;
+      virtualModeRef.current = "intro";
+      virtualTimeRef.current = startSec;
+      virtualIntroTargetAudioSecRef.current = trimRange.startSec;
+      virtualLastMsRef.current = performance.now();
+      playbackStore.setTime(startSec);
+      setIsPlaying(true);
+      return;
+    }
+
+    // Resume inside silent outro dead air
+    if (
+      outroDeadAirSec > 0.001 &&
+      storeTime > endAudioSec + 0.001 &&
+      storeTime < endAudioSec + outroDeadAirSec - 0.02
+    ) {
+      setStoppedAtTrimEnd(false);
+      virtualModeRef.current = "outro";
+      virtualTimeRef.current = storeTime;
+      virtualOutroEndSecRef.current = endAudioSec + outroDeadAirSec;
+      virtualLastMsRef.current = performance.now();
+      playbackStore.setTime(storeTime);
+      setIsPlaying(true);
+      return;
+    }
+
+    // If at very end of outro dead air (or stopped at trim end), restart from clip start (including intro dead air)
+    const atVirtualEnd =
+      outroDeadAirSec > 0.001 && storeTime >= endAudioSec + outroDeadAirSec - 0.02;
+
+    const decision = resolvePlayStartDecision({
+      currentTimeSec: atVirtualEnd ? trimRange.startSec : el.currentTime,
+      trimRange,
+      stoppedAtTrimEnd: stoppedAtTrimEndRef.current || atVirtualEnd,
+    });
+    setStoppedAtTrimEnd(false);
+    boundToTrimEndRef.current = decision.boundToTrimEnd;
+
+    // When starting right at clip start with intro dead air enabled, play through intro dead air first
+    if (
+      introDeadAirSec > 0.001 &&
+      Math.abs(decision.startTimeSec - trimRange.startSec) <= 0.02
+    ) {
+      const virtualStart = trimRange.startSec - introDeadAirSec;
+      el.currentTime = trimRange.startSec;
+      virtualModeRef.current = "intro";
+      virtualTimeRef.current = virtualStart;
+      virtualIntroTargetAudioSecRef.current = trimRange.startSec;
+      virtualLastMsRef.current = performance.now();
+      playbackStore.setTime(virtualStart);
+      setIsPlaying(true);
+      return;
+    }
+
+    if (Math.abs(decision.startTimeSec - el.currentTime) > 1e-4) {
+      el.currentTime = decision.startTimeSec;
+      playbackStore.setTime(decision.startTimeSec);
+    }
+    applyLiveAudioGain(el, el.currentTime);
+    el.play().catch((err) => {
+      boundToTrimEndRef.current = false;
+      reportError(errorMessage(err, "Playback failed."));
+    });
+  }, [applyLiveAudioGain, getDeadAir, playbackStore, setStoppedAtTrimEnd]);
 
   const handleTogglePreviewClip = useCallback(() => {
     const el = audioRef.current;
@@ -244,11 +394,13 @@ export function useAudioPlayback({
     if (!el || !asset || dur <= 0) return;
 
     if (clipPreviewEndRef.current !== null) {
+      virtualModeRef.current = "none";
       clipPreviewEndRef.current = null;
       boundToTrimEndRef.current = false;
       setStoppedAtTrimEnd(false);
       setIsPreviewingClip(false);
-      el.pause();
+      if (!el.paused) el.pause();
+      setIsPlaying(false);
       return;
     }
 
@@ -257,19 +409,35 @@ export function useAudioPlayback({
       trimEndSec: expCfg.trimEndSec,
       totalDurationSec: dur,
     });
-    el.currentTime = range.startSec;
-    playbackStore.setTime(range.startSec);
-    applyLiveAudioGain(el, range.startSec);
+    const { introDeadAirSec } = getDeadAir();
     boundToTrimEndRef.current = false;
     setStoppedAtTrimEnd(false);
     clipPreviewEndRef.current = range.endSec;
     setIsPreviewingClip(true);
+
+    if (introDeadAirSec > 0.001) {
+      const virtualStart = range.startSec - introDeadAirSec;
+      if (!el.paused) el.pause();
+      el.currentTime = range.startSec;
+      applyLiveAudioGain(el, range.startSec);
+      virtualModeRef.current = "intro";
+      virtualTimeRef.current = virtualStart;
+      virtualIntroTargetAudioSecRef.current = range.startSec;
+      virtualLastMsRef.current = performance.now();
+      playbackStore.setTime(virtualStart);
+      setIsPlaying(true);
+      return;
+    }
+
+    el.currentTime = range.startSec;
+    playbackStore.setTime(range.startSec);
+    applyLiveAudioGain(el, range.startSec);
     el.play().catch((err) => {
       clipPreviewEndRef.current = null;
       setIsPreviewingClip(false);
       reportError(errorMessage(err, "Clip preview failed."));
     });
-  }, [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]);
+  }, [applyLiveAudioGain, getDeadAir, playbackStore, setStoppedAtTrimEnd]);
 
   const handleSeek = useCallback(
     (sec: number) => {
@@ -278,18 +446,24 @@ export function useAudioPlayback({
       const maxDur =
         dur > 0 ? dur : el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
       const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, sec) : sec);
+      const wasVirtualPlaying = virtualModeRef.current !== "none";
+      virtualModeRef.current = "none";
       clipPreviewEndRef.current = null;
       setIsPreviewingClip(false);
       setStoppedAtTrimEnd(false);
+      const playingNow = wasVirtualPlaying || Boolean(el && !el.paused);
       boundToTrimEndRef.current = shouldBindTrimEndOnSeek({
         targetSec: clamped,
         trimRange,
-        isPlaying: Boolean(el && !el.paused),
+        isPlaying: playingNow,
       });
       playbackStore.setTime(clamped);
       if (el) {
         el.currentTime = clamped;
         applyLiveAudioGain(el, clamped);
+        if (wasVirtualPlaying && el.paused) {
+          el.play().catch(() => setIsPlaying(false));
+        }
       }
     },
     [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]
@@ -298,13 +472,14 @@ export function useAudioPlayback({
   const handleRestart = useCallback(() => {
     const el = audioRef.current;
     const { trimRange } = livePlaybackRef.current;
-    const currentSec = el ? el.currentTime : playbackStore.getTime();
+    const { introDeadAirSec } = getDeadAir();
+    const currentSec = playbackStore.getTime();
     const targetSec = resolveRestartTargetSec({
-      currentTimeSec: currentSec,
+      currentTimeSec: Math.max(0, currentSec),
       trimRange,
       stoppedAtTrimEnd: stoppedAtTrimEndRef.current,
     });
-    const isCurrentlyPlaying = Boolean(el && !el.paused);
+    const isCurrentlyPlaying = virtualModeRef.current !== "none" || Boolean(el && !el.paused);
     clipPreviewEndRef.current = null;
     setIsPreviewingClip(false);
     setStoppedAtTrimEnd(false);
@@ -312,12 +487,37 @@ export function useAudioPlayback({
       isCurrentlyPlaying &&
       trimRange.isTrimmed &&
       Math.abs(targetSec - trimRange.startSec) <= PLAYBACK_BOUNDARY_EPSILON;
+
+    if (
+      introDeadAirSec > 0.001 &&
+      Math.abs(targetSec - trimRange.startSec) <= PLAYBACK_BOUNDARY_EPSILON
+    ) {
+      const virtualStart = trimRange.startSec - introDeadAirSec;
+      if (el) {
+        if (!el.paused) el.pause();
+        el.currentTime = trimRange.startSec;
+        applyLiveAudioGain(el, trimRange.startSec);
+      }
+      playbackStore.setTime(virtualStart);
+      if (isCurrentlyPlaying) {
+        virtualModeRef.current = "intro";
+        virtualTimeRef.current = virtualStart;
+        virtualIntroTargetAudioSecRef.current = trimRange.startSec;
+        virtualLastMsRef.current = performance.now();
+        setIsPlaying(true);
+      } else {
+        virtualModeRef.current = "none";
+      }
+      return;
+    }
+
+    virtualModeRef.current = "none";
     playbackStore.setTime(targetSec);
     if (el) {
       el.currentTime = targetSec;
       applyLiveAudioGain(el, targetSec);
     }
-  }, [applyLiveAudioGain, playbackStore, setStoppedAtTrimEnd]);
+  }, [applyLiveAudioGain, getDeadAir, playbackStore, setStoppedAtTrimEnd]);
 
   const handlePlayFrom = useCallback(
     (sec: number) => {
@@ -331,6 +531,7 @@ export function useAudioPlayback({
         trimRange,
         stoppedAtTrimEnd: false,
       });
+      virtualModeRef.current = "none";
       clipPreviewEndRef.current = null;
       setIsPreviewingClip(false);
       setStoppedAtTrimEnd(false);
@@ -374,7 +575,11 @@ export function useAudioPlayback({
   }, []);
 
   const getCurrentTime = useCallback(() => {
-    return audioRef.current?.currentTime ?? playbackStore.getTime();
+    const storeT = playbackStore.getTime();
+    if (virtualModeRef.current !== "none" || storeT < 0 || storeT > livePlaybackRef.current.duration) {
+      return storeT;
+    }
+    return audioRef.current?.currentTime ?? storeT;
   }, [playbackStore]);
 
   const audioElementHandlers = useMemo(
@@ -399,7 +604,7 @@ export function useAudioPlayback({
         syncElementTimeAndBounds(e.currentTarget);
       },
       onSeeked: (e: React.SyntheticEvent<HTMLAudioElement>) => {
-        if (!isScrubbingRef.current) {
+        if (!isScrubbingRef.current && virtualModeRef.current === "none") {
           playbackStore.setTime(e.currentTarget.currentTime);
         }
       },
@@ -407,12 +612,26 @@ export function useAudioPlayback({
         setIsPlaying(true);
       },
       onPause: () => {
+        if (virtualModeRef.current !== "none") return;
         setIsPlaying(false);
         clipPreviewEndRef.current = null;
         boundToTrimEndRef.current = false;
         setIsPreviewingClip(false);
       },
       onEnded: () => {
+        if (virtualModeRef.current !== "none") return;
+        const { outroDeadAirSec } = getDeadAir();
+        const { duration: dur } = livePlaybackRef.current;
+        const endSec = audioRef.current?.duration || dur;
+        if (outroDeadAirSec > 0.001 && Number.isFinite(endSec) && endSec > 0) {
+          virtualModeRef.current = "outro";
+          virtualTimeRef.current = endSec;
+          virtualOutroEndSecRef.current = endSec + outroDeadAirSec;
+          virtualLastMsRef.current = performance.now();
+          playbackStore.setTime(endSec);
+          setIsPlaying(true);
+          return;
+        }
         setIsPlaying(false);
         clipPreviewEndRef.current = null;
         boundToTrimEndRef.current = false;
@@ -420,7 +639,7 @@ export function useAudioPlayback({
         setIsPreviewingClip(false);
       },
     }),
-    [playbackStore, setStoppedAtTrimEnd, syncElementTimeAndBounds]
+    [getDeadAir, playbackStore, setStoppedAtTrimEnd, syncElementTimeAndBounds]
   );
 
   return {

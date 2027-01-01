@@ -33,7 +33,11 @@ import {
   computeLyricsPositionPresets,
   computeVisualizerPositionPresets,
 } from "../shared/positionPresets";
-import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/titleCard";
+import type {
+  ResolvedEndCardTiming,
+  ResolvedExportDeadAir,
+  ResolvedTitleCardTiming,
+} from "../shared/titleCard";
 import { EndCardControls } from "./EndCardControls";
 import { KaraokeControls } from "./KaraokeControls";
 import { SliderInput } from "./SliderInput";
@@ -57,6 +61,7 @@ interface StylePanelProps {
   endCard: EndCardConfig;
   endCardText: TitleCardText;
   endCardTiming: ResolvedEndCardTiming;
+  deadAir?: ResolvedExportDeadAir;
   aspectRatio: AspectRatio;
   charBgAssets?: Readonly<Record<string, MediaAsset>>;
   sampleLyricText?: string;
@@ -95,6 +100,7 @@ export const StylePanel = memo(function StylePanel({
   endCard,
   endCardText,
   endCardTiming,
+  deadAir,
   aspectRatio,
   charBgAssets,
   sampleLyricText = "Your timed lyrics appear here",
@@ -276,6 +282,7 @@ export const StylePanel = memo(function StylePanel({
           titleCardText={titleCardText}
           aspectRatio={aspectRatio}
           timing={titleCardTiming}
+          deadAir={deadAir}
           charBgAssets={charBgAssets}
           previewTextMotion={previewTextMotion}
           onTogglePreviewTextMotion={onTogglePreviewTextMotion}
@@ -294,6 +301,7 @@ export const StylePanel = memo(function StylePanel({
           endCardText={endCardText}
           aspectRatio={aspectRatio}
           timing={endCardTiming}
+          deadAir={deadAir}
           charBgAssets={charBgAssets}
           previewTextMotion={previewTextMotion}
           onTogglePreviewTextMotion={onTogglePreviewTextMotion}

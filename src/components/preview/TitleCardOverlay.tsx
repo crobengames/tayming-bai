@@ -118,8 +118,10 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       ctx.clearRect(0, 0, stageSize.width, stageSize.height);
 
+      const inSilentDeadAir =
+        evalTimeSec < 0 || (visualizerTrack ? evalTimeSec > visualizerTrack.durationSec : false);
       const audioEnergy =
-        needsAudioEnergy && visualizerTrack
+        !inSilentDeadAir && needsAudioEnergy && visualizerTrack
           ? sampleParticleAudioEnergy(visualizerTrack, evalTimeSec, 1)
           : 0;
 

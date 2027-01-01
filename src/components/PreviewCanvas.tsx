@@ -73,6 +73,8 @@ interface PreviewCanvasProps {
   offsetMs: number;
   exportTrimStartSec?: number;
   exportTrimEndSec?: number;
+  introDeadAirSec?: number;
+  outroDeadAirSec?: number;
   trimFadeEdges?: boolean;
   fadeInEnabled?: boolean;
   fadeInSec?: number;
@@ -149,6 +151,40 @@ function LiveVideoFadeOverlay({
   );
 }
 
+/**
+ * Isolated 60fps badge showing when the preview playhead is inside silent Intro or Outro Dead Air.
+ */
+function LiveDeadAirBadge({
+  playbackStore,
+  trimRange,
+  introDeadAirSec,
+  outroDeadAirSec,
+}: {
+  playbackStore: PlaybackTimeStore;
+  trimRange: ExportTrimRange;
+  introDeadAirSec: number;
+  outroDeadAirSec: number;
+}) {
+  const currentTime = usePlaybackTime(playbackStore);
+  if (introDeadAirSec > 0.001 && currentTime < trimRange.startSec - 0.005) {
+    const remaining = Math.max(0, trimRange.startSec - currentTime);
+    return (
+      <div className="pointer-events-none absolute bottom-3 left-3 z-20 rounded border border-[#3771C8]/60 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-blue-200 backdrop-blur-sm">
+        Intro Dead Air • music in {remaining.toFixed(1)}s
+      </div>
+    );
+  }
+  if (outroDeadAirSec > 0.001 && currentTime > trimRange.endSec + 0.005) {
+    const elapsed = Math.max(0, currentTime - trimRange.endSec);
+    return (
+      <div className="pointer-events-none absolute bottom-3 left-3 z-20 rounded border border-[#FF6600]/60 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-orange-200 backdrop-blur-sm">
+        Outro Dead Air • +{elapsed.toFixed(1)}s / {outroDeadAirSec.toFixed(1)}s
+      </div>
+    );
+  }
+  return null;
+}
+
 export const PreviewCanvas = memo(function PreviewCanvas({
   audioAsset,
   bgAsset,
@@ -175,6 +211,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   offsetMs,
   exportTrimStartSec,
   exportTrimEndSec,
+  introDeadAirSec = 0,
+  outroDeadAirSec = 0,
   trimFadeEdges,
   fadeInEnabled,
   fadeInSec,
@@ -533,6 +571,18 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     [exportTrimStartSec, exportTrimEndSec, duration]
   );
 
+  const videoFadeTrimRange = useMemo<ExportTrimRange>(() => {
+    if (introDeadAirSec <= 0.001 && outroDeadAirSec <= 0.001) return exportTrimRange;
+    const startSec = exportTrimRange.startSec - introDeadAirSec;
+    const endSec = exportTrimRange.endSec + outroDeadAirSec;
+    return {
+      ...exportTrimRange,
+      startSec,
+      endSec,
+      clipDurationSec: Math.max(0, endSec - startSec),
+    };
+  }, [exportTrimRange, introDeadAirSec, outroDeadAirSec]);
+
   const liveFadeConfig = useMemo(
     () =>
       resolveExportFadeConfig({
@@ -683,6 +733,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     previewMotionWhenPaused={previewParticlesMotion}
                     trimRange={exportTrimRange}
                     fadeConfig={liveFadeConfig}
+                    introDeadAirSec={introDeadAirSec}
+                    outroDeadAirSec={outroDeadAirSec}
                     previewZoom={zoom}
                     zIndex={layerZIndex.particles}
                   />
@@ -697,6 +749,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     playbackStore={playbackStore}
                     trimRange={exportTrimRange}
                     fadeConfig={liveFadeConfig}
+                    introDeadAirSec={introDeadAirSec}
+                    outroDeadAirSec={outroDeadAirSec}
                     isDragging={dragTarget === "visualizer"}
                     previewZoom={zoom}
                     zIndex={layerZIndex.visualizer}
@@ -798,8 +852,18 @@ export const PreviewCanvas = memo(function PreviewCanvas({
               {audioAsset && liveFadeConfig.fadeVideo && (
                 <LiveVideoFadeOverlay
                   playbackStore={playbackStore}
-                  trimRange={exportTrimRange}
+                  trimRange={videoFadeTrimRange}
                   fadeConfig={liveFadeConfig}
+                />
+              )}
+
+              {/* Live Dead Air Indicator Pill (only shown during silent intro/outro padding) */}
+              {audioAsset && (introDeadAirSec > 0.001 || outroDeadAirSec > 0.001) && (
+                <LiveDeadAirBadge
+                  playbackStore={playbackStore}
+                  trimRange={exportTrimRange}
+                  introDeadAirSec={introDeadAirSec}
+                  outroDeadAirSec={outroDeadAirSec}
                 />
               )}
 

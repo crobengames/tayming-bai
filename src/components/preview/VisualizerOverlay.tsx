@@ -28,6 +28,8 @@ interface VisualizerOverlayProps {
   playbackStore: PlaybackTimeStore;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
+  introDeadAirSec?: number;
+  outroDeadAirSec?: number;
   isDragging: boolean;
   previewZoom?: number;
   zIndex?: number;
@@ -49,6 +51,8 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
   playbackStore,
   trimRange,
   fadeConfig,
+  introDeadAirSec = 0,
+  outroDeadAirSec = 0,
   isDragging,
   previewZoom = 1,
   zIndex,
@@ -67,6 +71,8 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     playbackStore,
     trimRange,
     fadeConfig,
+    introDeadAirSec,
+    outroDeadAirSec,
     previewZoom,
   });
   liveParamsRef.current = {
@@ -76,6 +82,8 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     playbackStore,
     trimRange,
     fadeConfig,
+    introDeadAirSec,
+    outroDeadAirSec,
     previewZoom,
   };
 
@@ -94,6 +102,8 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       playbackStore: store,
       trimRange: activeTrim,
       fadeConfig: activeFade,
+      introDeadAirSec: introPad,
+      outroDeadAirSec: outroPad,
       previewZoom: activeZoom,
     } = liveParamsRef.current;
 
@@ -136,12 +146,19 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       fillSilentVisualizerFrame(frame);
     } else {
       const timeSec = store.getTime();
-      const { audioGain } = computeFadeGainAtTime({
-        timeSec,
-        trimRange: activeTrim,
-        fade: activeFade,
-      });
-      sampleVisualizerFrameAtTime(track, timeSec, frame, audioGain);
+      const inSilentDeadAir =
+        (introPad > 0.001 && timeSec < activeTrim.startSec - 0.001) ||
+        (outroPad > 0.001 && timeSec > activeTrim.endSec + 0.001);
+      if (inSilentDeadAir) {
+        fillSilentVisualizerFrame(frame);
+      } else {
+        const { audioGain } = computeFadeGainAtTime({
+          timeSec,
+          trimRange: activeTrim,
+          fade: activeFade,
+        });
+        sampleVisualizerFrameAtTime(track, timeSec, frame, audioGain);
+      }
     }
 
     drawVisualizerMaskToCanvas({

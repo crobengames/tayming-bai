@@ -18,13 +18,15 @@ import {
   isAdvancedTransition,
   resolveCardSubtexts,
   type AspectRatio,
+  type CardDeadAirMode,
+  type CardSubtextEntryOrder,
   type MediaAsset,
   type TitleCardBehavior,
   type TitleCardConfig,
   type TitleCardText,
 } from "../shared/types";
 import { computeTitleCardPositionPresets } from "../shared/positionPresets";
-import type { ResolvedTitleCardTiming } from "../shared/titleCard";
+import type { ResolvedExportDeadAir, ResolvedTitleCardTiming } from "../shared/titleCard";
 import { SliderInput } from "./SliderInput";
 import { CardSubtextsEditor } from "./ui/CardSubtextsEditor";
 import { CharBgControls } from "./ui/CharBgControls";
@@ -38,6 +40,7 @@ interface TitleCardControlsProps {
   titleCardText: TitleCardText;
   aspectRatio: AspectRatio;
   timing: ResolvedTitleCardTiming;
+  deadAir?: ResolvedExportDeadAir;
   charBgAssets?: Readonly<Record<string, MediaAsset>>;
   previewTextMotion?: boolean;
   onTogglePreviewTextMotion?: () => void;
@@ -64,6 +67,7 @@ export const TitleCardControls = memo(function TitleCardControls({
   titleCardText,
   aspectRatio,
   timing,
+  deadAir,
   charBgAssets,
   previewTextMotion = false,
   onTogglePreviewTextMotion,
@@ -264,6 +268,75 @@ export const TitleCardControls = memo(function TitleCardControls({
               </div>
             )}
 
+            {/* Optional Silent Dead Air Before Music */}
+            {titleCard.behavior !== "always" && (
+              <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#1e1e1e] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-neutral-300">
+                    Dead Air Before Music
+                  </span>
+                  <span className="text-[10px] text-neutral-500">Optional</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: "none", label: "Off", desc: "Default" },
+                      { id: "auto-fit", label: "Auto-Fit", desc: "Only needed" },
+                      { id: "fixed", label: "Fixed", desc: "Set silence" },
+                    ] as Array<{ id: CardDeadAirMode; label: string; desc: string }>
+                  ).map((opt) => {
+                    const active = (titleCard.introDeadAirMode ?? "none") === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeTitleCard({ introDeadAirMode: opt.id })}
+                        className={`rounded border px-1.5 py-1 text-left transition ${
+                          active
+                            ? "border-[#3771C8] bg-[#3771C8]/20 text-white"
+                            : "border-[#434343] bg-[#161616] text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
+                        }`}
+                      >
+                        <div className="truncate text-[10px] font-semibold">{opt.label}</div>
+                        <div className="truncate text-[9px] text-neutral-400">{opt.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {titleCard.introDeadAirMode === "fixed" && (
+                  <SliderInput
+                    label="Silent Intro"
+                    value={titleCard.introDeadAirSec ?? 3.0}
+                    min={0.5}
+                    max={15}
+                    step={0.5}
+                    decimals={1}
+                    suffix="s"
+                    onChange={(introDeadAirSec) =>
+                      onChangeTitleCard({ introDeadAirSec: Number(introDeadAirSec.toFixed(2)) })
+                    }
+                  />
+                )}
+
+                {titleCard.introDeadAirMode && titleCard.introDeadAirMode !== "none" && deadAir && (
+                  <div className="text-[10px] text-neutral-400">
+                    {deadAir.introDeadAirSec > 0.01 ? (
+                      <>
+                        Adds{" "}
+                        <span className="font-mono text-emerald-300">
+                          +{deadAir.introDeadAirSec.toFixed(2)}s
+                        </span>{" "}
+                        silent dead air before music so the Title Card fits cleanly.
+                      </>
+                    ) : (
+                      <>0.0s dead air needed — your song&apos;s natural intro already fits the card.</>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Skipped notice */}
             {timing.skipped && timing.skipReason === "intro-too-short" && (
               <div className="flex items-start gap-2 rounded border border-[#3771C8]/50 bg-[#3771C8]/15 px-2.5 py-2 text-[11px] text-blue-100">
@@ -315,17 +388,71 @@ export const TitleCardControls = memo(function TitleCardControls({
                   onChangeTitleCard({ transitionOptions })
                 }
                 extraBottomSlot={
-                  titleCard.transitionEffect !== "none" ? (
-                    <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
-                      <span className="text-[11px] text-neutral-300">Animate in at start</span>
-                      <input
-                        type="checkbox"
-                        checked={titleCard.animateIn}
-                        onChange={(e) => onChangeTitleCard({ animateIn: e.target.checked })}
-                        className="h-3.5 w-3.5 accent-[#3771C8]"
-                      />
-                    </label>
-                  ) : null
+                  <div className="space-y-2">
+                    {titleCard.transitionEffect !== "none" && (
+                      <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                        <span className="text-[11px] text-neutral-300">Animate in at start</span>
+                        <input
+                          type="checkbox"
+                          checked={titleCard.animateIn}
+                          onChange={(e) => onChangeTitleCard({ animateIn: e.target.checked })}
+                          className="h-3.5 w-3.5 accent-[#3771C8]"
+                        />
+                      </label>
+                    )}
+
+                    {/* Subtext Entry Sequencing */}
+                    <div className="space-y-1.5 border-t border-[#343434] pt-2">
+                      <span className="block text-[11px] font-medium text-neutral-300">
+                        Subtext Entry Order
+                      </span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: "together", label: "With Title" },
+                            { id: "sequential", label: "One After Another" },
+                          ] as Array<{ id: CardSubtextEntryOrder; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              onChangeTitleCard({
+                                subtextEntryOrder: opt.id,
+                                ...(opt.id === "sequential" && titleCard.transitionEffect !== "none"
+                                  ? { animateIn: true }
+                                  : {}),
+                              })
+                            }
+                            className={`rounded border px-2 py-1 text-[10px] font-medium transition ${
+                              (titleCard.subtextEntryOrder ?? "together") === opt.id
+                                ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
+                                : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      {titleCard.subtextEntryOrder === "sequential" && (
+                        <SliderInput
+                          label="Pause Between"
+                          value={titleCard.subtextSequenceGapMs ?? 0}
+                          min={-500}
+                          max={2000}
+                          step={50}
+                          nudgeStep={25}
+                          suffix="ms"
+                          inputWidthClass="w-14"
+                          onChange={(subtextSequenceGapMs) =>
+                            onChangeTitleCard({
+                              subtextSequenceGapMs: Math.round(subtextSequenceGapMs),
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
                 }
               />
 

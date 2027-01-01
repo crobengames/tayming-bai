@@ -1,6 +1,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { MAX_GRADIENT_COLORS, type GradientDirection } from "../../shared/types";
 import { buildLinearGradientCss } from "../../shared/colorUtils";
+import { ColorHexInput } from "./ColorHexInput";
 
 const GRADIENT_PRESETS: ReadonlyArray<{ label: string; colors: string[] }> = [
   { label: "Brand", colors: ["#3771c8", "#00aa00", "#ff6600"] },
@@ -89,15 +90,14 @@ export function ColorFillControl({
       </div>
 
       {colorMode === "solid" ? (
-        <div className="flex items-center gap-2">
-          <input
-            type="color"
-            value={solidColor}
-            onChange={(e) => onChangeSolidColor(e.target.value)}
-            className="h-7 w-10 rounded"
-          />
-          <span className="font-mono text-[11px] text-neutral-300">{solidColor}</span>
-        </div>
+        <ColorHexInput
+          value={solidColor}
+          fallback="#ffffff"
+          onChange={onChangeSolidColor}
+          title={label}
+          placeholder="#ffffff"
+          swatchClassName="h-7 w-10 shrink-0 rounded"
+        />
       ) : (
         <div className="space-y-2">
           <div

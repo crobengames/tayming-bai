@@ -47,7 +47,11 @@ import {
 } from "./shared/exportTiming";
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "./shared/presets";
 import { applyOffset } from "./shared/subtitles";
-import { resolveEndCardTiming, resolveTitleCardTiming } from "./shared/titleCard";
+import {
+  resolveEndCardTiming,
+  resolveExportDeadAir,
+  resolveTitleCardTiming,
+} from "./shared/titleCard";
 import type { FadeConfigPatch, TrimRangePatch } from "./shared/waveform";
 import { errorMessage } from "./api/client";
 import { fetchExportLocation } from "./api/exportApi";
@@ -83,7 +87,7 @@ import {
   useTimelineSnapPreference,
 } from "./hooks/useProjectDraft";
 import { useEditorHistory, type CommitOptions } from "./hooks/useEditorHistory";
-import { useAudioPlayback } from "./hooks/useAudioPlayback";
+import { useAudioPlayback, type PlaybackDeadAirBounds } from "./hooks/useAudioPlayback";
 import { useAudioVisualizerData } from "./hooks/useAudioVisualizerData";
 import { useAudioWaveform } from "./hooks/useAudioWaveform";
 import { useAvailableFonts } from "./hooks/useAvailableFonts";
@@ -247,9 +251,11 @@ export default function App() {
   }, [saveSuccessNotice]);
 
   // Playback engine (isolated 60fps store + Web Audio analyser + AudioContext lifecycle)
+  const deadAirRef = useRef<PlaybackDeadAirBounds>({ introDeadAirSec: 0, outroDeadAirSec: 0 });
   const playback = useAudioPlayback({
     audioAsset,
     exportConfig,
+    deadAirRef,
     onError: setToastError,
   });
 
@@ -1092,6 +1098,8 @@ export default function App() {
           charBackground: tc.charBackground
             ? cloneCharBackgroundConfig(tc.charBackground)
             : undefined,
+          subtextEntryOrder: tc.subtextEntryOrder,
+          subtextSequenceGapMs: tc.subtextSequenceGapMs,
           subtextStyles: (tc.subtextStyles ?? []).map(cloneCardSubtextStyle),
         },
       };
@@ -1441,14 +1449,66 @@ export default function App() {
     [exportConfig.trimStartSec, exportConfig.trimEndSec, playback.duration]
   );
 
+  const exportDeadAir = useMemo(
+    () =>
+      resolveExportDeadAir({
+        titleCard,
+        titleCardText,
+        endCard,
+        endCardText,
+        shiftedCues: shiftedCuesForTiming,
+        clipStartSec: activeTrimRange.startSec,
+        clipAudioDurationSec: activeTrimRange.clipDurationSec,
+        lyricsEnabled: style.enabled !== false,
+      }),
+    [
+      titleCard,
+      titleCardText,
+      endCard,
+      endCardText,
+      shiftedCuesForTiming,
+      activeTrimRange.startSec,
+      activeTrimRange.clipDurationSec,
+      style.enabled,
+    ]
+  );
+  deadAirRef.current = {
+    introDeadAirSec: exportDeadAir.introDeadAirSec,
+    outroDeadAirSec: exportDeadAir.outroDeadAirSec,
+  };
+
+  // Clamp paused virtual playhead back within bounds if dead air is reduced or turned off
+  useEffect(() => {
+    if (playback.isPlaying) return;
+    const t = playback.playbackStore.getTime();
+    const minAllowed = Math.min(0, activeTrimRange.startSec - exportDeadAir.introDeadAirSec);
+    const maxAllowed = Math.max(
+      playback.duration,
+      activeTrimRange.endSec + exportDeadAir.outroDeadAirSec
+    );
+    if (t < minAllowed - 0.005) {
+      playback.playbackStore.setTime(minAllowed);
+    } else if (playback.duration > 0 && t > maxAllowed + 0.005) {
+      playback.playbackStore.setTime(maxAllowed);
+    }
+  }, [
+    playback.isPlaying,
+    playback.playbackStore,
+    playback.duration,
+    activeTrimRange.startSec,
+    activeTrimRange.endSec,
+    exportDeadAir.introDeadAirSec,
+    exportDeadAir.outroDeadAirSec,
+  ]);
+
   const titleCardTiming = useMemo(
     () =>
       resolveTitleCardTiming({
         config: titleCard,
         text: titleCardText,
         shiftedCues: shiftedCuesForTiming,
-        clipStartSec: activeTrimRange.startSec,
-        clipDurationSec: activeTrimRange.clipDurationSec,
+        clipStartSec: activeTrimRange.startSec - exportDeadAir.introDeadAirSec,
+        clipDurationSec: exportDeadAir.totalOutputSec,
         lyricsEnabled: style.enabled !== false,
         lyricsStyleY: style.y,
       }),
@@ -1457,7 +1517,8 @@ export default function App() {
       titleCardText,
       shiftedCuesForTiming,
       activeTrimRange.startSec,
-      activeTrimRange.clipDurationSec,
+      exportDeadAir.introDeadAirSec,
+      exportDeadAir.totalOutputSec,
       style.enabled,
       style.y,
     ]
@@ -1469,8 +1530,8 @@ export default function App() {
         config: endCard,
         text: endCardText,
         shiftedCues: shiftedCuesForTiming,
-        clipStartSec: activeTrimRange.startSec,
-        clipDurationSec: activeTrimRange.clipDurationSec,
+        clipStartSec: activeTrimRange.startSec - exportDeadAir.introDeadAirSec,
+        clipDurationSec: exportDeadAir.totalOutputSec,
         lyricsEnabled: style.enabled !== false,
       }),
     [
@@ -1478,7 +1539,8 @@ export default function App() {
       endCardText,
       shiftedCuesForTiming,
       activeTrimRange.startSec,
-      activeTrimRange.clipDurationSec,
+      exportDeadAir.introDeadAirSec,
+      exportDeadAir.totalOutputSec,
       style.enabled,
     ]
   );
@@ -1627,6 +1689,8 @@ export default function App() {
           offsetMs={exportConfig.offsetMs}
           exportTrimStartSec={exportConfig.trimStartSec}
           exportTrimEndSec={exportConfig.trimEndSec}
+          introDeadAirSec={exportDeadAir.introDeadAirSec}
+          outroDeadAirSec={exportDeadAir.outroDeadAirSec}
           trimFadeEdges={exportConfig.trimFadeEdges}
           fadeInEnabled={exportConfig.fadeInEnabled}
           fadeInSec={exportConfig.fadeInSec}
@@ -1725,6 +1789,7 @@ export default function App() {
                 endCard={endCard}
                 endCardText={endCardText}
                 endCardTiming={endCardTiming}
+                deadAir={exportDeadAir}
                 aspectRatio={exportConfig.aspectRatio}
                 charBgAssets={charBgAssets}
                 sampleLyricText={cues[0]?.text || "Your timed lyrics appear here"}

@@ -22,7 +22,6 @@ import {
   evaluateCharIdleAtTime,
   evaluateCharTransitionTransform,
   getCharBgPoolCount,
-  isAdvancedTransition,
   isWipeTransition,
   resolveCharBgTiles,
   tokenizeTextLines,
@@ -35,6 +34,7 @@ import {
 import {
   TITLE_CARD_SLIDE_OFFSET_MULT,
   TITLE_CARD_ZOOM_MIN_SCALE,
+  resolveCardBlockTimings,
   type ResolvedCardTimingBase,
   type TitleCardLayoutMetrics,
 } from "../shared/titleCard";
@@ -837,8 +837,11 @@ export function drawAdvancedTextBlock(params: DrawAdvancedTextBlockParams): void
     targetCtx.restore();
   };
 
-  // Standard path: draw directly onto destination canvas
-  if (!hasGlitchPass) {
+  // Fast path: draw directly onto destination canvas when fully opaque or no stroke bleed risk
+  const needsAlphaComposite =
+    !hasGlitchPass && finalBlockOpacity < 0.995 && !boxEnabled && outlineWidth > 0;
+
+  if (!hasGlitchPass && !needsAlphaComposite) {
     ctx.save();
     ctx.globalAlpha *= finalBlockOpacity;
     renderInner(ctx, anchorX + blockIdle.dx, centerY + blockTrans.blockTranslateYPx + blockIdle.dy);
@@ -846,35 +849,49 @@ export function drawAdvancedTextBlock(params: DrawAdvancedTextBlockParams): void
     return;
   }
 
-  // Glitch path: render block into scratch canvas, then composite RGB split + horizontal slices
+  // Offscreen scratch path: avoids stroke bleed-through when opacity < 1, or enables glitch post-pass
+  const maxScale = Math.max(
+    1,
+    scale * blockTrans.blockScale * Math.max(blockIdle.scaleX, blockIdle.scaleY)
+  );
   const marginX = Math.ceil(
     Math.max(fontSizePx * 1.1, padBgX + outlineWidth * 3 + shadowDepth * 3 + blockIdle.rgbSplitPx * 2 + 24)
   );
   const marginY = Math.ceil(
     Math.max(fontSizePx * 0.9, padBgY + outlineWidth * 3 + shadowDepth * 3 + 24)
   );
-  const scratchW = Math.max(4, Math.ceil(measured.maxLineWidth * Math.max(1, scale) + marginX * 2));
-  const scratchH = Math.max(4, Math.ceil(measured.totalHeight * Math.max(1, scale) + marginY * 2));
+  const scratchW = Math.max(4, Math.ceil(measured.maxLineWidth * maxScale + marginX * 2));
+  const scratchH = Math.max(4, Math.ceil(measured.totalHeight * maxScale + marginY * 2));
   const scratch = ensureScratchCanvas("base", scratchW, scratchH);
   const sctx = scratch.getContext("2d");
   if (!sctx) return;
 
-  const localOriginX = marginX - boxLeft * Math.max(1, scale);
+  const localOriginX = marginX - boxLeft * maxScale;
   const localOriginY = scratchH / 2;
+  sctx.save();
+  sctx.globalAlpha = 1;
   sctx.clearRect(0, 0, scratchW, scratchH);
   renderInner(sctx, localOriginX, localOriginY);
+  sctx.restore();
+
+  const dstX = anchorX + blockIdle.dx - localOriginX;
+  const dstY = centerY + blockTrans.blockTranslateYPx + blockIdle.dy - localOriginY;
 
   ctx.save();
   ctx.globalAlpha *= finalBlockOpacity;
-  compositeGlitchPostPass({
-    targetCtx: ctx,
-    sourceCanvas: scratch,
-    srcW: scratchW,
-    srcH: scratchH,
-    dstX: anchorX + blockIdle.dx - localOriginX,
-    dstY: centerY + blockTrans.blockTranslateYPx + blockIdle.dy - localOriginY,
-    idle: blockIdle,
-  });
+  if (hasGlitchPass) {
+    compositeGlitchPostPass({
+      targetCtx: ctx,
+      sourceCanvas: scratch,
+      srcW: scratchW,
+      srcH: scratchH,
+      dstX,
+      dstY,
+      idle: blockIdle,
+    });
+  } else {
+    ctx.drawImage(scratch, 0, 0, scratchW, scratchH, dstX, dstY, scratchW, scratchH);
+  }
   ctx.restore();
 }
 
@@ -911,19 +928,19 @@ export function drawAdvancedCard(params: {
         ? centerX + boxW / 2
         : centerX;
   const baseY = config.y * height;
-  const cardOutline = Math.max(0, config.outlineWidth * layout.scaleFactor);
-  const cardShadow = Math.max(0, config.shadowDepth * layout.scaleFactor);
 
-  for (const blk of layout.blocks) {
-    const transSec =
-      blk.transitionEffect === "none" ? 0 : Math.max(0, blk.transitionMs) / 1000;
-    const wantsEnter =
-      timing.enterSec > 0 ||
-      (blk.role === "subtext" &&
-        (isAdvancedTransition(blk.transitionEffect) ||
-          (blk.transitionOptions.enterDelayMs ?? 0) > 0));
-    const enterSec = wantsEnter ? Math.min(transSec, timing.durationSec * 0.85) : 0;
-    const exitSec = timing.exitSec > 0 ? Math.min(transSec, timing.durationSec * 0.85) : 0;
+  const blockTimings = resolveCardBlockTimings({
+    blocks: layout.blocks,
+    timing,
+    subtextEntryOrder: config.subtextEntryOrder,
+    subtextSequenceGapMs: config.subtextSequenceGapMs,
+  });
+
+  for (let i = 0; i < layout.blocks.length; i++) {
+    const blk = layout.blocks[i];
+    const bt = blockTimings[i];
+    const blkOutline = Math.max(0, blk.outlineWidth * layout.scaleFactor);
+    const blkShadow = Math.max(0, blk.shadowDepth * layout.scaleFactor);
     const useGrad = blk.colorMode === "gradient" && blk.gradientColors.length >= 2;
 
     drawAdvancedTextBlock({
@@ -940,10 +957,10 @@ export function drawAdvancedCard(params: {
       gradientColors: useGrad ? blk.gradientColors : undefined,
       gradientDirection: blk.gradientDirection,
       opacity: blk.opacity,
-      outlineWidth: cardOutline,
-      outlineColor: config.outlineColor,
-      shadowDepth: cardShadow,
-      shadowColor: config.shadowColor || "#000000",
+      outlineWidth: blkOutline,
+      outlineColor: blk.outlineColor,
+      shadowDepth: blkShadow,
+      shadowColor: blk.shadowColor || "#000000",
       boxEnabled: config.boxEnabled,
       boxColor: config.boxColor,
       boxOpacity: config.boxOpacity,
@@ -951,11 +968,14 @@ export function drawAdvancedCard(params: {
       lineHeightMult: blk.lineHeightMult,
       scaleFactor: layout.scaleFactor,
       transitionEffect: blk.transitionEffect,
-      transitionOptions: blk.transitionOptions,
+      transitionOptions: {
+        ...blk.transitionOptions,
+        enterDelayMs: Math.round(bt.enterDelaySec * 1000),
+      },
       startSec: timing.startSec,
       endSec: timing.endSec,
-      enterSec,
-      exitSec,
+      enterSec: bt.enterSec,
+      exitSec: bt.exitSec,
       playbackSec,
       holdAtEndBoundary: timing.holdAtEndBoundary,
       idleEffect: blk.idleEffect,

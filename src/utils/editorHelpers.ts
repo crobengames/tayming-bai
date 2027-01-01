@@ -305,6 +305,8 @@ export const TITLE_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardConfig> = ne
   "charBackground",
   "transitionOptions",
   "subtextStyles",
+  "subtextSequenceGapMs",
+  "introDeadAirSec",
 ]);
 
 export const TITLE_CARD_TEXT_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardText> = new Set([
@@ -339,6 +341,8 @@ export const END_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof EndCardConfig> = new Se
   "charBackground",
   "transitionOptions",
   "subtextStyles",
+  "subtextSequenceGapMs",
+  "outroDeadAirSec",
 ]);
 
 export const EXPORT_CONTINUOUS_KEYS: ReadonlySet<keyof ExportConfig> = new Set([

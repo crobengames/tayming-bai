@@ -17,13 +17,15 @@ import {
   DEFAULT_END_CARD_CONFIG,
   resolveCardSubtexts,
   type AspectRatio,
+  type CardDeadAirMode,
+  type CardSubtextEntryOrder,
   type EndCardBehavior,
   type EndCardConfig,
   type MediaAsset,
   type TitleCardText,
 } from "../shared/types";
 import { computeTitleCardPositionPresets } from "../shared/positionPresets";
-import type { ResolvedEndCardTiming } from "../shared/titleCard";
+import type { ResolvedEndCardTiming, ResolvedExportDeadAir } from "../shared/titleCard";
 import { SliderInput } from "./SliderInput";
 import { CardSubtextsEditor } from "./ui/CardSubtextsEditor";
 import { CharBgControls } from "./ui/CharBgControls";
@@ -37,6 +39,7 @@ interface EndCardControlsProps {
   endCardText: TitleCardText;
   aspectRatio: AspectRatio;
   timing: ResolvedEndCardTiming;
+  deadAir?: ResolvedExportDeadAir;
   charBgAssets?: Readonly<Record<string, MediaAsset>>;
   previewTextMotion?: boolean;
   onTogglePreviewTextMotion?: () => void;
@@ -63,6 +66,7 @@ export const EndCardControls = memo(function EndCardControls({
   endCardText,
   aspectRatio,
   timing,
+  deadAir,
   charBgAssets,
   previewTextMotion = false,
   onTogglePreviewTextMotion,
@@ -260,6 +264,73 @@ export const EndCardControls = memo(function EndCardControls({
               </div>
             )}
 
+            {/* Optional Silent Dead Air After Music */}
+            <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#1e1e1e] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-neutral-300">
+                  Dead Air After Music
+                </span>
+                <span className="text-[10px] text-neutral-500">Optional</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: "none", label: "Off", desc: "Default" },
+                    { id: "auto-fit", label: "Auto-Fit", desc: "Only needed" },
+                    { id: "fixed", label: "Fixed", desc: "Set silence" },
+                  ] as Array<{ id: CardDeadAirMode; label: string; desc: string }>
+                ).map((opt) => {
+                  const active = (endCard.outroDeadAirMode ?? "none") === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeEndCard({ outroDeadAirMode: opt.id })}
+                      className={`rounded border px-1.5 py-1 text-left transition ${
+                        active
+                          ? "border-[#00AA00] bg-[#00AA00]/20 text-white"
+                          : "border-[#434343] bg-[#161616] text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
+                      }`}
+                    >
+                      <div className="truncate text-[10px] font-semibold">{opt.label}</div>
+                      <div className="truncate text-[9px] text-neutral-400">{opt.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {endCard.outroDeadAirMode === "fixed" && (
+                <SliderInput
+                  label="Silent Outro"
+                  value={endCard.outroDeadAirSec ?? 3.0}
+                  min={0.5}
+                  max={15}
+                  step={0.5}
+                  decimals={1}
+                  suffix="s"
+                  onChange={(outroDeadAirSec) =>
+                    onChangeEndCard({ outroDeadAirSec: Number(outroDeadAirSec.toFixed(2)) })
+                  }
+                />
+              )}
+
+              {endCard.outroDeadAirMode && endCard.outroDeadAirMode !== "none" && deadAir && (
+                <div className="text-[10px] text-neutral-400">
+                  {deadAir.outroDeadAirSec > 0.01 ? (
+                    <>
+                      Adds{" "}
+                      <span className="font-mono text-emerald-300">
+                        +{deadAir.outroDeadAirSec.toFixed(2)}s
+                      </span>{" "}
+                      silent dead air after music so the End Card fits cleanly.
+                    </>
+                  ) : (
+                    <>0.0s dead air needed — your song&apos;s natural outro already fits the card.</>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Skipped notice */}
             {timing.skipped && timing.skipReason === "outro-too-short" && (
               <div className="flex items-start gap-2 rounded border border-[#3771C8]/50 bg-[#3771C8]/15 px-2.5 py-2 text-[11px] text-blue-100">
@@ -308,17 +379,64 @@ export const EndCardControls = memo(function EndCardControls({
                   onChangeEndCard({ transitionOptions })
                 }
                 extraBottomSlot={
-                  endCard.transitionEffect !== "none" ? (
-                    <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
-                      <span className="text-[11px] text-neutral-300">Animate out at end</span>
-                      <input
-                        type="checkbox"
-                        checked={endCard.animateOut}
-                        onChange={(e) => onChangeEndCard({ animateOut: e.target.checked })}
-                        className="h-3.5 w-3.5 accent-[#3771C8]"
-                      />
-                    </label>
-                  ) : null
+                  <div className="space-y-2">
+                    {endCard.transitionEffect !== "none" && (
+                      <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                        <span className="text-[11px] text-neutral-300">Animate out at end</span>
+                        <input
+                          type="checkbox"
+                          checked={endCard.animateOut}
+                          onChange={(e) => onChangeEndCard({ animateOut: e.target.checked })}
+                          className="h-3.5 w-3.5 accent-[#3771C8]"
+                        />
+                      </label>
+                    )}
+
+                    {/* Subtext Entry Sequencing */}
+                    <div className="space-y-1.5 border-t border-[#343434] pt-2">
+                      <span className="block text-[11px] font-medium text-neutral-300">
+                        Subtext Entry Order
+                      </span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: "together", label: "With Heading" },
+                            { id: "sequential", label: "One After Another" },
+                          ] as Array<{ id: CardSubtextEntryOrder; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChangeEndCard({ subtextEntryOrder: opt.id })}
+                            className={`rounded border px-2 py-1 text-[10px] font-medium transition ${
+                              (endCard.subtextEntryOrder ?? "together") === opt.id
+                                ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
+                                : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      {endCard.subtextEntryOrder === "sequential" && (
+                        <SliderInput
+                          label="Pause Between"
+                          value={endCard.subtextSequenceGapMs ?? 0}
+                          min={-500}
+                          max={2000}
+                          step={50}
+                          nudgeStep={25}
+                          suffix="ms"
+                          inputWidthClass="w-14"
+                          onChange={(subtextSequenceGapMs) =>
+                            onChangeEndCard({
+                              subtextSequenceGapMs: Math.round(subtextSequenceGapMs),
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
                 }
               />
 
