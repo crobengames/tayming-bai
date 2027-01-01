@@ -46,6 +46,7 @@ import {
   evaluateTitleCardAtTime,
   resolveEndCardTiming,
   resolveTitleCardTiming,
+  shiftCuesByDelay,
   type ResolvedCardTimingBase,
 } from "../../src/shared/titleCard.js";
 import { getFfmpegPath } from "./binaries.js";
@@ -706,6 +707,7 @@ export async function renderLyricsColorOverlayMovie(params: {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
 }): Promise<RenderedColorOverlayMovie | null> {
   const { jobDir, fileName, sprites, width, height, fps, offsetMs, clipDurationSec, maxDurationSec } =
     params;
@@ -719,7 +721,7 @@ export async function renderLyricsColorOverlayMovie(params: {
   );
   const hasTrim =
     typeof params.trimStartSec === "number" || typeof params.trimEndSec === "number";
-  const clippedCues = hasTrim
+  const rawClipped = hasTrim
     ? clipCuesToRange(
         fullShifted,
         params.trimStartSec ?? 0,
@@ -728,6 +730,10 @@ export async function renderLyricsColorOverlayMovie(params: {
           fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
       )
     : fullShifted;
+  const clippedCues =
+    params.introDeadAirSec && params.introDeadAirSec > 0
+      ? shiftCuesByDelay(rawClipped, params.introDeadAirSec)
+      : rawClipped;
 
   if (clippedCues.length === 0) return null;
 
@@ -1198,6 +1204,7 @@ function resolveClipCues(opts: {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
 }): LyricCue[] {
   const fullShifted = applyOffset(
     sanitizeCues(opts.cues, opts.maxDurationSec),
@@ -1206,7 +1213,7 @@ function resolveClipCues(opts: {
   );
   const hasTrim =
     typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
-  return hasTrim
+  const clipped = hasTrim
     ? clipCuesToRange(
         fullShifted,
         opts.trimStartSec ?? 0,
@@ -1215,6 +1222,9 @@ function resolveClipCues(opts: {
           fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
       )
     : fullShifted;
+  return opts.introDeadAirSec && opts.introDeadAirSec > 0
+    ? shiftCuesByDelay(clipped, opts.introDeadAirSec)
+    : clipped;
 }
 
 export async function renderTitleCardColorOverlayMovie(params: {
@@ -1233,6 +1243,7 @@ export async function renderTitleCardColorOverlayMovie(params: {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
 }): Promise<RenderedColorOverlayMovie | null> {
   const normalizedConfig = normalizeTitleCardConfig(params.config);
   const normalizedText = normalizeTitleCardText(params.text);
@@ -1275,6 +1286,7 @@ export async function renderEndCardColorOverlayMovie(params: {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
 }): Promise<RenderedColorOverlayMovie | null> {
   const normalizedConfig = normalizeEndCardConfig(params.config);
   const normalizedText = normalizeTitleCardText(params.text);

@@ -44,15 +44,16 @@ import {
   evaluateBlockTransitionAtTime,
   evaluateCharIdleAtTime,
   evaluateCharTransitionTransform,
-  isAdvancedTransition,
   isWipeTransition,
   resolveCharBgTiles,
   tokenizeTextLines,
   type EvaluatedBlockIdle,
 } from "../../src/shared/textEffects.js";
 import {
+  resolveCardBlockTimings,
   resolveEndCardTiming,
   resolveTitleCardTiming,
+  shiftCuesByDelay,
   TITLE_CARD_SLIDE_OFFSET_MULT,
   TITLE_CARD_ZOOM_MIN_SCALE,
   type ResolvedCardTimingBase,
@@ -854,6 +855,7 @@ function resolveClipCues(opts: {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
 }): LyricCue[] {
   const fullShifted = applyOffset(
     sanitizeCues(opts.cues, opts.maxDurationSec),
@@ -862,7 +864,7 @@ function resolveClipCues(opts: {
   );
   const hasTrim =
     typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
-  return hasTrim
+  const clipped = hasTrim
     ? clipCuesToRange(
         fullShifted,
         opts.trimStartSec ?? 0,
@@ -871,6 +873,9 @@ function resolveClipCues(opts: {
           fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
       )
     : fullShifted;
+  return opts.introDeadAirSec && opts.introDeadAirSec > 0
+    ? shiftCuesByDelay(clipped, opts.introDeadAirSec)
+    : clipped;
 }
 
 async function renderAdvancedCardMovieInternal(params: {
@@ -884,6 +889,8 @@ async function renderAdvancedCardMovieInternal(params: {
   fps: number;
   visualizerTrack?: VisualizerTrackData | null;
   trimStartSec?: number;
+  introDeadAirSec?: number;
+  audioClipDurationSec?: number;
 }): Promise<RenderedColorOverlayMovie | null> {
   const {
     jobDir,
@@ -896,6 +903,8 @@ async function renderAdvancedCardMovieInternal(params: {
     fps,
     visualizerTrack = null,
     trimStartSec = 0,
+    introDeadAirSec = 0,
+    audioClipDurationSec,
   } = params;
   if (!config.enabled || !timing.shouldRender || bundle.blocks.length === 0) return null;
 
@@ -903,6 +912,20 @@ async function renderAdvancedCardMovieInternal(params: {
   const cutouts = decodeSpriteMap(bundle.cutoutSprites);
   const anchorX = getAlignedAnchorX(width, config.x, config.maxWidthPct, config.align);
   const baseY = config.y * height;
+
+  // Resolve sequential / together block entry timings identically to Live Preview & Browser Export
+  const blockTimings = resolveCardBlockTimings({
+    blocks: bundle.blocks.map((plan) => ({
+      role: plan.role === "subtext" ? "subtext" : "title",
+      transitionEffect: plan.transitionEffect as TitleCardConfig["transitionEffect"],
+      transitionMs: plan.transitionMs,
+      transitionOptions: plan.transitionOptions,
+      entryTimingMode: plan.entryTimingMode ?? "match-card",
+    })),
+    timing,
+    subtextEntryOrder: bundle.subtextEntryOrder ?? config.subtextEntryOrder,
+    subtextSequenceGapMs: bundle.subtextSequenceGapMs ?? config.subtextSequenceGapMs,
+  });
 
   // Compute generous tight bounding box covering cutouts, scatter, drop, shake, and glitch excursions
   let minX = width;
@@ -947,19 +970,23 @@ async function renderAdvancedCardMovieInternal(params: {
     totalFrames,
     renderFrame: (frameIndex, reuseBuf) => {
       const t = Math.min(timing.endSec, timing.startSec + frameIndex / fps);
-      const sourceT = trimStartSec + t;
-      const audioEnergy = visualizerTrack
-        ? sampleParticleAudioEnergy(visualizerTrack, sourceT, 1)
-        : 0;
+      const audioRelSec = t - introDeadAirSec;
+      const inAudioWindow =
+        audioRelSec >= -0.001 &&
+        (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
+      const audioEnergy =
+        inAudioWindow && visualizerTrack
+          ? sampleParticleAudioEnergy(visualizerTrack, trimStartSec + audioRelSec, 1)
+          : 0;
 
       // Fast static-hold frame signature when no idle effect and outside enter/exit windows
       let isStaticHold = !anyAnimatedIdle;
       if (isStaticHold) {
-        for (const plan of bundle.blocks) {
-          const delaySec = (plan.transitionOptions.enterDelayMs ?? 0) / 1000;
-          const transSec = plan.transitionEffect === "none" ? 0 : plan.transitionMs / 1000;
-          const inEnter = t <= timing.startSec + delaySec + transSec + 0.04;
-          const inExit = timing.exitSec > 0 && t >= timing.endSec - transSec - 0.04;
+        for (let i = 0; i < bundle.blocks.length; i++) {
+          const plan = bundle.blocks[i];
+          const bt = blockTimings[i];
+          const inEnter = t <= timing.startSec + bt.enterDelaySec + bt.enterSec + 0.04;
+          const inExit = bt.exitSec > 0 && t >= timing.endSec - bt.exitSec - 0.04;
           const hasCursor = plan.transitionEffect === "typewriter" && plan.transitionOptions.showCursor;
           if (inEnter || inExit || hasCursor) {
             isStaticHold = false;
@@ -972,29 +999,30 @@ async function renderAdvancedCardMovieInternal(params: {
       reuseBuf.fill(0);
       let drewAny = false;
 
-      for (const plan of bundle.blocks) {
-        const transSec = plan.transitionEffect === "none" ? 0 : Math.max(0, plan.transitionMs) / 1000;
-        const wantsEnter =
-          timing.enterSec > 0 ||
-          (plan.role === "subtext" &&
-            (isAdvancedTransition(plan.transitionEffect) ||
-              (plan.transitionOptions.enterDelayMs ?? 0) > 0));
-        const enterSec = wantsEnter ? Math.min(transSec, timing.durationSec * 0.85) : 0;
-        const exitSec = timing.exitSec > 0 ? Math.min(transSec, timing.durationSec * 0.85) : 0;
+      for (let i = 0; i < bundle.blocks.length; i++) {
+        const plan = bundle.blocks[i];
+        const bt = blockTimings[i];
+        const resolvedPlan: AdvancedTextBlockPlan = {
+          ...plan,
+          transitionOptions: {
+            ...plan.transitionOptions,
+            enterDelayMs: Math.round(bt.enterDelaySec * 1000),
+          },
+        };
 
         const drew = compositeAdvancedBlockToBuffer({
           dst: reuseBuf,
           dstWidth: crop.width,
           dstHeight: crop.height,
-          plan,
+          plan: resolvedPlan,
           glyphs,
           cutouts,
           anchorX: anchorX - crop.x,
           centerY: baseY + plan.centerOffsetY - crop.y,
           startSec: timing.startSec,
           endSec: timing.endSec,
-          enterSec,
-          exitSec,
+          enterSec: bt.enterSec,
+          exitSec: bt.exitSec,
           playbackSec: t,
           holdAtEndBoundary: timing.holdAtEndBoundary,
           audioEnergy,
@@ -1030,9 +1058,11 @@ export async function renderAdvancedTitleCardOverlayMovie(params: {
   fps: number;
   offsetMs: number;
   clipDurationSec: number;
+  audioClipDurationSec?: number;
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
   visualizerTrack?: VisualizerTrackData | null;
 }): Promise<RenderedColorOverlayMovie | null> {
   const normalizedConfig = normalizeTitleCardConfig(params.config);
@@ -1057,6 +1087,8 @@ export async function renderAdvancedTitleCardOverlayMovie(params: {
     fps: params.fps,
     visualizerTrack: params.visualizerTrack,
     trimStartSec: params.trimStartSec ?? 0,
+    introDeadAirSec: params.introDeadAirSec ?? 0,
+    audioClipDurationSec: params.audioClipDurationSec,
   });
 }
 
@@ -1073,9 +1105,11 @@ export async function renderAdvancedEndCardOverlayMovie(params: {
   fps: number;
   offsetMs: number;
   clipDurationSec: number;
+  audioClipDurationSec?: number;
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
   visualizerTrack?: VisualizerTrackData | null;
 }): Promise<RenderedColorOverlayMovie | null> {
   const normalizedConfig = normalizeEndCardConfig(params.config);
@@ -1100,6 +1134,8 @@ export async function renderAdvancedEndCardOverlayMovie(params: {
     fps: params.fps,
     visualizerTrack: params.visualizerTrack,
     trimStartSec: params.trimStartSec ?? 0,
+    introDeadAirSec: params.introDeadAirSec ?? 0,
+    audioClipDurationSec: params.audioClipDurationSec,
   });
 }
 
@@ -1114,9 +1150,11 @@ export async function renderAdvancedLyricsOverlayMovie(params: {
   fps: number;
   offsetMs: number;
   clipDurationSec: number;
+  audioClipDurationSec?: number;
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
   visualizerTrack?: VisualizerTrackData | null;
 }): Promise<RenderedColorOverlayMovie | null> {
   const {
@@ -1127,8 +1165,10 @@ export async function renderAdvancedLyricsOverlayMovie(params: {
     height,
     fps,
     clipDurationSec,
+    audioClipDurationSec,
     visualizerTrack = null,
     trimStartSec = 0,
+    introDeadAirSec = 0,
   } = params;
   const normalizedStyle = normalizeLyricsStyleConfig(params.style);
   if (!normalizedStyle.enabled) return null;
@@ -1256,10 +1296,14 @@ export async function renderAdvancedLyricsOverlayMovie(params: {
     totalFrames,
     renderFrame: (frameIndex, reuseBuf) => {
       const t = frameIndex / fps;
-      const sourceT = trimStartSec + t;
-      const audioEnergy = visualizerTrack
-        ? sampleParticleAudioEnergy(visualizerTrack, sourceT, 1)
-        : 0;
+      const audioRelSec = t - introDeadAirSec;
+      const inAudioWindow =
+        audioRelSec >= -0.001 &&
+        (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
+      const audioEnergy =
+        inAudioWindow && visualizerTrack
+          ? sampleParticleAudioEnergy(visualizerTrack, trimStartSec + audioRelSec, 1)
+          : 0;
 
       reuseBuf.fill(0);
       let drewAny = false;

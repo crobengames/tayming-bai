@@ -48,6 +48,7 @@ import {
 } from "../../src/shared/exportTiming.js";
 import {
   createVisualizerFrame,
+  fillSilentVisualizerFrame,
   sampleVisualizerFrameAtTime,
   type VisualizerTrackData,
 } from "../../src/shared/visualizerEngine.js";
@@ -61,7 +62,8 @@ import {
   computeMaxCharsPerLine,
   wrapLyricText,
 } from "../../src/shared/lyricLayout.js";
-import { computeTitleCardLayout } from "../../src/shared/titleCard.js";
+import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
+import { computeTitleCardLayout, resolveExportDeadAir } from "../../src/shared/titleCard.js";
 import {
   generateAssSubtitle,
   generateEndCardAss,
@@ -543,12 +545,27 @@ function appendAudioFilterStage(params: {
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
   safeDuration: number;
+  audioClipDurationSec?: number;
+  introDeadAirSec?: number;
+  outroDeadAirSec?: number;
 }): { audioMapArg: string } {
-  const { filters, trimRange, fadeConfig, safeDuration } = params;
-  if (!trimRange.isTrimmed && !fadeConfig.fadeAudio) {
+  const {
+    filters,
+    trimRange,
+    fadeConfig,
+    safeDuration,
+    audioClipDurationSec,
+    introDeadAirSec = 0,
+    outroDeadAirSec = 0,
+  } = params;
+  const hasIntroDeadAir = introDeadAirSec > 0.001;
+  const hasOutroDeadAir = outroDeadAirSec > 0.001;
+
+  if (!trimRange.isTrimmed && !fadeConfig.fadeAudio && !hasIntroDeadAir && !hasOutroDeadAir) {
     return { audioMapArg: "0:a:0" };
   }
 
+  const musicDuration = Math.max(0.1, audioClipDurationSec ?? safeDuration);
   const audioChain: string[] = [];
   if (trimRange.isTrimmed) {
     audioChain.push(
@@ -561,11 +578,20 @@ function appendAudioFilterStage(params: {
       audioChain.push(`afade=t=in:st=0:d=${fadeConfig.fadeInSec.toFixed(3)}`);
     }
     if (fadeConfig.fadeOutSec > 0) {
-      const fadeOutStart = Math.max(0, safeDuration - fadeConfig.fadeOutSec);
+      const fadeOutStart = Math.max(0, musicDuration - fadeConfig.fadeOutSec);
       audioChain.push(
         `afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeConfig.fadeOutSec.toFixed(3)}`
       );
     }
+  }
+  if (hasIntroDeadAir) {
+    audioChain.push(`adelay=${Math.round(introDeadAirSec * 1000)}:all=1`);
+  }
+  if (hasOutroDeadAir) {
+    audioChain.push(`apad=pad_dur=${outroDeadAirSec.toFixed(3)}`);
+  }
+  if (hasIntroDeadAir || hasOutroDeadAir) {
+    audioChain.push(`atrim=duration=${safeDuration.toFixed(3)}`, "asetpts=PTS-STARTPTS");
   }
 
   filters.push(`[0:a:0]${audioChain.join(",")}[aout]`);
@@ -766,6 +792,8 @@ export function buildFfmpegArgs(params: {
   visualizer?: VisualizerConfig;
   exportConfig: ExportConfig;
   precomputedTrimRange?: ExportTrimRange;
+  introDeadAirSec?: number;
+  outroDeadAirSec?: number;
 }): FilterGraphResult {
   const {
     audioPath,
@@ -800,6 +828,8 @@ export function buildFfmpegArgs(params: {
     visualizer,
     exportConfig,
     precomputedTrimRange,
+    introDeadAirSec = 0,
+    outroDeadAirSec = 0,
   } = params;
 
   const normalizedBg = normalizeBackgroundConfig(background);
@@ -814,10 +844,23 @@ export function buildFfmpegArgs(params: {
       trimEndSec: exportConfig.trimEndSec,
       totalDurationSec: fullDurationSec,
     });
-  const safeDuration = Math.max(
+  const safeIntroDeadAir = Math.max(0, introDeadAirSec);
+  const safeOutroDeadAir = Math.max(0, outroDeadAirSec);
+  const audioClipDurationSec = Math.max(
     0.5,
     trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec
   );
+  const safeDuration = Math.max(
+    0.5,
+    audioClipDurationSec + safeIntroDeadAir + safeOutroDeadAir
+  );
+  const audioFadeConfig = resolveExportFadeConfig({
+    exportConfig,
+    trimRange: {
+      ...trimRange,
+      clipDurationSec: audioClipDurationSec,
+    },
+  });
   const fadeConfig = resolveExportFadeConfig({
     exportConfig,
     trimRange: {
@@ -935,12 +978,15 @@ export function buildFfmpegArgs(params: {
     currentLabel = "bgwarped";
   }
 
-  // 3. Optional sample-accurate audio trim & independent audio fade-in/out
+  // 3. Optional sample-accurate audio trim, audio fade-in/out, and intro/outro dead air padding
   const { audioMapArg } = appendAudioFilterStage({
     filters,
     trimRange,
-    fadeConfig,
+    fadeConfig: audioFadeConfig,
     safeDuration,
+    audioClipDurationSec,
+    introDeadAirSec: safeIntroDeadAir,
+    outroDeadAirSec: safeOutroDeadAir,
   });
 
   // 4. Composite all active overlay layers in user-defined bottom-to-top render order
@@ -1126,11 +1172,25 @@ function streamVisualizerMaskFrames(params: {
   height: number;
   fps: number;
   safeDuration: number;
+  audioClipDurationSec?: number;
+  introDeadAirSec?: number;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
 }): void {
-  const { proc, job, track, visualizer, width, height, fps, safeDuration, trimRange, fadeConfig } =
-    params;
+  const {
+    proc,
+    job,
+    track,
+    visualizer,
+    width,
+    height,
+    fps,
+    safeDuration,
+    audioClipDurationSec,
+    introDeadAirSec = 0,
+    trimRange,
+    fadeConfig,
+  } = params;
   const stdin = proc.stdin;
   if (!stdin) return;
 
@@ -1171,13 +1231,21 @@ function streamVisualizerMaskFrames(params: {
     try {
       for (let f = 0; f < totalFrames; f++) {
         if (closed || job.status !== "running" || stdin.destroyed) break;
-        const sourceTimeSec = trimRange.startSec + f / fps;
-        const { audioGain } = computeFadeGainAtTime({
-          timeSec: sourceTimeSec,
-          trimRange,
-          fade: fadeConfig,
-        });
-        sampleVisualizerFrameAtTime(track, sourceTimeSec, frameScratch, audioGain);
+        const audioRelSec = f / fps - introDeadAirSec;
+        const inAudioWindow =
+          audioRelSec >= -0.001 &&
+          (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
+        if (!inAudioWindow) {
+          fillSilentVisualizerFrame(frameScratch);
+        } else {
+          const sourceTimeSec = trimRange.startSec + audioRelSec;
+          const { audioGain } = computeFadeGainAtTime({
+            timeSec: sourceTimeSec,
+            trimRange,
+            fade: fadeConfig,
+          });
+          sampleVisualizerFrameAtTime(track, sourceTimeSec, frameScratch, audioGain);
+        }
         const buf = Buffer.allocUnsafe(frameBytes);
         renderVisualizerMask(
           buf,
@@ -1227,10 +1295,35 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     trimEndSec: params.exportConfig.trimEndSec,
     totalDurationSec: fullDurationSec,
   });
-  const progressDurationSec = trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec;
+  const audioClipDurationSec = Math.max(
+    0.5,
+    trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec
+  );
 
   const fps = params.exportConfig.fps || 30;
   const lyricsEnabled = params.style.enabled !== false;
+
+  const fullShiftedForDeadAir = applyOffset(
+    sanitizeCues(params.cues, fullDurationSec),
+    params.exportConfig.offsetMs,
+    fullDurationSec
+  );
+  const clippedForDeadAir = trimRange.isTrimmed
+    ? clipCuesToRange(fullShiftedForDeadAir, trimRange.startSec, trimRange.endSec)
+    : fullShiftedForDeadAir;
+  const deadAir = resolveExportDeadAir({
+    titleCard: params.titleCard,
+    titleCardText: params.titleCardText,
+    endCard: params.endCard,
+    endCardText: params.endCardText,
+    shiftedCues: clippedForDeadAir,
+    clipStartSec: 0,
+    clipAudioDurationSec: audioClipDurationSec,
+    lyricsEnabled,
+  });
+  const introDeadAirSec = deadAir.introDeadAirSec;
+  const outroDeadAirSec = deadAir.outroDeadAirSec;
+  const progressDurationSec = Math.max(0.5, deadAir.totalOutputSec);
   const useAdvancedLyricsOverlay =
     lyricsEnabled && Boolean(params.colorEmojiSprites?.advancedLyrics);
   const useColorLyricsOverlay =
@@ -1312,6 +1405,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           fps,
           offsetMs: params.exportConfig.offsetMs,
           clipDurationSec: progressDurationSec,
+          audioClipDurationSec,
+          introDeadAirSec,
           maxDurationSec: fullDurationSec,
           ...(trimRange.isTrimmed
             ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1336,6 +1431,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         fps,
         offsetMs: params.exportConfig.offsetMs,
         clipDurationSec: progressDurationSec,
+        introDeadAirSec,
         maxDurationSec: fullDurationSec,
         ...(trimRange.isTrimmed
           ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1351,6 +1447,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       width,
       height,
       offsetMs: params.exportConfig.offsetMs,
+      introDeadAirSec,
       maxDurationSec: fullDurationSec,
       ...(trimRange.isTrimmed
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1371,6 +1468,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       width,
       height,
       offsetMs: params.exportConfig.offsetMs,
+      introDeadAirSec,
       maxDurationSec: fullDurationSec,
       ...(trimRange.isTrimmed
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1463,6 +1561,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
             fps,
             offsetMs: params.exportConfig.offsetMs,
             clipDurationSec: progressDurationSec,
+            audioClipDurationSec,
+            introDeadAirSec,
             maxDurationSec: fullDurationSec,
             ...(trimRange.isTrimmed
               ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1489,6 +1589,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           fps,
           offsetMs: params.exportConfig.offsetMs,
           clipDurationSec: progressDurationSec,
+          introDeadAirSec,
           maxDurationSec: fullDurationSec,
           ...(trimRange.isTrimmed
             ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1512,6 +1613,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       height,
       offsetMs: params.exportConfig.offsetMs,
       clipDurationSec: progressDurationSec,
+      introDeadAirSec,
       maxDurationSec: fullDurationSec,
       ...(trimRange.isTrimmed
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1534,6 +1636,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           height,
           offsetMs: params.exportConfig.offsetMs,
           clipDurationSec: progressDurationSec,
+          introDeadAirSec,
           maxDurationSec: fullDurationSec,
           ...(trimRange.isTrimmed
             ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1596,6 +1699,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
             fps,
             offsetMs: params.exportConfig.offsetMs,
             clipDurationSec: progressDurationSec,
+            audioClipDurationSec,
+            introDeadAirSec,
             maxDurationSec: fullDurationSec,
             ...(trimRange.isTrimmed
               ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1622,6 +1727,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           fps,
           offsetMs: params.exportConfig.offsetMs,
           clipDurationSec: progressDurationSec,
+          introDeadAirSec,
           maxDurationSec: fullDurationSec,
           ...(trimRange.isTrimmed
             ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1645,6 +1751,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       height,
       offsetMs: params.exportConfig.offsetMs,
       clipDurationSec: progressDurationSec,
+      introDeadAirSec,
       maxDurationSec: fullDurationSec,
       ...(trimRange.isTrimmed
         ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1667,6 +1774,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           height,
           offsetMs: params.exportConfig.offsetMs,
           clipDurationSec: progressDurationSec,
+          introDeadAirSec,
           maxDurationSec: fullDurationSec,
           ...(trimRange.isTrimmed
             ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
@@ -1765,15 +1873,12 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     throw err;
   }
 
-  const safeDuration = Math.max(
-    0.5,
-    trimRange.isTrimmed ? trimRange.clipDurationSec : fullDurationSec
-  );
+  const safeDuration = Math.max(0.5, progressDurationSec);
   const fadeConfig = resolveExportFadeConfig({
     exportConfig: params.exportConfig,
     trimRange: {
       ...trimRange,
-      clipDurationSec: safeDuration,
+      clipDurationSec: audioClipDurationSec,
     },
   });
 
@@ -1844,6 +1949,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
       visualizer: params.visualizer,
       exportConfig: params.exportConfig,
       precomputedTrimRange: trimRange,
+      introDeadAirSec,
+      outroDeadAirSec,
     });
 
     const ffmpegBin = getFfmpegPath();
@@ -1863,6 +1970,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         height,
         fps,
         safeDuration,
+        audioClipDurationSec,
+        introDeadAirSec,
         trimRange,
         fadeConfig,
       });
@@ -1874,6 +1983,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         renderH: particleExportSize.renderH,
         fps,
         durationSec: safeDuration,
+        audioClipDurationSec,
+        introDeadAirSec,
         trimRange,
         fadeConfig,
         visualizerTrack: vizTrack,
@@ -2023,6 +2134,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
           height,
           fps,
           durationSec: safeDuration,
+          audioClipDurationSec,
+          introDeadAirSec,
           trimRange,
           fadeConfig,
           visualizerTrack: vizTrack,

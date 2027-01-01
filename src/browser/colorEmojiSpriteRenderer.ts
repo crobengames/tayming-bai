@@ -17,6 +17,7 @@ import {
   type LyricCue,
   type LyricsStyleConfig,
   type MediaAsset,
+  type SubtextEntryTimingMode,
   type TextAlign,
   type TextIdleConfig,
   type TextTransitionOptions,
@@ -250,6 +251,7 @@ function buildAdvancedBlockPlan(params: {
   transitionEffect: CardTransitionEffect | LyricsTransitionEffect;
   transitionMs: number;
   transitionOptions: TextTransitionOptions;
+  entryTimingMode?: SubtextEntryTimingMode;
   idleEffect: TextIdleConfig;
   charBackground: CharBackgroundConfig;
   charBgImages: Readonly<Record<string, HTMLImageElement | null | undefined>>;
@@ -288,6 +290,7 @@ function buildAdvancedBlockPlan(params: {
     transitionEffect,
     transitionMs,
     transitionOptions,
+    entryTimingMode,
     idleEffect,
     charBackground,
     charBgImages,
@@ -499,6 +502,7 @@ function buildAdvancedBlockPlan(params: {
     transitionEffect,
     transitionMs,
     transitionOptions,
+    ...(entryTimingMode ? { entryTimingMode } : {}),
     idleEffect,
     charBackground,
     charBgPoolKeys,
@@ -683,13 +687,13 @@ function buildAdvancedCardSpriteBundle(params: {
   const layout = computeTitleCardLayout({ text, config, width, height });
   if (layout.blocks.length === 0) return undefined;
 
-  const cardOutline = Math.max(0, config.outlineWidth * layout.scaleFactor);
-  const cardShadow = Math.max(0, config.shadowDepth * layout.scaleFactor);
   const glyphSprites: Record<string, RenderedTextSprite> = {};
   const cutoutSprites: Record<string, RenderedTextSprite> = {};
   const blocks: AdvancedTextBlockPlan[] = [];
 
   for (const blk of layout.blocks) {
+    const blkOutline = Math.max(0, blk.outlineWidth * layout.scaleFactor);
+    const blkShadow = Math.max(0, blk.shadowDepth * layout.scaleFactor);
     const useGrad = blk.colorMode === "gradient" && blk.gradientColors.length >= 2;
     const plan = buildAdvancedBlockPlan({
       blockId: blk.id,
@@ -704,10 +708,10 @@ function buildAdvancedCardSpriteBundle(params: {
       gradientColors: useGrad ? blk.gradientColors : undefined,
       gradientDirection: blk.gradientDirection,
       opacity: blk.opacity,
-      outlineWidth: cardOutline,
-      outlineColor: config.outlineColor,
-      shadowDepth: cardShadow,
-      shadowColor: config.shadowColor || "#000000",
+      outlineWidth: blkOutline,
+      outlineColor: blk.outlineColor,
+      shadowDepth: blkShadow,
+      shadowColor: blk.shadowColor || "#000000",
       boxEnabled: config.boxEnabled,
       boxColor: config.boxColor,
       boxOpacity: config.boxOpacity,
@@ -718,6 +722,7 @@ function buildAdvancedCardSpriteBundle(params: {
       transitionEffect: blk.transitionEffect,
       transitionMs: blk.transitionMs,
       transitionOptions: blk.transitionOptions,
+      entryTimingMode: blk.entryTimingMode,
       idleEffect: blk.idleEffect,
       charBackground: blk.charBackground,
       charBgImages,
@@ -728,7 +733,13 @@ function buildAdvancedCardSpriteBundle(params: {
   }
 
   if (blocks.length === 0) return undefined;
-  return { blocks, glyphSprites, cutoutSprites };
+  return {
+    blocks,
+    glyphSprites,
+    cutoutSprites,
+    subtextEntryOrder: config.subtextEntryOrder,
+    subtextSequenceGapMs: config.subtextSequenceGapMs,
+  };
 }
 
 /**

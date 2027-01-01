@@ -139,6 +139,8 @@ export function streamParticlesRgbaFrames(params: {
   renderH: number;
   fps: number;
   durationSec: number;
+  audioClipDurationSec?: number;
+  introDeadAirSec?: number;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
   visualizerTrack: VisualizerTrackData | null;
@@ -150,6 +152,8 @@ export function streamParticlesRgbaFrames(params: {
     renderH,
     fps,
     durationSec,
+    audioClipDurationSec,
+    introDeadAirSec = 0,
     trimRange,
     fadeConfig,
     visualizerTrack,
@@ -178,15 +182,20 @@ export function streamParticlesRgbaFrames(params: {
       for (let f = 0; f < totalFrames; f++) {
         if (closed || isCancelled() || stdin.destroyed) break;
 
-        const sourceTimeSec = trimRange.startSec + f / fps;
+        const simTimeSec = trimRange.startSec + f / fps;
+        const audioRelSec = f / fps - introDeadAirSec;
+        const inAudioWindow =
+          audioRelSec >= -0.001 &&
+          (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
         let audioEnergy = 0;
-        if (visualizerTrack && normalized.audioReactivity > 0.001) {
+        if (inAudioWindow && visualizerTrack && normalized.audioReactivity > 0.001) {
+          const sourceAudioTimeSec = trimRange.startSec + audioRelSec;
           const { audioGain } = computeFadeGainAtTime({
-            timeSec: sourceTimeSec,
+            timeSec: sourceAudioTimeSec,
             trimRange,
             fade: fadeConfig,
           });
-          audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceTimeSec, audioGain);
+          audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceAudioTimeSec, audioGain);
         }
 
         const buf = buffers[f & 1];
@@ -195,7 +204,7 @@ export function streamParticlesRgbaFrames(params: {
           renderW,
           renderH,
           normalized,
-          sourceTimeSec,
+          simTimeSec,
           audioEnergy,
           scratch
         );
@@ -234,6 +243,8 @@ export async function renderParticlesOverlayMovie(params: {
   height: number;
   fps: number;
   durationSec: number;
+  audioClipDurationSec?: number;
+  introDeadAirSec?: number;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
   visualizerTrack: VisualizerTrackData | null;
@@ -248,6 +259,8 @@ export async function renderParticlesOverlayMovie(params: {
     height,
     fps,
     durationSec,
+    audioClipDurationSec,
+    introDeadAirSec = 0,
     trimRange,
     fadeConfig,
     visualizerTrack,
@@ -293,15 +306,20 @@ export async function renderParticlesOverlayMovie(params: {
         break;
       }
 
-      const sourceTimeSec = trimRange.startSec + f / fps;
+      const simTimeSec = trimRange.startSec + f / fps;
+      const audioRelSec = f / fps - introDeadAirSec;
+      const inAudioWindow =
+        audioRelSec >= -0.001 &&
+        (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
       let audioEnergy = 0;
-      if (visualizerTrack && normalized.audioReactivity > 0.001) {
+      if (inAudioWindow && visualizerTrack && normalized.audioReactivity > 0.001) {
+        const sourceAudioTimeSec = trimRange.startSec + audioRelSec;
         const { audioGain } = computeFadeGainAtTime({
-          timeSec: sourceTimeSec,
+          timeSec: sourceAudioTimeSec,
           trimRange,
           fade: fadeConfig,
         });
-        audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceTimeSec, audioGain);
+        audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceAudioTimeSec, audioGain);
       }
 
       const buf = buffers[f & 1];
@@ -310,7 +328,7 @@ export async function renderParticlesOverlayMovie(params: {
         renderW,
         renderH,
         normalized,
-        sourceTimeSec,
+        simTimeSec,
         audioEnergy,
         scratch
       );

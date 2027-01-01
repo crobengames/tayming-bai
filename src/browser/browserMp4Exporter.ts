@@ -24,6 +24,7 @@ import {
   type ResolvedExportFadeConfig,
 } from "../shared/exportTiming";
 import { applyOffset } from "../shared/subtitles";
+import { resolveExportDeadAir, shiftCuesByDelay } from "../shared/titleCard";
 import {
   VIZ_ANALYSIS_FPS,
   VIZ_ANALYSIS_SAMPLE_RATE,
@@ -85,15 +86,24 @@ function resampleChannel(src: Float32Array, srcSr: number, dstSr: number): Float
 }
 
 /**
- * Slices an AudioBuffer to the requested export trim window and applies the exact
- * audio fade-in / fade-out envelope used by PreviewCanvas and FFmpeg export.
+ * Slices an AudioBuffer to the requested export trim window, applies the exact
+ * audio fade-in / fade-out envelope used by PreviewCanvas and FFmpeg export,
+ * and optionally prepends/appends sample-accurate silent dead air padding.
  */
 export function buildTrimmedFadedAudioBuffer(params: {
   source: AudioBuffer;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
+  introDeadAirSec?: number;
+  outroDeadAirSec?: number;
 }): AudioBuffer {
-  const { source, trimRange, fadeConfig } = params;
+  const {
+    source,
+    trimRange,
+    fadeConfig,
+    introDeadAirSec = 0,
+    outroDeadAirSec = 0,
+  } = params;
   const sampleRate = source.sampleRate;
   const channels = Math.max(1, Math.min(2, source.numberOfChannels));
   const startSample = Math.max(0, Math.min(source.length, Math.floor(trimRange.startSec * sampleRate)));
@@ -101,11 +111,14 @@ export function buildTrimmedFadedAudioBuffer(params: {
     startSample + 1,
     Math.min(source.length, Math.ceil(trimRange.endSec * sampleRate))
   );
-  const outLength = Math.max(1, endSample - startSample);
+  const musicLength = Math.max(1, endSample - startSample);
+  const introPadSamples = Math.max(0, Math.round(introDeadAirSec * sampleRate));
+  const outroPadSamples = Math.max(0, Math.round(outroDeadAirSec * sampleRate));
+  const totalLength = introPadSamples + musicLength + outroPadSamples;
 
   const outBuf = new AudioBuffer({
     numberOfChannels: channels,
-    length: outLength,
+    length: totalLength,
     sampleRate,
   });
 
@@ -116,16 +129,16 @@ export function buildTrimmedFadedAudioBuffer(params: {
     const dstData = outBuf.getChannelData(ch);
 
     if (!hasAudioFade) {
-      dstData.set(srcData.subarray(startSample, startSample + outLength));
+      dstData.set(srcData.subarray(startSample, startSample + musicLength), introPadSamples);
     } else {
-      for (let i = 0; i < outLength; i++) {
+      for (let i = 0; i < musicLength; i++) {
         const songTimeSec = trimRange.startSec + i / sampleRate;
         const { audioGain } = computeFadeGainAtTime({
           timeSec: songTimeSec,
           trimRange,
           fade: fadeConfig,
         });
-        dstData[i] = srcData[startSample + i] * audioGain;
+        dstData[introPadSamples + i] = srcData[startSample + i] * audioGain;
       }
     }
   }
@@ -269,12 +282,27 @@ async function runBrowserMp4Export(
       payload.exportConfig.aspectRatio
     );
     const fps = payload.exportConfig.fps || 30;
-    const clipDurationSec = Math.max(0.5, trimRange.clipDurationSec);
-    const totalFrames = Math.max(1, Math.ceil(clipDurationSec * fps));
+    const audioClipDurationSec = Math.max(0.5, trimRange.clipDurationSec);
     const frameDurationSec = 1 / fps;
 
     const shiftedCues = applyOffset(payload.cues, payload.exportConfig.offsetMs || 0);
-    const clippedCues = clipCuesToRange(shiftedCues, trimRange.startSec, trimRange.endSec);
+    const clippedAudioCues = clipCuesToRange(shiftedCues, trimRange.startSec, trimRange.endSec);
+    const deadAir = resolveExportDeadAir({
+      titleCard: payload.titleCard,
+      titleCardText: payload.titleCardText,
+      endCard: payload.endCard,
+      endCardText: payload.endCardText,
+      shiftedCues: clippedAudioCues,
+      clipStartSec: 0,
+      clipAudioDurationSec: audioClipDurationSec,
+      lyricsEnabled: payload.style.enabled !== false,
+    });
+    const clippedCues =
+      deadAir.introDeadAirSec > 0
+        ? shiftCuesByDelay(clippedAudioCues, deadAir.introDeadAirSec)
+        : clippedAudioCues;
+    const clipDurationSec = Math.max(0.5, deadAir.totalOutputSec);
+    const totalFrames = Math.max(1, Math.ceil(clipDurationSec * fps));
 
     const usedFonts: string[] = [payload.style.fontFamily];
     for (const cue of clippedCues) {
@@ -300,6 +328,9 @@ async function runBrowserMp4Export(
       width,
       height,
       clipDurationSec,
+      audioClipDurationSec,
+      introDeadAirSec: deadAir.introDeadAirSec,
+      outroDeadAirSec: deadAir.outroDeadAirSec,
       trimRange,
       fadeConfig,
       background: payload.background,
@@ -373,6 +404,8 @@ async function runBrowserMp4Export(
       source: decodedAudio,
       trimRange,
       fadeConfig,
+      introDeadAirSec: deadAir.introDeadAirSec,
+      outroDeadAirSec: deadAir.outroDeadAirSec,
     });
     await audioSource.add(trimmedAudio);
     audioSource.close();

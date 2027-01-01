@@ -1025,4 +1025,28 @@ describe("generateGradientPpmBuffer", () => {
       "[bg][particlesfull]overlay=0:0:shortest=1,format=yuv420p[withparticles]"
     );
   });
+
+  it("wires adelay and apad audio stages and extends output duration when intro/outro dead air is active", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      introDeadAirSec: 2.5,
+      outroDeadAirSec: 1.5,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    // Video duration is extended by 2.5 + 1.5 = 4.0s -> 34.000s
+    expect(res.filterComplex).toContain("color=c=0x000000:s=1920x1080:r=30:d=34.000");
+    // Audio applies adelay + apad + atrim and maps [aout]
+    expect(res.filterComplex).toContain(
+      "[0:a:0]adelay=2500:all=1,apad=pad_dur=1.500,atrim=duration=34.000,asetpts=PTS-STARTPTS[aout]"
+    );
+    expect(res.args).toContain("[aout]");
+    expect(res.args).not.toContain("0:a:0");
+  });
 });

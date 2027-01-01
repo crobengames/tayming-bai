@@ -72,6 +72,7 @@ import { sampleParticleAudioEnergy } from "../shared/particleEngine";
 import { getParticleExportRenderSize } from "../shared/particleRenderer";
 import {
   createVisualizerFrame,
+  fillSilentVisualizerFrame,
   sampleVisualizerFrameAtTime,
   type VisualizerFrame,
   type VisualizerTrackData,
@@ -118,6 +119,9 @@ export function createCanvasFrameRenderer(params: {
   width: number;
   height: number;
   clipDurationSec: number;
+  audioClipDurationSec?: number;
+  introDeadAirSec?: number;
+  outroDeadAirSec?: number;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
   background: BackgroundConfig;
@@ -141,6 +145,9 @@ export function createCanvasFrameRenderer(params: {
     width,
     height,
     clipDurationSec,
+    audioClipDurationSec,
+    introDeadAirSec = 0,
+    outroDeadAirSec = 0,
     trimRange,
     fadeConfig,
     bgImage,
@@ -149,6 +156,21 @@ export function createCanvasFrameRenderer(params: {
     clippedCues,
     charBgImages,
   } = params;
+  const effectiveAudioDur =
+    audioClipDurationSec ?? Math.max(0.5, clipDurationSec - introDeadAirSec - outroDeadAirSec);
+  const videoFadeTrimRange: ExportTrimRange =
+    introDeadAirSec > 0.001 || outroDeadAirSec > 0.001
+      ? {
+          ...trimRange,
+          startSec: 0,
+          endSec: clipDurationSec,
+          clipDurationSec,
+          fullDurationSec: clipDurationSec,
+          isTrimmed: false,
+          trimStartActive: false,
+          trimEndActive: false,
+        }
+      : trimRange;
 
   canvas.width = width;
   canvas.height = height;
@@ -330,7 +352,9 @@ export function createCanvasFrameRenderer(params: {
 
   const sampleClipAudioEnergy = (clipTimeSec: number): number => {
     if (!needsBeatAudio || !visualizerTrack) return 0;
-    const sourceTimeSec = trimRange.startSec + clipTimeSec;
+    const audioRelSec = clipTimeSec - introDeadAirSec;
+    if (audioRelSec < -0.001 || audioRelSec > effectiveAudioDur + 0.001) return 0;
+    const sourceTimeSec = trimRange.startSec + audioRelSec;
     const { audioGain } = computeFadeGainAtTime({
       timeSec: sourceTimeSec,
       trimRange,
@@ -341,9 +365,11 @@ export function createCanvasFrameRenderer(params: {
 
   const drawParticlesLayer = (clipTimeSec: number) => {
     if (!normalizedParticles.enabled || !particleCanvas || !particleCtx) return;
-    const sourceTimeSec = trimRange.startSec + clipTimeSec;
+    const audioRelSec = clipTimeSec - introDeadAirSec;
+    const sourceTimeSec = trimRange.startSec + audioRelSec;
     let audioEnergy = 0;
-    if (visualizerTrack && normalizedParticles.audioReactivity > 0.001) {
+    const inAudioWindow = audioRelSec >= -0.001 && audioRelSec <= effectiveAudioDur + 0.001;
+    if (inAudioWindow && visualizerTrack && normalizedParticles.audioReactivity > 0.001) {
       const { audioGain } = computeFadeGainAtTime({
         timeSec: sourceTimeSec,
         trimRange,
@@ -361,7 +387,7 @@ export function createCanvasFrameRenderer(params: {
       ctx: particleCtx,
       surface: particleSurface,
       config: normalizedParticles,
-      timeSec: sourceTimeSec,
+      timeSec: trimRange.startSec + clipTimeSec,
       audioEnergy,
     });
     if (particleSize.isScaled) {
@@ -394,8 +420,18 @@ export function createCanvasFrameRenderer(params: {
 
   const drawVisualizerLayer = (clipTimeSec: number) => {
     if (!normalizedViz.enabled || !visualizerTrack || !vizCtx) return;
-    const sourceTimeSec = trimRange.startSec + clipTimeSec;
-    sampleVisualizerFrameAtTime(visualizerTrack, sourceTimeSec, vizFrame);
+    const audioRelSec = clipTimeSec - introDeadAirSec;
+    if (audioRelSec < -0.001 || audioRelSec > effectiveAudioDur + 0.001) {
+      fillSilentVisualizerFrame(vizFrame);
+    } else {
+      const sourceTimeSec = trimRange.startSec + audioRelSec;
+      const { audioGain } = computeFadeGainAtTime({
+        timeSec: sourceTimeSec,
+        trimRange,
+        fade: fadeConfig,
+      });
+      sampleVisualizerFrameAtTime(visualizerTrack, sourceTimeSec, vizFrame, audioGain);
+    }
     vizSurface = ensureVisualizerMaskSurface(vizCtx, vizSurface, vizWidth, vizHeight);
     vizCtx.clearRect(0, 0, vizWidth, vizHeight);
     drawVisualizerMaskToCanvas({
@@ -884,8 +920,11 @@ export function createCanvasFrameRenderer(params: {
     }
 
     const { videoAlpha } = computeFadeGainAtTime({
-      timeSec: trimRange.startSec + clipTimeSec,
-      trimRange,
+      timeSec:
+        introDeadAirSec > 0.001 || outroDeadAirSec > 0.001
+          ? clipTimeSec
+          : trimRange.startSec + clipTimeSec,
+      trimRange: videoFadeTrimRange,
       fade: fadeConfig,
     });
     if (videoAlpha < 0.999) {

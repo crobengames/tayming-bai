@@ -34,6 +34,7 @@ import {
   computeTitleCardLayout,
   resolveEndCardTiming,
   resolveTitleCardTiming,
+  shiftCuesByDelay,
   TITLE_CARD_SLIDE_OFFSET_MULT,
   TITLE_CARD_ZOOM_MIN_SCALE,
   type ResolvedCardTimingBase,
@@ -250,6 +251,7 @@ export interface AssOptions {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
   renderPass?: AssRenderPass;
   /** Optional dynamically parsed `(usWinAscent + usWinDescent) / unitsPerEm` scales keyed by lowercase family. */
   fontMetricScales?: Readonly<Record<string, number>>;
@@ -268,7 +270,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const fullShifted = applyOffset(sanitizeCues(opts.cues, maxDurationSec), offsetMs, maxDurationSec);
   const hasTrim =
     typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
-  const cues = hasTrim
+  const clippedCues = hasTrim
     ? clipCuesToRange(
         fullShifted,
         opts.trimStartSec ?? 0,
@@ -277,6 +279,10 @@ export function generateAssSubtitle(opts: AssOptions): string {
           fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
       )
     : fullShifted;
+  const cues =
+    opts.introDeadAirSec && opts.introDeadAirSec > 0
+      ? shiftCuesByDelay(clippedCues, opts.introDeadAirSec)
+      : clippedCues;
 
   const scaleFactor = Math.min(width, height) / 1080;
   const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
@@ -604,6 +610,7 @@ export interface TitleCardAssOptions {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
   renderPass?: AssRenderPass;
   fontMetricScales?: Readonly<Record<string, number>>;
 }
@@ -620,6 +627,7 @@ export interface EndCardAssOptions {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
   renderPass?: AssRenderPass;
   fontMetricScales?: Readonly<Record<string, number>>;
 }
@@ -724,6 +732,7 @@ function resolveClipCuesForCard(opts: {
   maxDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  introDeadAirSec?: number;
 }): LyricCue[] {
   const fullShifted = applyOffset(
     sanitizeCues(opts.cues, opts.maxDurationSec),
@@ -732,7 +741,7 @@ function resolveClipCuesForCard(opts: {
   );
   const hasTrim =
     typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
-  return hasTrim
+  const clipped = hasTrim
     ? clipCuesToRange(
         fullShifted,
         opts.trimStartSec ?? 0,
@@ -741,6 +750,9 @@ function resolveClipCuesForCard(opts: {
           fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
       )
     : fullShifted;
+  return opts.introDeadAirSec && opts.introDeadAirSec > 0
+    ? shiftCuesByDelay(clipped, opts.introDeadAirSec)
+    : clipped;
 }
 
 function renderCardAssDocument(params: {
