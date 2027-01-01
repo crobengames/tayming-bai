@@ -447,3 +447,119 @@ describe("resolveEndCardTiming", () => {
     expect(manual.holdAtEndBoundary).toBe(false);
   });
 });
+
+describe("multi-subtext layout, sizing & independent effects", () => {
+  it("lays out main title plus multiple subtexts with independent sizes, negative overlap gaps, and effects", () => {
+    const cfg = normalizeTitleCardConfig({
+      enabled: true,
+      titleFontSizePx: 96,
+      transitionEffect: "typewriter",
+      subtextStyles: [
+        {
+          id: "sub_by",
+          fontSizePx: 42,
+          bold: true,
+          color: "#111111",
+          colorMode: "solid",
+          gradientColors: ["#3771c8", "#ff6600"],
+          gradientDirection: "horizontal",
+          opacity: 1,
+          gapPx: 12,
+          letterSpacingPx: 2,
+          lineHeightMult: 1.15,
+          transitionMode: "match-title",
+          transitionEffect: "fade",
+          transitionMs: 500,
+          transitionOptions: { unit: "char", showCursor: false, reverseExit: false, enterDelayMs: 0 },
+          idleMode: "match-title",
+          idleEffect: { effect: "none", intensity: 0.5, speed: 1, scope: "char", seed: 1 },
+          charBgMode: "match-title",
+          charBackground: {
+            enabled: false,
+            source: "builtin",
+            builtInPresets: ["paper-tile"],
+            tintColor: "#f2d21b",
+            imageAssetIds: [],
+            targetMode: "char",
+            customSegments: [],
+            assignmentMode: "randomize",
+            fitMode: "stretch",
+            paddingX: 10,
+            paddingY: 8,
+            jitterRotationDeg: 4,
+            jitterOffsetPx: 4,
+            scaleVariance: 0.08,
+            opacity: 0.96,
+            seed: 42,
+          },
+        },
+        {
+          id: "sub_artist",
+          fontSizePx: 96, // Same size as main title!
+          bold: true,
+          color: "#111111",
+          colorMode: "solid",
+          gradientColors: ["#3771c8", "#ff6600"],
+          gradientDirection: "horizontal",
+          opacity: 1,
+          gapPx: -10, // Tight overlapping collage row
+          letterSpacingPx: 4,
+          lineHeightMult: 1.1,
+          transitionMode: "custom",
+          transitionEffect: "char-pop",
+          transitionMs: 700,
+          transitionOptions: { unit: "char", showCursor: false, reverseExit: false, enterDelayMs: 400 },
+          idleMode: "custom",
+          idleEffect: { effect: "zine-wobble", intensity: 0.7, speed: 1, scope: "char", seed: 99 },
+          charBgMode: "custom",
+          charBackground: {
+            enabled: true,
+            source: "builtin",
+            builtInPresets: ["paper-tile"],
+            tintColor: "#f2d21b",
+            imageAssetIds: [],
+            targetMode: "char",
+            customSegments: [],
+            assignmentMode: "randomize",
+            fitMode: "stretch",
+            paddingX: 12,
+            paddingY: 10,
+            jitterRotationDeg: 6,
+            jitterOffsetPx: 5,
+            scaleVariance: 0.1,
+            opacity: 1,
+            seed: 77,
+          },
+        },
+      ],
+    });
+
+    const multiText = normalizeTitleCardText({
+      title: "Mama",
+      subtext: "by",
+      subtexts: [
+        { id: "sub_by", text: "by" },
+        { id: "sub_artist", text: "Mantequilla" },
+      ],
+    });
+
+    const layout = computeTitleCardLayout({
+      text: multiText,
+      config: cfg,
+      width: 1920,
+      height: 1080,
+    });
+
+    expect(layout.blocks).toHaveLength(3);
+    expect(layout.blocks[0].role).toBe("title");
+    expect(layout.blocks[1].fontSizePx).toBe(42);
+    expect(layout.blocks[1].transitionEffect).toBe("typewriter"); // matched title
+    expect(layout.blocks[2].fontSizePx).toBe(96); // same size as title
+    expect(layout.blocks[2].gapAbovePx).toBe(-10);
+    expect(layout.blocks[2].transitionEffect).toBe("char-pop"); // custom override
+    expect(layout.blocks[2].transitionOptions.enterDelayMs).toBe(400);
+    expect(layout.blocks[2].idleEffect.effect).toBe("zine-wobble");
+    expect(layout.blocks[2].charBackground.enabled).toBe(true);
+    expect(layout.blocks[2].centerOffsetPx).toBeGreaterThan(layout.blocks[1].centerOffsetPx);
+  });
+});

@@ -1,6 +1,63 @@
 import { clampNumber, normalizeHexColor } from "./colorUtils.js";
 import { BUNDLED_FONT_DEFINITIONS } from "./fonts.js";
 import type { ParticlesConfig } from "./particleConfig.js";
+import {
+  DEFAULT_CHAR_BACKGROUND_CONFIG,
+  DEFAULT_TEXT_IDLE_CONFIG,
+  DEFAULT_TEXT_TRANSITION_OPTIONS,
+  cloneCharBackgroundConfig,
+  hasActiveCharBackground,
+  isAdvancedTransition,
+  normalizeCardTransitionEffect,
+  normalizeCharBackgroundConfig,
+  normalizeLyricsTransitionEffect,
+  normalizeTextIdleConfig,
+  normalizeTextTransitionOptions,
+  type CardTransitionEffect,
+  type CharBackgroundConfig,
+  type LyricsTransitionEffect,
+  type TextIdleConfig,
+  type TextTransitionOptions,
+} from "./textEffects.js";
+
+export {
+  CARD_TRANSITION_GROUPS,
+  CHAR_BG_BUILTIN_OPTIONS,
+  CHAR_BG_TINT_SWATCHES,
+  DEFAULT_CHAR_BACKGROUND_CONFIG,
+  DEFAULT_TEXT_IDLE_CONFIG,
+  DEFAULT_TEXT_TRANSITION_OPTIONS,
+  LYRICS_TRANSITION_GROUPS,
+  TEXT_IDLE_EFFECT_OPTIONS,
+  buildDefaultCustomSegments,
+  cloneCharBackgroundConfig,
+  generateRandomEffectSeed,
+  getCharBgPoolCount,
+  hasActiveCharBackground,
+  isAdvancedTransition,
+  isKineticTransition,
+  isWipeTransition,
+  normalizeCardTransitionEffect,
+  normalizeCharBackgroundConfig,
+  normalizeLyricsTransitionEffect,
+  normalizeTextIdleConfig,
+  normalizeTextTransitionOptions,
+  type CardTransitionEffect,
+  type CharBackgroundConfig,
+  type CharBgAssignmentMode,
+  type CharBgBuiltInPreset,
+  type CharBgFitMode,
+  type CharBgSegmentRule,
+  type CharBgSource,
+  type CharBgTargetMode,
+  type LyricsTransitionEffect,
+  type TextIdleConfig,
+  type TextIdleEffect,
+  type TextIdleScope,
+  type TextKineticTransition,
+  type TextTransitionOptions,
+  type TextTransitionUnit,
+} from "./textEffects.js";
 
 export {
   DEFAULT_PARTICLES_CONFIG,
@@ -37,7 +94,7 @@ export {
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
 export type DisplayMode = "single" | "current-next" | "three-line" | "videoke-2line";
-export type TransitionEffect = "fade" | "scroll" | "none";
+export type TransitionEffect = LyricsTransitionEffect;
 export type KaraokeEffectMode = "wipe" | "step";
 export type KaraokeTimingUnit = "syllable" | "word";
 export type BackgroundFit = "cover" | "contain" | "blur-fill";
@@ -122,7 +179,7 @@ export type OverlayLayerId =
   | "endCard";
 export type TitleCardBehavior = "auto" | "manual" | "always";
 export type EndCardBehavior = "auto" | "manual";
-export type TitleCardTransition = "fade" | "slide-up" | "slide-down" | "zoom" | "none";
+export type TitleCardTransition = CardTransitionEffect;
 
 export const DEFAULT_LAYER_ORDER: readonly OverlayLayerId[] = [
   "particles",
@@ -230,7 +287,7 @@ export interface MediaAsset {
   originalName: string;
   mimeType: string;
   sizeBytes: number;
-  kind: "audio" | "image" | "logo";
+  kind: "audio" | "image" | "logo" | "char-bg";
   url: string;
   durationSec?: number;
   sampleRate?: number;
@@ -310,6 +367,14 @@ export interface LyricsStyleConfig {
   karaokeLeadInMs: number; // -1000..1000ms (+ = earlier anticipation, - = delayed later; 0 = exact beat)
   karaokeCountdownEnabled: boolean;
   karaokeCountdownColor: string;
+  /** Letter spacing in 1080p reference pixels (-8..32). */
+  letterSpacingPx?: number;
+  /** Extra options for kinetic/typewriter transitions (unit, cursor, reverseExit). */
+  transitionOptions?: TextTransitionOptions;
+  /** Continuous still/idle animation applied while lyrics are visible. */
+  idleEffect?: TextIdleConfig;
+  /** Optional per-character / per-word / custom cutout background images. */
+  charBackground?: CharBackgroundConfig;
 }
 
 export interface VisualizerConfig {
@@ -327,9 +392,43 @@ export interface VisualizerConfig {
   opacity: number; // 0.1..1
 }
 
+export const MAX_CARD_SUBTEXTS = 8;
+
+export interface CardSubtextTextItem {
+  id: string;
+  text: string;
+}
+
 export interface TitleCardText {
   title: string;
+  /** Legacy primary subtext string kept in sync with subtexts[0]?.text for backwards compatibility. */
   subtext: string;
+  /** Ordered list of 0..8 independent subtexts. */
+  subtexts?: CardSubtextTextItem[];
+}
+
+export interface CardSubtextStyleConfig {
+  id: string;
+  /** Optional font family override; undefined inherits the card's fontFamily. */
+  fontFamily?: string;
+  fontSizePx: number; // 14..200 (UI slider 16..140, matching Main Title)
+  bold: boolean;
+  color: string;
+  colorMode: "solid" | "gradient";
+  gradientColors: string[];
+  gradientDirection: GradientDirection;
+  opacity: number; // 0.2..1
+  gapPx: number; // -32..96 (negative allows overlapping collage rows)
+  letterSpacingPx: number; // -8..32
+  lineHeightMult: number; // 0.85..1.8
+  transitionMode: "match-title" | "custom";
+  transitionEffect: TitleCardTransition;
+  transitionMs: number; // 100..2500
+  transitionOptions: TextTransitionOptions;
+  idleMode: "match-title" | "custom";
+  idleEffect: TextIdleConfig;
+  charBgMode: "match-title" | "custom";
+  charBackground: CharBackgroundConfig;
 }
 
 export interface CardVisualStyleConfig {
@@ -345,11 +444,13 @@ export interface CardVisualStyleConfig {
   titleColorMode: "solid" | "gradient";
   titleGradientColors: string[]; // 2..8 hex colors
   titleGradientDirection: GradientDirection;
-  subtextFontSizePx: number; // relative to 1080p short edge
+  titleLetterSpacingPx?: number; // -8..32
+  titleLineHeightMult?: number; // 0.85..1.8
+  subtextFontSizePx: number; // relative to 1080p short edge (matches title range up to 200)
   subtextBold: boolean;
   subtextColor: string;
   subtextOpacity: number; // 0.2..1
-  subtextGapPx: number; // 0..64 (relative to 1080p short edge)
+  subtextGapPx: number; // -32..96 (relative to 1080p short edge)
   outlineColor: string;
   outlineWidth: number; // 0..8
   shadowColor: string;
@@ -357,6 +458,14 @@ export interface CardVisualStyleConfig {
   boxEnabled: boolean;
   boxColor: string;
   boxOpacity: number; // 0..1
+  /** Extra options for kinetic/typewriter transitions on the Main Title. */
+  transitionOptions?: TextTransitionOptions;
+  /** Continuous still/idle animation on the Main Title. */
+  idleEffect?: TextIdleConfig;
+  /** Optional cutout background images on the Main Title. */
+  charBackground?: CharBackgroundConfig;
+  /** Per-subtext independent style & effect configurations (matched by id with positional fallback). */
+  subtextStyles?: CardSubtextStyleConfig[];
 }
 
 export interface TitleCardConfig extends CardVisualStyleConfig {
@@ -434,6 +543,8 @@ export interface SavedProjectView {
   media?: {
     backgroundImage?: SavedMediaMeta;
     logoImage?: SavedMediaMeta;
+    /** Keyed by original assetId -> saved file metadata inside media/. */
+    charBgImages?: Record<string, SavedMediaMeta>;
   };
 }
 
@@ -452,6 +563,7 @@ export interface SaveProjectViewPayload {
 export interface LoadedProjectViewAssets {
   bgAsset: MediaAsset | null;
   logoAsset: MediaAsset | null;
+  charBgAssets?: Record<string, MediaAsset>;
 }
 
 export interface ProjectData {
@@ -723,6 +835,10 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   karaokeLeadInMs: 0,
   karaokeCountdownEnabled: false,
   karaokeCountdownColor: "#ffd400",
+  letterSpacingPx: 0,
+  transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+  idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+  charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
 };
 
 export const DEFAULT_VISUALIZER_CONFIG: VisualizerConfig = {
@@ -768,6 +884,8 @@ const DEFAULT_CARD_VISUAL_STYLE: CardVisualStyleConfig = {
   titleColorMode: "solid",
   titleGradientColors: ["#3771c8", "#00aa00", "#ff6600"],
   titleGradientDirection: "horizontal",
+  titleLetterSpacingPx: 0,
+  titleLineHeightMult: 1.22,
   subtextFontSizePx: 34,
   subtextBold: false,
   subtextColor: "#e5e5e5",
@@ -780,11 +898,19 @@ const DEFAULT_CARD_VISUAL_STYLE: CardVisualStyleConfig = {
   boxEnabled: false,
   boxColor: "#000000",
   boxOpacity: 0.55,
+  transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+  idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+  charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+  subtextStyles: [],
 };
 
 export const DEFAULT_TITLE_CARD_CONFIG: TitleCardConfig = {
   ...DEFAULT_CARD_VISUAL_STYLE,
   titleGradientColors: [...DEFAULT_CARD_VISUAL_STYLE.titleGradientColors],
+  transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+  idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+  charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+  subtextStyles: [],
   enabled: false,
   behavior: "auto",
   minDurationSec: 2.0,
@@ -798,6 +924,10 @@ export const DEFAULT_TITLE_CARD_CONFIG: TitleCardConfig = {
 export const DEFAULT_END_CARD_CONFIG: EndCardConfig = {
   ...DEFAULT_CARD_VISUAL_STYLE,
   titleGradientColors: [...DEFAULT_CARD_VISUAL_STYLE.titleGradientColors],
+  transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+  idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+  charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+  subtextStyles: [],
   enabled: false,
   behavior: "auto",
   minDurationSec: 2.0,
@@ -849,7 +979,7 @@ export function normalizeLyricsStyleConfig(
         ? src.fadeMs
         : DEFAULT_LYRICS_STYLE.transitionMs;
   const transitionMs = Math.round(
-    clampNumber(rawTransitionMs, 0, 1500, DEFAULT_LYRICS_STYLE.transitionMs)
+    clampNumber(rawTransitionMs, 0, 2500, DEFAULT_LYRICS_STYLE.transitionMs)
   );
   const displayMode: DisplayMode =
     src.displayMode === "single" ||
@@ -858,12 +988,9 @@ export function normalizeLyricsStyleConfig(
     src.displayMode === "videoke-2line"
       ? src.displayMode
       : DEFAULT_LYRICS_STYLE.displayMode;
-  const transitionEffect: TransitionEffect =
-    src.transitionEffect === "fade" ||
-    src.transitionEffect === "scroll" ||
-    src.transitionEffect === "none"
-      ? src.transitionEffect
-      : DEFAULT_LYRICS_STYLE.transitionEffect;
+  const transitionEffect: TransitionEffect = normalizeLyricsTransitionEffect(
+    src.transitionEffect
+  );
   const align: TextAlign =
     src.align === "left" || src.align === "right" || src.align === "center"
       ? src.align
@@ -963,6 +1090,10 @@ export function normalizeLyricsStyleConfig(
       src.karaokeCountdownColor,
       DEFAULT_LYRICS_STYLE.karaokeCountdownColor
     ),
+    letterSpacingPx: clampNumber(src.letterSpacingPx ?? 0, -8, 32, 0),
+    transitionOptions: normalizeTextTransitionOptions(src.transitionOptions),
+    idleEffect: normalizeTextIdleConfig(src.idleEffect),
+    charBackground: normalizeCharBackgroundConfig(src.charBackground),
   };
 }
 
@@ -1028,13 +1159,162 @@ export function normalizeVisualizerConfig(
   };
 }
 
+export function createSubtextId(index = 0): string {
+  return `sub_${index}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function createDefaultSubtextStyle(
+  id: string,
+  baseCard?: Partial<CardVisualStyleConfig>
+): CardSubtextStyleConfig {
+  return {
+    id,
+    fontFamily: undefined,
+    fontSizePx: Math.round(
+      clampNumber(
+        baseCard?.subtextFontSizePx ?? DEFAULT_CARD_VISUAL_STYLE.subtextFontSizePx,
+        14,
+        200,
+        DEFAULT_CARD_VISUAL_STYLE.subtextFontSizePx
+      )
+    ),
+    bold:
+      typeof baseCard?.subtextBold === "boolean"
+        ? baseCard.subtextBold
+        : DEFAULT_CARD_VISUAL_STYLE.subtextBold,
+    color: normalizeHexColor(baseCard?.subtextColor, DEFAULT_CARD_VISUAL_STYLE.subtextColor),
+    colorMode: "solid",
+    gradientColors: cloneGradientColors(
+      baseCard?.titleGradientColors,
+      DEFAULT_CARD_VISUAL_STYLE.titleGradientColors
+    ),
+    gradientDirection: baseCard?.titleGradientDirection === "vertical" ? "vertical" : "horizontal",
+    opacity: clampNumber(
+      baseCard?.subtextOpacity ?? DEFAULT_CARD_VISUAL_STYLE.subtextOpacity,
+      0.2,
+      1,
+      DEFAULT_CARD_VISUAL_STYLE.subtextOpacity
+    ),
+    gapPx: Math.round(
+      clampNumber(
+        baseCard?.subtextGapPx ?? DEFAULT_CARD_VISUAL_STYLE.subtextGapPx,
+        -32,
+        96,
+        DEFAULT_CARD_VISUAL_STYLE.subtextGapPx
+      )
+    ),
+    letterSpacingPx: 0,
+    lineHeightMult: 1.22,
+    transitionMode: "match-title",
+    transitionEffect: "fade",
+    transitionMs: 500,
+    transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+    idleMode: "match-title",
+    idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+    charBgMode: "match-title",
+    charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+  };
+}
+
+export function normalizeCardSubtextStyle(
+  raw?: Partial<CardSubtextStyleConfig> | null,
+  fallbackId = "sub_0",
+  baseCard?: Partial<CardVisualStyleConfig>
+): CardSubtextStyleConfig {
+  const src = raw ?? {};
+  const defaults = createDefaultSubtextStyle(
+    typeof src.id === "string" && src.id.trim() ? src.id.trim() : fallbackId,
+    baseCard
+  );
+  return {
+    id: defaults.id,
+    fontFamily:
+      typeof src.fontFamily === "string" && src.fontFamily.trim()
+        ? src.fontFamily.trim()
+        : undefined,
+    fontSizePx: Math.round(clampNumber(src.fontSizePx ?? defaults.fontSizePx, 14, 200, defaults.fontSizePx)),
+    bold: typeof src.bold === "boolean" ? src.bold : defaults.bold,
+    color: normalizeHexColor(src.color, defaults.color),
+    colorMode: src.colorMode === "gradient" ? "gradient" : "solid",
+    gradientColors: cloneGradientColors(src.gradientColors, defaults.gradientColors),
+    gradientDirection: src.gradientDirection === "vertical" ? "vertical" : "horizontal",
+    opacity: clampNumber(src.opacity ?? defaults.opacity, 0.2, 1, defaults.opacity),
+    gapPx: Math.round(clampNumber(src.gapPx ?? defaults.gapPx, -32, 96, defaults.gapPx)),
+    letterSpacingPx: clampNumber(src.letterSpacingPx ?? 0, -8, 32, 0),
+    lineHeightMult: clampNumber(src.lineHeightMult ?? 1.22, 0.85, 1.8, 1.22),
+    transitionMode: src.transitionMode === "custom" ? "custom" : "match-title",
+    transitionEffect: normalizeCardTransitionEffect(src.transitionEffect),
+    transitionMs: Math.round(clampNumber(src.transitionMs ?? 500, 100, 2000, 500)),
+    transitionOptions: normalizeTextTransitionOptions(src.transitionOptions),
+    idleMode: src.idleMode === "custom" ? "custom" : "match-title",
+    idleEffect: normalizeTextIdleConfig(src.idleEffect),
+    charBgMode: src.charBgMode === "custom" ? "custom" : "match-title",
+    charBackground: normalizeCharBackgroundConfig(src.charBackground),
+  };
+}
+
+export function cloneCardSubtextStyle(style: CardSubtextStyleConfig): CardSubtextStyleConfig {
+  return {
+    ...style,
+    gradientColors: [...style.gradientColors],
+    transitionOptions: { ...style.transitionOptions },
+    idleEffect: { ...style.idleEffect },
+    charBackground: cloneCharBackgroundConfig(style.charBackground),
+  };
+}
+
+/**
+ * Resolves the canonical ordered list of subtext items from a TitleCardText object,
+ * handling both modern `subtexts[]` and legacy single `subtext` seamlessly.
+ */
+export function resolveCardSubtexts(text?: Partial<TitleCardText> | null): CardSubtextTextItem[] {
+  if (!text) return [];
+  if (Array.isArray(text.subtexts)) {
+    return text.subtexts.slice(0, MAX_CARD_SUBTEXTS).map((item, idx) => ({
+      id: typeof item?.id === "string" && item.id.trim() ? item.id.trim() : `sub_${idx}`,
+      text: typeof item?.text === "string" ? item.text : "",
+    }));
+  }
+  const legacy = typeof text.subtext === "string" ? text.subtext : "";
+  if (legacy.length > 0) {
+    return [{ id: "sub_0", text: legacy }];
+  }
+  return [];
+}
+
+export function resolveCardSubtextStyle(
+  config: CardVisualStyleConfig,
+  subtextId: string,
+  index: number
+): CardSubtextStyleConfig {
+  const list = config.subtextStyles ?? [];
+  const byId = list.find((s) => s.id === subtextId);
+  if (byId) return normalizeCardSubtextStyle(byId, subtextId, config);
+  const byIdx = list[index];
+  if (byIdx) return normalizeCardSubtextStyle({ ...byIdx, id: subtextId }, subtextId, config);
+  return createDefaultSubtextStyle(subtextId, config);
+}
+
 export function normalizeTitleCardText(
   raw?: Partial<TitleCardText> | null
 ): TitleCardText {
   const src = raw ?? {};
+  const title = typeof src.title === "string" ? src.title : "";
+  if (Array.isArray(src.subtexts)) {
+    const subtexts = src.subtexts.slice(0, MAX_CARD_SUBTEXTS).map((item, idx) => ({
+      id: typeof item?.id === "string" && item.id.trim() ? item.id.trim() : `sub_${idx}`,
+      text: typeof item?.text === "string" ? item.text : "",
+    }));
+    return {
+      title,
+      subtext: subtexts[0]?.text ?? "",
+      subtexts,
+    };
+  }
+  const legacySub = typeof src.subtext === "string" ? src.subtext : "";
   return {
-    title: typeof src.title === "string" ? src.title : "",
-    subtext: typeof src.subtext === "string" ? src.subtext : "",
+    title,
+    subtext: legacySub,
   };
 }
 
@@ -1047,7 +1327,7 @@ function normalizeCardVisualFields(
       ? src.align
       : DEFAULT_CARD_VISUAL_STYLE.align;
 
-  return {
+  const baseNormalized = {
     x: clampNumber(src.x ?? DEFAULT_CARD_VISUAL_STYLE.x, 0, 1, DEFAULT_CARD_VISUAL_STYLE.x),
     y: clampNumber(src.y ?? DEFAULT_CARD_VISUAL_STYLE.y, 0, 1, DEFAULT_CARD_VISUAL_STYLE.y),
     maxWidthPct: clampNumber(
@@ -1073,18 +1353,21 @@ function normalizeCardVisualFields(
     titleBold:
       typeof src.titleBold === "boolean" ? src.titleBold : DEFAULT_CARD_VISUAL_STYLE.titleBold,
     titleColor: normalizeHexColor(src.titleColor, DEFAULT_CARD_VISUAL_STYLE.titleColor),
-    titleColorMode: src.titleColorMode === "gradient" ? "gradient" : "solid",
+    titleColorMode: (src.titleColorMode === "gradient" ? "gradient" : "solid") as "solid" | "gradient",
     titleGradientColors: cloneGradientColors(
       src.titleGradientColors,
       DEFAULT_CARD_VISUAL_STYLE.titleGradientColors
     ),
-    titleGradientDirection:
-      src.titleGradientDirection === "vertical" ? "vertical" : "horizontal",
+    titleGradientDirection: (src.titleGradientDirection === "vertical"
+      ? "vertical"
+      : "horizontal") as GradientDirection,
+    titleLetterSpacingPx: clampNumber(src.titleLetterSpacingPx ?? 0, -8, 32, 0),
+    titleLineHeightMult: clampNumber(src.titleLineHeightMult ?? 1.22, 0.85, 1.8, 1.22),
     subtextFontSizePx: Math.round(
       clampNumber(
         src.subtextFontSizePx ?? DEFAULT_CARD_VISUAL_STYLE.subtextFontSizePx,
         14,
-        140,
+        200,
         DEFAULT_CARD_VISUAL_STYLE.subtextFontSizePx
       )
     ),
@@ -1102,8 +1385,8 @@ function normalizeCardVisualFields(
     subtextGapPx: Math.round(
       clampNumber(
         src.subtextGapPx ?? DEFAULT_CARD_VISUAL_STYLE.subtextGapPx,
-        0,
-        64,
+        -32,
+        96,
         DEFAULT_CARD_VISUAL_STYLE.subtextGapPx
       )
     ),
@@ -1129,17 +1412,151 @@ function normalizeCardVisualFields(
       1,
       DEFAULT_CARD_VISUAL_STYLE.boxOpacity
     ),
+    transitionOptions: normalizeTextTransitionOptions(src.transitionOptions),
+    idleEffect: normalizeTextIdleConfig(src.idleEffect),
+    charBackground: normalizeCharBackgroundConfig(src.charBackground),
+  };
+
+  const subtextStyles = Array.isArray(src.subtextStyles)
+    ? src.subtextStyles
+        .slice(0, MAX_CARD_SUBTEXTS)
+        .map((st, idx) => normalizeCardSubtextStyle(st, `sub_${idx}`, baseNormalized))
+    : [];
+
+  return {
+    ...baseNormalized,
+    subtextStyles,
   };
 }
 
 function normalizeCardTransition(raw: unknown): TitleCardTransition {
-  return raw === "fade" ||
-    raw === "slide-up" ||
-    raw === "slide-down" ||
-    raw === "zoom" ||
-    raw === "none"
-    ? raw
-    : "fade";
+  return normalizeCardTransitionEffect(raw);
+}
+
+export function hasAdvancedLyricsFeatures(style?: Partial<LyricsStyleConfig> | null): boolean {
+  if (!style) return false;
+  if (isAdvancedTransition(style.transitionEffect)) return true;
+  if (style.idleEffect && style.idleEffect.effect !== "none" && style.idleEffect.intensity > 0.001) {
+    return true;
+  }
+  if (hasActiveCharBackground(style.charBackground)) return true;
+  if (typeof style.letterSpacingPx === "number" && Math.abs(style.letterSpacingPx) > 0.01) {
+    return true;
+  }
+  return false;
+}
+
+export function hasAdvancedCardFeatures(
+  config?: Partial<CardVisualStyleConfig & { transitionEffect?: TitleCardTransition }> | null,
+  text?: Partial<TitleCardText> | null
+): boolean {
+  if (!config) return false;
+  if (isAdvancedTransition(config.transitionEffect)) return true;
+  if (config.transitionOptions && (config.transitionOptions.enterDelayMs ?? 0) > 0) return true;
+  if (config.idleEffect && config.idleEffect.effect !== "none" && config.idleEffect.intensity > 0.001) {
+    return true;
+  }
+  if (hasActiveCharBackground(config.charBackground)) return true;
+  if (typeof config.titleLetterSpacingPx === "number" && Math.abs(config.titleLetterSpacingPx) > 0.01) {
+    return true;
+  }
+  if (
+    typeof config.titleLineHeightMult === "number" &&
+    Math.abs(config.titleLineHeightMult - 1.22) > 0.01
+  ) {
+    return true;
+  }
+  const subtexts = resolveCardSubtexts(text);
+  const nonEmptySubtexts = subtexts.filter((s) => s.text.trim().length > 0);
+  if (nonEmptySubtexts.length > 1) return true;
+  if (nonEmptySubtexts.length === 1) {
+    const sub = nonEmptySubtexts[0];
+    const st = resolveCardSubtextStyle(config as CardVisualStyleConfig, sub.id, 0);
+    if (st.fontFamily && st.fontFamily.toLowerCase() !== (config.fontFamily || "").toLowerCase()) {
+      return true;
+    }
+    if (st.colorMode === "gradient") return true;
+    if (Math.abs(st.letterSpacingPx) > 0.01 || Math.abs(st.lineHeightMult - 1.22) > 0.01) return true;
+    if (st.gapPx < 0) return true;
+    if (st.transitionMode === "custom") return true;
+    if (st.idleMode === "custom" && st.idleEffect.effect !== "none") return true;
+    if (st.charBgMode === "custom" && hasActiveCharBackground(st.charBackground)) return true;
+  }
+  return false;
+}
+
+export function needsTextAudioEnergy(params: {
+  style?: Partial<LyricsStyleConfig> | null;
+  titleCard?: Partial<TitleCardConfig> | null;
+  endCard?: Partial<EndCardConfig> | null;
+}): boolean {
+  const checkIdle = (idle?: TextIdleConfig) =>
+    Boolean(idle && idle.effect === "beat-bounce" && idle.intensity > 0.001);
+  if (params.style?.enabled !== false && checkIdle(params.style?.idleEffect)) return true;
+  const checkCard = (card?: Partial<CardVisualStyleConfig & { enabled?: boolean }> | null) => {
+    if (!card?.enabled) return false;
+    if (checkIdle(card.idleEffect)) return true;
+    for (const st of card.subtextStyles ?? []) {
+      if (st.idleMode === "custom" && checkIdle(st.idleEffect)) return true;
+    }
+    return false;
+  };
+  return checkCard(params.titleCard) || checkCard(params.endCard);
+}
+
+/** Collects every custom character-background MediaAsset ID referenced by a view. */
+export function collectViewCharBgAssetIds(view: {
+  style?: Partial<LyricsStyleConfig>;
+  titleCard?: Partial<CardVisualStyleConfig>;
+  endCard?: Partial<CardVisualStyleConfig>;
+}): string[] {
+  const ids = new Set<string>();
+  const addCfg = (cfg?: CharBackgroundConfig) => {
+    if (!cfg || !Array.isArray(cfg.imageAssetIds)) return;
+    for (const id of cfg.imageAssetIds) {
+      if (typeof id === "string" && id.trim()) ids.add(id.trim());
+    }
+  };
+  addCfg(view.style?.charBackground);
+  addCfg(view.titleCard?.charBackground);
+  for (const st of view.titleCard?.subtextStyles ?? []) addCfg(st.charBackground);
+  addCfg(view.endCard?.charBackground);
+  for (const st of view.endCard?.subtextStyles ?? []) addCfg(st.charBackground);
+  return Array.from(ids);
+}
+
+/** Remaps character-background asset IDs across a view (e.g. after loading a saved project/preset). */
+export function remapViewCharBgAssetIds<
+  T extends {
+    style: LyricsStyleConfig;
+    titleCard: TitleCardConfig;
+    endCard: EndCardConfig;
+  },
+>(view: T, idMap: Readonly<Record<string, string>>): T {
+  const remapCfg = (cfg?: CharBackgroundConfig): CharBackgroundConfig | undefined => {
+    if (!cfg) return cfg;
+    const mapped = cfg.imageAssetIds
+      .map((id) => idMap[id] ?? id)
+      .filter((id): id is string => Boolean(id));
+    return { ...cloneCharBackgroundConfig(cfg), imageAssetIds: mapped };
+  };
+  const remapCard = <C extends CardVisualStyleConfig>(card: C): C => ({
+    ...card,
+    charBackground: remapCfg(card.charBackground),
+    subtextStyles: (card.subtextStyles ?? []).map((st) => ({
+      ...cloneCardSubtextStyle(st),
+      charBackground: remapCfg(st.charBackground) ?? cloneCharBackgroundConfig(st.charBackground),
+    })),
+  });
+  return {
+    ...view,
+    style: {
+      ...view.style,
+      charBackground: remapCfg(view.style.charBackground),
+    },
+    titleCard: remapCard(view.titleCard),
+    endCard: remapCard(view.endCard),
+  };
 }
 
 export function normalizeTitleCardConfig(

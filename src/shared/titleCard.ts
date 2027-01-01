@@ -4,13 +4,25 @@ import {
   computeMaxCharsPerLine,
   wrapLyricText,
 } from "./lyricLayout.js";
-import type {
-  CardVisualStyleConfig,
-  EndCardConfig,
-  LyricCue,
-  TitleCardConfig,
-  TitleCardText,
-  TitleCardTransition,
+import {
+  DEFAULT_CHAR_BACKGROUND_CONFIG,
+  DEFAULT_TEXT_IDLE_CONFIG,
+  DEFAULT_TEXT_TRANSITION_OPTIONS,
+  normalizeCharBackgroundConfig,
+  normalizeTextIdleConfig,
+  normalizeTextTransitionOptions,
+  resolveCardSubtextStyle,
+  resolveCardSubtexts,
+  type CardVisualStyleConfig,
+  type CharBackgroundConfig,
+  type EndCardConfig,
+  type GradientDirection,
+  type LyricCue,
+  type TextIdleConfig,
+  type TextTransitionOptions,
+  type TitleCardConfig,
+  type TitleCardText,
+  type TitleCardTransition,
 } from "./types.js";
 
 /** Breathing room between Title Card finishing its exit and the first lyric appearing. */
@@ -58,6 +70,33 @@ export interface EvaluatedTitleCardFrame {
   scale: number;
 }
 
+export interface TitleCardBlockLayout {
+  id: string;
+  role: "title" | "subtext";
+  subtextIndex: number;
+  lines: string[];
+  text: string;
+  fontFamily: string;
+  fontSizePx: number;
+  bold: boolean;
+  color: string;
+  colorMode: "solid" | "gradient";
+  gradientColors: string[];
+  gradientDirection: GradientDirection;
+  opacity: number;
+  letterSpacingPx: number;
+  lineHeightMult: number;
+  blockHeightPx: number;
+  gapAbovePx: number;
+  /** Vertical offset from card center anchor (anchorY) to this block's vertical center. */
+  centerOffsetPx: number;
+  transitionEffect: TitleCardTransition;
+  transitionMs: number;
+  transitionOptions: TextTransitionOptions;
+  idleEffect: TextIdleConfig;
+  charBackground: CharBackgroundConfig;
+}
+
 export interface TitleCardLayoutMetrics {
   scaleFactor: number;
   titleFontSize: number;
@@ -72,8 +111,10 @@ export interface TitleCardLayoutMetrics {
   totalHeightPx: number;
   /** Vertical offset from card center anchor (anchorY) to Main Title block center. */
   titleCenterOffsetPx: number;
-  /** Vertical offset from card center anchor (anchorY) to Subtext block center. */
+  /** Vertical offset from card center anchor (anchorY) to primary Subtext block center. */
   subtextCenterOffsetPx: number;
+  /** Full ordered list of visible blocks (Main Title + all non-empty Subtexts). */
+  blocks: TitleCardBlockLayout[];
 }
 
 /**
@@ -110,7 +151,8 @@ export function resolveTitleCardTiming(params: {
       : Math.max(TITLE_CARD_FALLBACK_DURATION_SEC, config.manualDurationSec, config.minDurationSec);
   const clipEnd = safeStart + safeClipDur;
 
-  const hasContent = Boolean(text.title.trim() || text.subtext.trim());
+  const subtexts = resolveCardSubtexts(text);
+  const hasContent = Boolean(text.title.trim() || subtexts.some((s) => s.text.trim().length > 0));
 
   let firstCueRelSec: number | null = null;
   if (lyricsEnabled) {
@@ -208,7 +250,8 @@ export function resolveEndCardTiming(params: {
       : Math.max(TITLE_CARD_FALLBACK_DURATION_SEC, config.manualDurationSec, config.minDurationSec);
   const clipEnd = safeStart + safeClipDur;
 
-  const hasContent = Boolean(text.title.trim() || text.subtext.trim());
+  const subtexts = resolveCardSubtexts(text);
+  const hasContent = Boolean(text.title.trim() || subtexts.some((s) => s.text.trim().length > 0));
 
   let lastCueRelEndSec: number | null = null;
   if (lyricsEnabled) {
@@ -365,7 +408,10 @@ export function evaluateTitleCardAtTime(params: {
  */
 export function computeTitleCardLayout(params: {
   text: TitleCardText;
-  config: CardVisualStyleConfig;
+  config: CardVisualStyleConfig & {
+    transitionEffect?: TitleCardTransition;
+    transitionMs?: number;
+  };
   width: number;
   height: number;
 }): TitleCardLayoutMetrics {
@@ -375,6 +421,17 @@ export function computeTitleCardLayout(params: {
 
   const titleFontSize = Math.max(12, config.titleFontSizePx * scaleFactor);
   const subtextFontSize = Math.max(10, config.subtextFontSizePx * scaleFactor);
+  const titleLineHeightMult = config.titleLineHeightMult ?? ACTIVE_LINE_HEIGHT_MULT;
+  const titleLetterSpacingPx = (config.titleLetterSpacingPx ?? 0) * scaleFactor;
+  const cardTransitionEffect: TitleCardTransition = config.transitionEffect ?? "fade";
+  const cardTransitionMs = config.transitionMs ?? 500;
+  const cardTransitionOptions = normalizeTextTransitionOptions(
+    config.transitionOptions ?? DEFAULT_TEXT_TRANSITION_OPTIONS
+  );
+  const cardIdleEffect = normalizeTextIdleConfig(config.idleEffect ?? DEFAULT_TEXT_IDLE_CONFIG);
+  const cardCharBg = normalizeCharBackgroundConfig(
+    config.charBackground ?? DEFAULT_CHAR_BACKGROUND_CONFIG
+  );
 
   const titleMaxChars = computeMaxCharsPerLine({
     width,
@@ -384,36 +441,116 @@ export function computeTitleCardLayout(params: {
     bold: config.titleBold,
     fontFamily: config.fontFamily,
   });
-  const subtextMaxChars = computeMaxCharsPerLine({
-    width,
-    height,
-    fontSizePx: config.subtextFontSizePx,
-    maxWidthPct: config.maxWidthPct,
-    bold: config.subtextBold,
-    fontFamily: config.fontFamily,
-  });
 
   const titleLines = text.title.trim() ? wrapLyricText(text.title, titleMaxChars) : [];
-  const subtextLines = text.subtext.trim() ? wrapLyricText(text.subtext, subtextMaxChars) : [];
-
   const titleBlockHeightPx =
-    titleLines.length > 0 ? titleLines.length * titleFontSize * ACTIVE_LINE_HEIGHT_MULT : 0;
-  const subtextBlockHeightPx =
-    subtextLines.length > 0 ? subtextLines.length * subtextFontSize * ACTIVE_LINE_HEIGHT_MULT : 0;
-  const gapPx =
-    titleLines.length > 0 && subtextLines.length > 0 ? config.subtextGapPx * scaleFactor : 0;
+    titleLines.length > 0 ? titleLines.length * titleFontSize * titleLineHeightMult : 0;
 
-  const totalHeightPx = titleBlockHeightPx + gapPx + subtextBlockHeightPx;
+  const rawSubtexts = resolveCardSubtexts(text);
+  const blocks: TitleCardBlockLayout[] = [];
 
-  const titleCenterOffsetPx =
-    titleLines.length > 0 ? -totalHeightPx / 2 + titleBlockHeightPx / 2 : 0;
-  const subtextCenterOffsetPx =
-    subtextLines.length > 0 ? totalHeightPx / 2 - subtextBlockHeightPx / 2 : 0;
+  if (titleLines.length > 0) {
+    blocks.push({
+      id: "title",
+      role: "title",
+      subtextIndex: -1,
+      lines: titleLines,
+      text: titleLines.join("\n"),
+      fontFamily: config.fontFamily,
+      fontSizePx: titleFontSize,
+      bold: config.titleBold,
+      color: config.titleColor,
+      colorMode: config.titleColorMode || "solid",
+      gradientColors: config.titleGradientColors || ["#3771c8", "#00aa00", "#ff6600"],
+      gradientDirection: config.titleGradientDirection || "horizontal",
+      opacity: 1,
+      letterSpacingPx: titleLetterSpacingPx,
+      lineHeightMult: titleLineHeightMult,
+      blockHeightPx: titleBlockHeightPx,
+      gapAbovePx: 0,
+      centerOffsetPx: 0,
+      transitionEffect: cardTransitionEffect,
+      transitionMs: cardTransitionMs,
+      transitionOptions: cardTransitionOptions,
+      idleEffect: cardIdleEffect,
+      charBackground: cardCharBg,
+    });
+  }
+
+  for (let idx = 0; idx < rawSubtexts.length; idx++) {
+    const subItem = rawSubtexts[idx];
+    if (!subItem.text.trim()) continue;
+    const st = resolveCardSubtextStyle(config, subItem.id, idx);
+    const subFontFamily = st.fontFamily || config.fontFamily;
+    const subSizePx = Math.max(10, st.fontSizePx * scaleFactor);
+    const subMaxChars = computeMaxCharsPerLine({
+      width,
+      height,
+      fontSizePx: st.fontSizePx,
+      maxWidthPct: config.maxWidthPct,
+      bold: st.bold,
+      fontFamily: subFontFamily,
+    });
+    const lines = wrapLyricText(subItem.text, subMaxChars);
+    if (lines.length === 0) continue;
+
+    const lineHeightMult = st.lineHeightMult || ACTIVE_LINE_HEIGHT_MULT;
+    const blockHeightPx = lines.length * subSizePx * lineHeightMult;
+    const gapAbovePx = blocks.length > 0 ? st.gapPx * scaleFactor : 0;
+
+    blocks.push({
+      id: subItem.id,
+      role: "subtext",
+      subtextIndex: idx,
+      lines,
+      text: lines.join("\n"),
+      fontFamily: subFontFamily,
+      fontSizePx: subSizePx,
+      bold: st.bold,
+      color: st.color,
+      colorMode: st.colorMode,
+      gradientColors: st.gradientColors,
+      gradientDirection: st.gradientDirection,
+      opacity: st.opacity,
+      letterSpacingPx: st.letterSpacingPx * scaleFactor,
+      lineHeightMult,
+      blockHeightPx,
+      gapAbovePx,
+      centerOffsetPx: 0,
+      transitionEffect:
+        st.transitionMode === "custom" ? st.transitionEffect : cardTransitionEffect,
+      transitionMs: st.transitionMode === "custom" ? st.transitionMs : cardTransitionMs,
+      transitionOptions:
+        st.transitionMode === "custom" ? st.transitionOptions : cardTransitionOptions,
+      idleEffect: st.idleMode === "custom" ? st.idleEffect : cardIdleEffect,
+      charBackground: st.charBgMode === "custom" ? st.charBackground : cardCharBg,
+    });
+  }
+
+  let totalHeightPx = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    totalHeightPx += blocks[i].gapAbovePx + blocks[i].blockHeightPx;
+  }
+  totalHeightPx = Math.max(0, totalHeightPx);
+
+  let cursorY = -totalHeightPx / 2;
+  for (let i = 0; i < blocks.length; i++) {
+    const blk = blocks[i];
+    cursorY += blk.gapAbovePx;
+    blk.centerOffsetPx = cursorY + blk.blockHeightPx / 2;
+    cursorY += blk.blockHeightPx;
+  }
+
+  const titleBlock = blocks.find((b) => b.role === "title");
+  const firstSubBlock = blocks.find((b) => b.role === "subtext");
+  const subtextLines = firstSubBlock ? firstSubBlock.lines : [];
+  const subtextBlockHeightPx = firstSubBlock ? firstSubBlock.blockHeightPx : 0;
+  const gapPx = titleBlock && firstSubBlock ? firstSubBlock.gapAbovePx : 0;
 
   return {
     scaleFactor,
     titleFontSize,
-    subtextFontSize,
+    subtextFontSize: firstSubBlock ? firstSubBlock.fontSizePx : subtextFontSize,
     titleLines,
     subtextLines,
     titleText: titleLines.join("\n"),
@@ -422,7 +559,8 @@ export function computeTitleCardLayout(params: {
     subtextBlockHeightPx,
     gapPx,
     totalHeightPx,
-    titleCenterOffsetPx,
-    subtextCenterOffsetPx,
+    titleCenterOffsetPx: titleBlock ? titleBlock.centerOffsetPx : 0,
+    subtextCenterOffsetPx: firstSubBlock ? firstSubBlock.centerOffsetPx : 0,
+    blocks,
   };
 }

@@ -1,3 +1,12 @@
+import type {
+  CardTransitionEffect,
+  CharBackgroundConfig,
+  LyricsTransitionEffect,
+  TextAlign,
+  TextIdleConfig,
+  TextTransitionOptions,
+} from "./types.js";
+
 export interface SpriteLineRect {
   /** Pixel bounds inside the sprite PNG for one wrapped lyric line */
   x: number;
@@ -33,10 +42,74 @@ export interface ColorEmojiCardSprites {
   subtext?: RenderedTextSprite;
 }
 
+export interface AdvancedCharLayoutMetric {
+  flatIndex: number;
+  lineIndex: number;
+  /** Character left X relative to line start. */
+  x: number;
+  width: number;
+  isWhitespace: boolean;
+  /** Key into glyphSprites map (empty for whitespace). */
+  glyphKey: string;
+  /** Optional karaoke sung highlight glyph key. */
+  sungGlyphKey?: string;
+}
+
+export interface AdvancedTextBlockPlan {
+  blockId: string;
+  role: "title" | "subtext" | "lyric";
+  lines: string[];
+  align: TextAlign;
+  fontSizePx: number;
+  lineHeight: number;
+  maxLineWidth: number;
+  totalHeight: number;
+  /** Vertical offset from the card/lyrics anchorY to this block's center. */
+  centerOffsetY: number;
+  scaleFactor: number;
+  opacity: number;
+  fillColor: string;
+  outlineColor: string;
+  outlineWidth: number;
+  boxEnabled: boolean;
+  boxColor: string;
+  boxOpacity: number;
+  transitionEffect: CardTransitionEffect | LyricsTransitionEffect;
+  transitionMs: number;
+  transitionOptions: TextTransitionOptions;
+  idleEffect: TextIdleConfig;
+  charBackground: CharBackgroundConfig;
+  /** Keys into cutoutSprites map for this block's active cutout image pool. */
+  charBgPoolKeys: string[];
+  lineWidths: number[];
+  chars: AdvancedCharLayoutMetric[];
+  /** Optional map of scramble glyph character -> glyphKey (populated for char-scramble). */
+  scrambleGlyphKeys?: Record<string, string>;
+}
+
+export interface AdvancedCardSpriteBundle {
+  blocks: AdvancedTextBlockPlan[];
+  glyphSprites: Record<string, RenderedTextSprite>;
+  cutoutSprites: Record<string, RenderedTextSprite>;
+}
+
+export interface AdvancedLyricsSpriteBundle {
+  cuesByKey: Record<string, AdvancedTextBlockPlan>;
+  contextByKey: Record<string, RenderedTextSprite>;
+  glyphSprites: Record<string, RenderedTextSprite>;
+  cutoutSprites: Record<string, RenderedTextSprite>;
+}
+
 export interface ColorEmojiOverlaySprites {
   lyrics?: ColorEmojiLyricsSprites;
   titleCard?: ColorEmojiCardSprites;
   endCard?: ColorEmojiCardSprites;
+  /** Present when Lyrics uses per-char transitions, wipes, idle effects, letter spacing, or cutouts. */
+  advancedLyrics?: AdvancedLyricsSpriteBundle;
+  /** Present when Title Card uses advanced text effects, cutouts, or multi-subtext layouts. */
+  advancedTitleCard?: AdvancedCardSpriteBundle;
+  /** Present when End Card uses advanced text effects, cutouts, or multi-subtext layouts. */
+  advancedEndCard?: AdvancedCardSpriteBundle;
 }
 
 /**

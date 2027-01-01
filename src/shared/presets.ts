@@ -217,10 +217,16 @@ function mergePresetViewIntoSnapshot(
     nextLayerOrder = normalizeLayerOrder(presetView.layerOrder);
   }
 
+  let nextCharBgAssets = { ...(currentView.charBgAssets ?? {}) };
+  if (presetAssets.charBgAssets && options.applyBundledImages) {
+    nextCharBgAssets = { ...nextCharBgAssets, ...presetAssets.charBgAssets };
+  }
+
   return {
     customized: currentView.customized,
     bgAsset: nextBgAsset,
     logoAsset: nextLogoAsset,
+    charBgAssets: nextCharBgAssets,
     background: nextBackground,
     particles: nextParticles,
     logo: nextLogo,

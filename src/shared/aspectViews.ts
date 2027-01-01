@@ -1,12 +1,17 @@
 import {
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_CHAR_BACKGROUND_CONFIG,
   DEFAULT_END_CARD_CONFIG,
   DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_PARTICLES_CONFIG,
+  DEFAULT_TEXT_IDLE_CONFIG,
+  DEFAULT_TEXT_TRANSITION_OPTIONS,
   DEFAULT_TITLE_CARD_CONFIG,
   DEFAULT_VISUALIZER_CONFIG,
+  cloneCardSubtextStyle,
+  cloneCharBackgroundConfig,
   stripMp4Extension,
   type AspectRatio,
   type BackgroundConfig,
@@ -52,6 +57,7 @@ export interface AspectViewBase {
 export interface AspectViewSnapshot extends AspectViewBase {
   bgAsset: MediaAsset | null;
   logoAsset: MediaAsset | null;
+  charBgAssets?: Record<string, MediaAsset>;
 }
 
 export type AspectViewsMap<T extends AspectViewBase = AspectViewBase> = Record<AspectRatio, T>;
@@ -59,8 +65,10 @@ export type AspectViewsSnapshotMap = AspectViewsMap<AspectViewSnapshot>;
 
 export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "customized"> {
   const { customized: _customized, ...rest } = view;
+  const maybeCharBgAssets = (view as Partial<AspectViewSnapshot>).charBgAssets;
   return {
     ...rest,
+    ...(maybeCharBgAssets ? { charBgAssets: { ...maybeCharBgAssets } } : {}),
     background: { ...view.background },
     particles: {
       ...view.particles,
@@ -70,6 +78,16 @@ export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "c
     style: {
       ...view.style,
       textGradientColors: [...view.style.textGradientColors],
+      karaokeHighlightGradientColors: [...(view.style.karaokeHighlightGradientColors ?? [])],
+      transitionOptions: view.style.transitionOptions
+        ? { ...view.style.transitionOptions }
+        : { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+      idleEffect: view.style.idleEffect
+        ? { ...view.style.idleEffect }
+        : { ...DEFAULT_TEXT_IDLE_CONFIG },
+      charBackground: view.style.charBackground
+        ? cloneCharBackgroundConfig(view.style.charBackground)
+        : cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
     },
     visualizer: {
       ...view.visualizer,
@@ -78,10 +96,30 @@ export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "c
     titleCard: {
       ...view.titleCard,
       titleGradientColors: [...view.titleCard.titleGradientColors],
+      transitionOptions: view.titleCard.transitionOptions
+        ? { ...view.titleCard.transitionOptions }
+        : { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+      idleEffect: view.titleCard.idleEffect
+        ? { ...view.titleCard.idleEffect }
+        : { ...DEFAULT_TEXT_IDLE_CONFIG },
+      charBackground: view.titleCard.charBackground
+        ? cloneCharBackgroundConfig(view.titleCard.charBackground)
+        : cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+      subtextStyles: (view.titleCard.subtextStyles ?? []).map(cloneCardSubtextStyle),
     },
     endCard: {
       ...view.endCard,
       titleGradientColors: [...view.endCard.titleGradientColors],
+      transitionOptions: view.endCard.transitionOptions
+        ? { ...view.endCard.transitionOptions }
+        : { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+      idleEffect: view.endCard.idleEffect
+        ? { ...view.endCard.idleEffect }
+        : { ...DEFAULT_TEXT_IDLE_CONFIG },
+      charBackground: view.endCard.charBackground
+        ? cloneCharBackgroundConfig(view.endCard.charBackground)
+        : cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+      subtextStyles: (view.endCard.subtextStyles ?? []).map(cloneCardSubtextStyle),
     },
     layerOrder: [...view.layerOrder],
   };
@@ -99,6 +137,10 @@ export function createDefaultAspectViewBase(customized = false): AspectViewBase 
     style: {
       ...DEFAULT_LYRICS_STYLE,
       textGradientColors: [...DEFAULT_LYRICS_STYLE.textGradientColors],
+      karaokeHighlightGradientColors: [...DEFAULT_LYRICS_STYLE.karaokeHighlightGradientColors],
+      transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+      idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+      charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
     },
     visualizer: {
       ...DEFAULT_VISUALIZER_CONFIG,
@@ -107,10 +149,18 @@ export function createDefaultAspectViewBase(customized = false): AspectViewBase 
     titleCard: {
       ...DEFAULT_TITLE_CARD_CONFIG,
       titleGradientColors: [...DEFAULT_TITLE_CARD_CONFIG.titleGradientColors],
+      transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+      idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+      charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+      subtextStyles: [],
     },
     endCard: {
       ...DEFAULT_END_CARD_CONFIG,
       titleGradientColors: [...DEFAULT_END_CARD_CONFIG.titleGradientColors],
+      transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
+      idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
+      charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+      subtextStyles: [],
     },
     layerOrder: [...DEFAULT_LAYER_ORDER],
   };
@@ -121,6 +171,7 @@ function createDefaultAspectViewSnapshot(customized = false): AspectViewSnapshot
     ...createDefaultAspectViewBase(customized),
     bgAsset: null,
     logoAsset: null,
+    charBgAssets: {},
   };
 }
 

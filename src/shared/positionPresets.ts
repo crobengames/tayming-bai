@@ -316,6 +316,7 @@ export function computeTitleCardPositionPresets(params: {
   subtextFontSizePx: number;
   subtextGapPx: number;
   hasSubtext?: boolean;
+  extraSubtextHeightPx?: number;
 }): PositionPreset[] {
   const presets: PositionPreset[] = [
     { id: "top", label: "Top", x: 0.5, y: 0.16 },
@@ -325,14 +326,15 @@ export function computeTitleCardPositionPresets(params: {
 
   if (params.aspectRatio === "9:16") {
     const refHeight = 1920;
-    const titleFontPx = clampNumber(params.titleFontSizePx, 20, 160, 64);
-    const subFontPx = clampNumber(params.subtextFontSizePx, 14, 100, 34);
-    const gapPx = clampNumber(params.subtextGapPx, 0, 64, 14);
+    const titleFontPx = clampNumber(params.titleFontSizePx, 20, 200, 64);
+    const subFontPx = clampNumber(params.subtextFontSizePx, 14, 200, 34);
+    const gapPx = clampNumber(params.subtextGapPx, -32, 96, 14);
     const includeSub = params.hasSubtext !== false;
 
     const totalPx =
       titleFontPx * ACTIVE_LINE_HEIGHT_MULT * 1.4 +
-      (includeSub ? gapPx + subFontPx * ACTIVE_LINE_HEIGHT_MULT : 0);
+      (includeSub ? Math.max(0, gapPx) + subFontPx * ACTIVE_LINE_HEIGHT_MULT : 0) +
+      Math.max(0, params.extraSubtextHeightPx ?? 0);
     const halfPx = totalPx / 2;
 
     const safeTopY = Number(
