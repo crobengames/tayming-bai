@@ -24,7 +24,7 @@ export async function fetchServerConfig(): Promise<AppServerConfig> {
 
 export function uploadMediaFile(
   file: File,
-  kind: "audio" | "image" | "logo"
+  kind: "audio" | "image" | "logo" | "char-bg"
 ): Promise<MediaAsset> {
   if (isStaticWebMode()) {
     return registerBrowserMediaFile(file, kind);

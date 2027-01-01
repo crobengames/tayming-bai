@@ -6,8 +6,13 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_TITLE_CARD_CONFIG,
   applyParticleEffectDefaults,
+  cloneCardSubtextStyle,
+  cloneCharBackgroundConfig,
+  collectViewCharBgAssetIds,
   normalizeLayerOrder,
   normalizeParticlesConfig,
+  normalizeTitleCardText,
+  resolveCardSubtexts,
   stripMp4Extension,
   type AppServerConfig,
   type AspectRatio,
@@ -137,6 +142,7 @@ export default function App() {
   const [isUploadingBg, setIsUploadingBg] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [previewParticlesMotion, setPreviewParticlesMotion] = useState(false);
+  const [previewTextMotion, setPreviewTextMotion] = useState(false);
 
   // Lifted export window length lock & timeline snap preference shared between WaveformSeekBar & ExportRangeSlider
   const [isLengthLocked, setIsLengthLocked] = useState(false);
@@ -195,6 +201,7 @@ export default function App() {
   const {
     bgAsset,
     logoAsset,
+    charBgAssets,
     background,
     particles,
     logo,
@@ -497,6 +504,11 @@ export default function App() {
             for (const ratio of ASPECT_RATIOS) {
               registerAsset(projectRes.viewAssets[ratio]?.bgAsset);
               registerAsset(projectRes.viewAssets[ratio]?.logoAsset);
+              for (const cbAsset of Object.values(
+                projectRes.viewAssets[ratio]?.charBgAssets ?? {}
+              )) {
+                registerAsset(cbAsset);
+              }
             }
           }
         }
@@ -512,6 +524,9 @@ export default function App() {
           }
           if (v.logo.assetId && !metaById.has(v.logo.assetId)) {
             missingIds.add(v.logo.assetId);
+          }
+          for (const cbId of collectViewCharBgAssetIds(v)) {
+            if (!metaById.has(cbId)) missingIds.add(cbId);
           }
         }
 
@@ -554,10 +569,19 @@ export default function App() {
             const restoredLogo =
               (draftLogoId ? metaById.get(draftLogoId) : null) ?? fallbackProjectLogo ?? null;
 
+            const restoredCharBgAssets: Record<string, MediaAsset> = {
+              ...(projectViewAssets?.charBgAssets ?? {}),
+            };
+            for (const cbId of collectViewCharBgAssetIds(prevView)) {
+              const found = metaById.get(cbId);
+              if (found) restoredCharBgAssets[cbId] = found;
+            }
+
             nextViews[ratio] = {
               ...prevView,
               bgAsset: restoredBg,
               logoAsset: restoredLogo,
+              charBgAssets: restoredCharBgAssets,
               background: restoredBg
                 ? { ...prevView.background, imageAssetId: restoredBg.id }
                 : prevView.background.mode === "image"
@@ -743,6 +767,35 @@ export default function App() {
     }));
   }, [commitActiveView]);
 
+  const handleUploadCharBgImages = useCallback(
+    async (files: File[]): Promise<MediaAsset[]> => {
+      if (files.length === 0) return [];
+      setToastError("");
+      const uploaded: MediaAsset[] = [];
+      for (const file of files) {
+        try {
+          const asset = await uploadMediaFile(file, "char-bg");
+          uploaded.push(asset);
+        } catch (err) {
+          setToastError(errorMessage(err, `Failed to upload cutout image "${file.name}".`));
+        }
+      }
+      if (uploaded.length > 0) {
+        commitActiveView((prevView) => {
+          const nextMap: Record<string, MediaAsset> = { ...(prevView.charBgAssets ?? {}) };
+          for (const a of uploaded) nextMap[a.id] = a;
+          return { ...prevView, charBgAssets: nextMap };
+        });
+      }
+      return uploaded;
+    },
+    [commitActiveView]
+  );
+
+  const handleTogglePreviewTextMotion = useCallback(() => {
+    setPreviewTextMotion((v) => !v);
+  }, []);
+
   // Stable editor update callbacks for memoized panels
   const handleChangeBackground = useCallback(
     (patch: Partial<BackgroundConfig>) =>
@@ -816,7 +869,8 @@ export default function App() {
 
   const seedTitleCardTextIfEmpty = useCallback(
     (prev: typeof editorRef.current): TitleCardText => {
-      if (prev.titleCardText.title.trim() || prev.titleCardText.subtext.trim()) {
+      const existingSubs = resolveCardSubtexts(prev.titleCardText);
+      if (prev.titleCardText.title.trim() || existingSubs.some((s) => s.text.trim())) {
         return prev.titleCardText;
       }
       const fallbackTitle =
@@ -824,10 +878,10 @@ export default function App() {
         stripMp4Extension(prev.exportConfig.outputName);
       const fallbackArtist =
         (prev.exportConfig.artist ?? "").trim() || settings.defaultArtist.trim();
-      return {
+      return normalizeTitleCardText({
         title: fallbackTitle,
         subtext: fallbackArtist,
-      };
+      });
     },
     [settings.defaultArtist]
   );
@@ -872,11 +926,19 @@ export default function App() {
         stripMp4Extension(prev.exportConfig.outputName);
       const nextSubtext =
         (prev.exportConfig.artist ?? "").trim() || settings.defaultArtist.trim();
+      const prevSubs = resolveCardSubtexts(prev.titleCardText);
+      const nextSubs = nextSubtext
+        ? [
+            { id: prevSubs[0]?.id ?? "sub_0", text: nextSubtext },
+            ...prevSubs.slice(1),
+          ]
+        : prevSubs.slice(1);
       return {
         ...prev,
         titleCardText: {
           title: nextTitle,
-          subtext: nextSubtext,
+          subtext: nextSubs[0]?.text ?? "",
+          subtexts: nextSubs,
         },
       };
     });
@@ -923,10 +985,11 @@ export default function App() {
 
   const seedEndCardTextIfEmpty = useCallback(
     (prev: typeof editorRef.current): TitleCardText => {
-      if (prev.endCardText.title.trim() || prev.endCardText.subtext.trim()) {
+      const existingSubs = resolveCardSubtexts(prev.endCardText);
+      if (prev.endCardText.title.trim() || existingSubs.some((s) => s.text.trim())) {
         return prev.endCardText;
       }
-      return { ...DEFAULT_END_CARD_SEED_TEXT };
+      return normalizeTitleCardText({ ...DEFAULT_END_CARD_SEED_TEXT });
     },
     []
   );
@@ -971,11 +1034,19 @@ export default function App() {
         stripMp4Extension(prev.exportConfig.outputName);
       const nextSubtext =
         (prev.exportConfig.artist ?? "").trim() || settings.defaultArtist.trim();
+      const prevSubs = resolveCardSubtexts(prev.endCardText);
+      const nextSubs = nextSubtext
+        ? [
+            { id: prevSubs[0]?.id ?? "sub_0", text: nextSubtext },
+            ...prevSubs.slice(1),
+          ]
+        : prevSubs.slice(1);
       return {
         ...prev,
         endCardText: {
           title: nextTitle,
-          subtext: nextSubtext,
+          subtext: nextSubs[0]?.text ?? "",
+          subtexts: nextSubs,
         },
       };
     });
@@ -1000,6 +1071,8 @@ export default function App() {
           titleColorMode: tc.titleColorMode,
           titleGradientColors: [...tc.titleGradientColors],
           titleGradientDirection: tc.titleGradientDirection,
+          titleLetterSpacingPx: tc.titleLetterSpacingPx,
+          titleLineHeightMult: tc.titleLineHeightMult,
           subtextFontSizePx: tc.subtextFontSizePx,
           subtextBold: tc.subtextBold,
           subtextColor: tc.subtextColor,
@@ -1012,6 +1085,14 @@ export default function App() {
           boxEnabled: tc.boxEnabled,
           boxColor: tc.boxColor,
           boxOpacity: tc.boxOpacity,
+          transitionEffect: tc.transitionEffect,
+          transitionMs: tc.transitionMs,
+          transitionOptions: tc.transitionOptions ? { ...tc.transitionOptions } : undefined,
+          idleEffect: tc.idleEffect ? { ...tc.idleEffect } : undefined,
+          charBackground: tc.charBackground
+            ? cloneCharBackgroundConfig(tc.charBackground)
+            : undefined,
+          subtextStyles: (tc.subtextStyles ?? []).map(cloneCardSubtextStyle),
         },
       };
     });
@@ -1524,6 +1605,7 @@ export default function App() {
           audioAsset={audioAsset}
           bgAsset={bgAsset}
           logoAsset={logoAsset}
+          charBgAssets={charBgAssets}
           background={background}
           particles={particles}
           logo={logo}
@@ -1537,6 +1619,7 @@ export default function App() {
           endCardTiming={endCardTiming}
           layerOrder={layerOrder}
           previewParticlesMotion={previewParticlesMotion}
+          previewTextMotion={previewTextMotion}
           visualizerTrack={visualizerTrack}
           waveformPeaks={waveformPeaks}
           isWaveformLoading={isWaveformLoading}
@@ -1643,6 +1726,11 @@ export default function App() {
                 endCardText={endCardText}
                 endCardTiming={endCardTiming}
                 aspectRatio={exportConfig.aspectRatio}
+                charBgAssets={charBgAssets}
+                sampleLyricText={cues[0]?.text || "Your timed lyrics appear here"}
+                previewTextMotion={previewTextMotion}
+                onTogglePreviewTextMotion={handleTogglePreviewTextMotion}
+                onUploadCharBgImages={handleUploadCharBgImages}
                 presets={presetsMgr.savedPresets}
                 defaultPresetId={presetsMgr.defaultPresetId}
                 isApplyingPreset={presetsMgr.isApplyingPresetId !== null}

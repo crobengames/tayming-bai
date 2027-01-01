@@ -22,11 +22,11 @@ import {
   type DisplayMode,
   type EndCardConfig,
   type LyricsStyleConfig,
+  type MediaAsset,
   type PresetSummary,
   type TextAlign,
   type TitleCardConfig,
   type TitleCardText,
-  type TransitionEffect,
   type VisualizerConfig,
 } from "../shared/types";
 import {
@@ -38,9 +38,11 @@ import { EndCardControls } from "./EndCardControls";
 import { KaraokeControls } from "./KaraokeControls";
 import { SliderInput } from "./SliderInput";
 import { TitleCardControls } from "./TitleCardControls";
+import { CharBgControls } from "./ui/CharBgControls";
 import { ColorFillControl } from "./ui/ColorFillControl";
 import { FontPicker } from "./ui/FontPicker";
 import { PositionControls } from "./ui/PositionControls";
+import { IdleEffectControls, TransitionDropdownControls } from "./ui/TextEffectsControls";
 
 export type StyleSubTab = "lyrics" | "titleCard" | "endCard" | "visualizer";
 
@@ -56,6 +58,11 @@ interface StylePanelProps {
   endCardText: TitleCardText;
   endCardTiming: ResolvedEndCardTiming;
   aspectRatio: AspectRatio;
+  charBgAssets?: Readonly<Record<string, MediaAsset>>;
+  sampleLyricText?: string;
+  previewTextMotion?: boolean;
+  onTogglePreviewTextMotion?: () => void;
+  onUploadCharBgImages?: (files: File[]) => Promise<MediaAsset[]>;
   presets: PresetSummary[];
   defaultPresetId: string | null;
   isApplyingPreset: boolean;
@@ -89,6 +96,11 @@ export const StylePanel = memo(function StylePanel({
   endCardText,
   endCardTiming,
   aspectRatio,
+  charBgAssets,
+  sampleLyricText = "Your timed lyrics appear here",
+  previewTextMotion = false,
+  onTogglePreviewTextMotion,
+  onUploadCharBgImages,
   presets,
   defaultPresetId,
   isApplyingPreset,
@@ -264,6 +276,10 @@ export const StylePanel = memo(function StylePanel({
           titleCardText={titleCardText}
           aspectRatio={aspectRatio}
           timing={titleCardTiming}
+          charBgAssets={charBgAssets}
+          previewTextMotion={previewTextMotion}
+          onTogglePreviewTextMotion={onTogglePreviewTextMotion}
+          onUploadCharBgImages={onUploadCharBgImages}
           onChangeTitleCard={onChangeTitleCard}
           onChangeTitleCardText={onChangeTitleCardText}
           onFillFromSongInfo={onFillTitleFromSongInfo}
@@ -278,6 +294,10 @@ export const StylePanel = memo(function StylePanel({
           endCardText={endCardText}
           aspectRatio={aspectRatio}
           timing={endCardTiming}
+          charBgAssets={charBgAssets}
+          previewTextMotion={previewTextMotion}
+          onTogglePreviewTextMotion={onTogglePreviewTextMotion}
+          onUploadCharBgImages={onUploadCharBgImages}
           onChangeEndCard={onChangeEndCard}
           onChangeEndCardText={onChangeEndCardText}
           onFillFromSongInfo={onFillEndFromSongInfo}
@@ -341,45 +361,28 @@ export const StylePanel = memo(function StylePanel({
         </div>
       </section>
 
-      {/* 2. Transition Effect */}
+      {/* 2. Transition & Still / Idle Effects */}
       <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-          Transition Effect
+          Motion &amp; Transitions
         </div>
 
-        {isVideokeTwoLine ? (
-          <div className="text-[10px] leading-relaxed text-neutral-400">
-            Videoke 2-Line keeps Top and Bottom lines fixed in place and cross-fades cleanly between
-            alternating cues.
-          </div>
-        ) : (
-          <div className="grid grid-cols-3 gap-1">
-            {(
-              [
-                { id: "scroll", label: "Scroll Up" },
-                { id: "fade", label: "Fade" },
-                { id: "none", label: "None" },
-              ] as Array<{ id: TransitionEffect; label: string }>
-            ).map((eff) => (
-              <button
-                key={eff.id}
-                type="button"
-                onClick={() => onChangeStyle({ transitionEffect: eff.id })}
-                className={`rounded border py-1.5 text-[11px] font-medium transition ${
-                  style.transitionEffect === eff.id
-                    ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
-                    : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:text-white"
-                }`}
-              >
-                {eff.label}
-              </button>
-            ))}
-          </div>
-        )}
+        <TransitionDropdownControls
+          mode="lyrics"
+          transitionEffect={style.transitionEffect}
+          transitionMs={style.transitionMs}
+          transitionOptions={style.transitionOptions}
+          maxTransitionMs={1500}
+          disabled={isVideokeTwoLine}
+          disabledNote="Videoke 2-Line keeps Top and Bottom lines fixed in place and cross-fades cleanly between alternating cues."
+          onChangeTransitionEffect={(transitionEffect) => onChangeStyle({ transitionEffect })}
+          onChangeTransitionMs={(ms) => onChangeStyle({ transitionMs: ms, fadeMs: ms })}
+          onChangeTransitionOptions={(transitionOptions) => onChangeStyle({ transitionOptions })}
+        />
 
-        {(isVideokeTwoLine || style.transitionEffect !== "none") && (
+        {isVideokeTwoLine && (
           <SliderInput
-            label="Transition Speed"
+            label="Crossfade Speed"
             value={style.transitionMs}
             min={100}
             max={600}
@@ -405,6 +408,26 @@ export const StylePanel = memo(function StylePanel({
             suffix="%"
             onChange={(inactiveOpacity) => onChangeStyle({ inactiveOpacity })}
           />
+        )}
+
+        <div className="border-t border-[#363636] pt-2.5">
+          <IdleEffectControls
+            label="Still / Idle Effect"
+            idleEffect={style.idleEffect}
+            onChange={(idleEffect) => onChangeStyle({ idleEffect })}
+          />
+        </div>
+
+        {onTogglePreviewTextMotion && (
+          <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-[#363636] pt-2 select-none">
+            <span className="text-[11px] text-neutral-300">Preview idle motion while paused</span>
+            <input
+              type="checkbox"
+              checked={previewTextMotion}
+              onChange={onTogglePreviewTextMotion}
+              className="h-3.5 w-3.5 accent-[#FF6600]"
+            />
+          </label>
         )}
       </section>
 
@@ -484,6 +507,26 @@ export const StylePanel = memo(function StylePanel({
           displayScale={100}
           suffix="%"
           onChange={(maxWidthPct) => onChangeStyle({ maxWidthPct })}
+        />
+
+        <SliderInput
+          label="Letter Spacing"
+          value={style.letterSpacingPx ?? 0}
+          min={-8}
+          max={32}
+          step={0.5}
+          decimals={1}
+          suffix="px"
+          onChange={(letterSpacingPx) => onChangeStyle({ letterSpacingPx })}
+        />
+
+        <CharBgControls
+          title="Lyrics Cutout Background"
+          config={style.charBackground}
+          sampleText={sampleLyricText}
+          charBgAssets={charBgAssets}
+          onUploadCharBgImages={onUploadCharBgImages}
+          onChange={(charBackground) => onChangeStyle({ charBackground })}
         />
 
         <div className="border-t border-[#3b3b3b] pt-2">

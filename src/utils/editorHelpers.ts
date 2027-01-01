@@ -51,9 +51,9 @@ export function buildViewsFromDraft(
   draftViews: AspectViewsMap<AspectViewBase>
 ): AspectViewsSnapshotMap {
   return {
-    "16:9": { ...draftViews["16:9"], bgAsset: null, logoAsset: null },
-    "9:16": { ...draftViews["9:16"], bgAsset: null, logoAsset: null },
-    "1:1": { ...draftViews["1:1"], bgAsset: null, logoAsset: null },
+    "16:9": { ...draftViews["16:9"], bgAsset: null, logoAsset: null, charBgAssets: {} },
+    "9:16": { ...draftViews["9:16"], bgAsset: null, logoAsset: null, charBgAssets: {} },
+    "1:1": { ...draftViews["1:1"], bgAsset: null, logoAsset: null, charBgAssets: {} },
   };
 }
 
@@ -85,6 +85,7 @@ export function buildViewsFromLoadedProject(
         : ratio === project.exportConfig.aspectRatio,
       bgAsset: assets.bgAsset,
       logoAsset: assets.logoAsset,
+      charBgAssets: assets.charBgAssets ? { ...assets.charBgAssets } : {},
       background: {
         ...rawBg,
         imageAssetId: assets.bgAsset?.id,
@@ -262,6 +263,10 @@ export const STYLE_CONTINUOUS_KEYS: ReadonlySet<keyof LyricsStyleConfig> = new S
   "karaokeHighlightGradientColors",
   "karaokeLeadInMs",
   "karaokeCountdownColor",
+  "letterSpacingPx",
+  "idleEffect",
+  "charBackground",
+  "transitionOptions",
 ]);
 
 export const VIZ_CONTINUOUS_KEYS: ReadonlySet<keyof VisualizerConfig> = new Set([
@@ -294,11 +299,18 @@ export const TITLE_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardConfig> = ne
   "shadowDepth",
   "boxColor",
   "boxOpacity",
+  "titleLetterSpacingPx",
+  "titleLineHeightMult",
+  "idleEffect",
+  "charBackground",
+  "transitionOptions",
+  "subtextStyles",
 ]);
 
 export const TITLE_CARD_TEXT_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardText> = new Set([
   "title",
   "subtext",
+  "subtexts",
 ]);
 
 export const END_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof EndCardConfig> = new Set([
@@ -321,6 +333,12 @@ export const END_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof EndCardConfig> = new Se
   "shadowDepth",
   "boxColor",
   "boxOpacity",
+  "titleLetterSpacingPx",
+  "titleLineHeightMult",
+  "idleEffect",
+  "charBackground",
+  "transitionOptions",
+  "subtextStyles",
 ]);
 
 export const EXPORT_CONTINUOUS_KEYS: ReadonlySet<keyof ExportConfig> = new Set([

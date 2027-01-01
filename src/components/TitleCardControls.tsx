@@ -15,24 +15,33 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_TITLE_CARD_CONFIG,
+  isAdvancedTransition,
+  resolveCardSubtexts,
   type AspectRatio,
+  type MediaAsset,
   type TitleCardBehavior,
   type TitleCardConfig,
   type TitleCardText,
-  type TitleCardTransition,
 } from "../shared/types";
 import { computeTitleCardPositionPresets } from "../shared/positionPresets";
 import type { ResolvedTitleCardTiming } from "../shared/titleCard";
 import { SliderInput } from "./SliderInput";
+import { CardSubtextsEditor } from "./ui/CardSubtextsEditor";
+import { CharBgControls } from "./ui/CharBgControls";
 import { ColorFillControl } from "./ui/ColorFillControl";
 import { FontPicker } from "./ui/FontPicker";
 import { PositionControls } from "./ui/PositionControls";
+import { IdleEffectControls, TransitionDropdownControls } from "./ui/TextEffectsControls";
 
 interface TitleCardControlsProps {
   titleCard: TitleCardConfig;
   titleCardText: TitleCardText;
   aspectRatio: AspectRatio;
   timing: ResolvedTitleCardTiming;
+  charBgAssets?: Readonly<Record<string, MediaAsset>>;
+  previewTextMotion?: boolean;
+  onTogglePreviewTextMotion?: () => void;
+  onUploadCharBgImages?: (files: File[]) => Promise<MediaAsset[]>;
   onChangeTitleCard: (patch: Partial<TitleCardConfig>) => void;
   onChangeTitleCardText: (patch: Partial<TitleCardText>) => void;
   onFillFromSongInfo: () => void;
@@ -50,25 +59,22 @@ const BEHAVIOR_OPTIONS: Array<{
   { id: "always", label: "Always Show", desc: "Full video" },
 ];
 
-const TRANSITION_OPTIONS: Array<{ id: TitleCardTransition; label: string }> = [
-  { id: "fade", label: "Fade" },
-  { id: "slide-up", label: "Slide Up" },
-  { id: "slide-down", label: "Slide Down" },
-  { id: "zoom", label: "Zoom" },
-  { id: "none", label: "None" },
-];
-
 export const TitleCardControls = memo(function TitleCardControls({
   titleCard,
   titleCardText,
   aspectRatio,
   timing,
+  charBgAssets,
+  previewTextMotion = false,
+  onTogglePreviewTextMotion,
+  onUploadCharBgImages,
   onChangeTitleCard,
   onChangeTitleCardText,
   onFillFromSongInfo,
   onMatchLyricsStyle,
   onResetTitleCard,
 }: TitleCardControlsProps) {
+  const subtexts = useMemo(() => resolveCardSubtexts(titleCardText), [titleCardText]);
   const positionPresets = useMemo(
     () =>
       computeTitleCardPositionPresets({
@@ -76,14 +82,14 @@ export const TitleCardControls = memo(function TitleCardControls({
         titleFontSizePx: titleCard.titleFontSizePx,
         subtextFontSizePx: titleCard.subtextFontSizePx,
         subtextGapPx: titleCard.subtextGapPx,
-        hasSubtext: Boolean(titleCardText.subtext.trim()),
+        hasSubtext: subtexts.some((s) => s.text.trim().length > 0),
       }),
     [
       aspectRatio,
       titleCard.titleFontSizePx,
       titleCard.subtextFontSizePx,
       titleCard.subtextGapPx,
-      titleCardText.subtext,
+      subtexts,
     ]
   );
 
@@ -155,21 +161,10 @@ export const TitleCardControls = memo(function TitleCardControls({
               />
             </label>
 
-            <label className="block space-y-1">
-              <span className="text-[11px] text-neutral-400">Subtext (Optional)</span>
-              <textarea
-                rows={2}
-                value={titleCardText.subtext}
-                onChange={(e) => onChangeTitleCardText({ subtext: e.target.value })}
-                placeholder="Artist name, album, or subtitle..."
-                className="w-full resize-y rounded border border-[#434343] bg-[#1a1a1a] px-2.5 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none"
-              />
-            </label>
-
             {!timing.hasContent && (
               <div className="flex items-start gap-1.5 rounded border border-[#434343] bg-[#1c1c1c] px-2.5 py-1.5 text-[11px] text-neutral-400">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3771C8]" />
-                <span>Enter a Main Title or Subtext to render the Title Card on export.</span>
+                <span>Enter a Main Title or add a Subtext to render the Title Card on export.</span>
               </div>
             )}
           </section>
@@ -302,50 +297,56 @@ export const TitleCardControls = memo(function TitleCardControls({
               </div>
             )}
 
-            {/* Transitions */}
-            <div className="space-y-2 border-t border-[#3b3b3b] pt-2.5">
-              <div className="text-[11px] font-medium text-neutral-300">Transition Effect</div>
-              <div className="grid grid-cols-5 gap-1">
-                {TRANSITION_OPTIONS.map((eff) => (
-                  <button
-                    key={eff.id}
-                    type="button"
-                    onClick={() => onChangeTitleCard({ transitionEffect: eff.id })}
-                    className={`rounded border px-1 py-1.5 text-[10px] font-medium transition ${
-                      titleCard.transitionEffect === eff.id
-                        ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
-                        : "border-[#434343] bg-[#1c1c1c] text-neutral-300 hover:text-white"
-                    }`}
-                  >
-                    {eff.label}
-                  </button>
-                ))}
+            {/* Transitions & Still / Idle Effect */}
+            <div className="space-y-2.5 border-t border-[#3b3b3b] pt-2.5">
+              <TransitionDropdownControls
+                mode="card"
+                transitionEffect={titleCard.transitionEffect}
+                transitionMs={titleCard.transitionMs}
+                transitionOptions={titleCard.transitionOptions}
+                onChangeTransitionEffect={(nextEff) =>
+                  onChangeTitleCard({
+                    transitionEffect: nextEff,
+                    ...(isAdvancedTransition(nextEff) ? { animateIn: true } : {}),
+                  })
+                }
+                onChangeTransitionMs={(transitionMs) => onChangeTitleCard({ transitionMs })}
+                onChangeTransitionOptions={(transitionOptions) =>
+                  onChangeTitleCard({ transitionOptions })
+                }
+                extraBottomSlot={
+                  titleCard.transitionEffect !== "none" ? (
+                    <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                      <span className="text-[11px] text-neutral-300">Animate in at start</span>
+                      <input
+                        type="checkbox"
+                        checked={titleCard.animateIn}
+                        onChange={(e) => onChangeTitleCard({ animateIn: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-[#3771C8]"
+                      />
+                    </label>
+                  ) : null
+                }
+              />
+
+              <div className="border-t border-[#343434] pt-2.5">
+                <IdleEffectControls
+                  label="Main Title Still / Idle Effect"
+                  idleEffect={titleCard.idleEffect}
+                  onChange={(idleEffect) => onChangeTitleCard({ idleEffect })}
+                />
               </div>
 
-              {titleCard.transitionEffect !== "none" && (
-                <>
-                  <SliderInput
-                    label="Transition Speed"
-                    value={titleCard.transitionMs}
-                    min={100}
-                    max={1500}
-                    step={50}
-                    nudgeStep={25}
-                    suffix="ms"
-                    inputWidthClass="w-13"
-                    onChange={(ms) => onChangeTitleCard({ transitionMs: Math.round(ms) })}
+              {onTogglePreviewTextMotion && (
+                <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-[#343434] pt-2 select-none">
+                  <span className="text-[11px] text-neutral-300">Preview idle motion while paused</span>
+                  <input
+                    type="checkbox"
+                    checked={previewTextMotion}
+                    onChange={onTogglePreviewTextMotion}
+                    className="h-3.5 w-3.5 accent-[#FF6600]"
                   />
-
-                  <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
-                    <span className="text-[11px] text-neutral-300">Animate in at start</span>
-                    <input
-                      type="checkbox"
-                      checked={titleCard.animateIn}
-                      onChange={(e) => onChangeTitleCard({ animateIn: e.target.checked })}
-                      className="h-3.5 w-3.5 accent-[#3771C8]"
-                    />
-                  </label>
-                </>
+                </label>
               )}
             </div>
           </section>
@@ -477,74 +478,52 @@ export const TitleCardControls = memo(function TitleCardControls({
                   onChangeTitleCard({ titleGradientDirection: dir })
                 }
               />
+
+              <div className="grid grid-cols-2 gap-2">
+                <SliderInput
+                  label="Letter Space"
+                  value={titleCard.titleLetterSpacingPx ?? 0}
+                  min={-8}
+                  max={32}
+                  step={0.5}
+                  decimals={1}
+                  suffix="px"
+                  inputWidthClass="w-11"
+                  onChange={(titleLetterSpacingPx) => onChangeTitleCard({ titleLetterSpacingPx })}
+                />
+                <SliderInput
+                  label="Line Height"
+                  value={titleCard.titleLineHeightMult ?? 1.22}
+                  min={0.85}
+                  max={1.8}
+                  step={0.02}
+                  decimals={2}
+                  suffix="x"
+                  inputWidthClass="w-11"
+                  onChange={(titleLineHeightMult) => onChangeTitleCard({ titleLineHeightMult })}
+                />
+              </div>
+
+              <CharBgControls
+                title="Main Title Cutout Background"
+                config={titleCard.charBackground}
+                sampleText={titleCardText.title}
+                charBgAssets={charBgAssets}
+                onUploadCharBgImages={onUploadCharBgImages}
+                onChange={(charBackground) => onChangeTitleCard({ charBackground })}
+              />
             </div>
 
-            {/* Subtext Styling */}
-            <div className="space-y-2 border-t border-[#3b3b3b] pt-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-neutral-200">Subtext</span>
-                <button
-                  type="button"
-                  onClick={() => onChangeTitleCard({ subtextBold: !titleCard.subtextBold })}
-                  className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
-                    titleCard.subtextBold
-                      ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                      : "border-[#434343] bg-[#1c1c1c] text-neutral-400 hover:text-neutral-200"
-                  }`}
-                >
-                  <Bold className="h-3 w-3" />
-                  Bold
-                </button>
-              </div>
-
-              <SliderInput
-                label="Subtext Size"
-                value={titleCard.subtextFontSizePx}
-                min={16}
-                max={88}
-                step={2}
-                suffix="px"
-                onChange={(subtextFontSizePx) =>
-                  onChangeTitleCard({ subtextFontSizePx: Math.round(subtextFontSizePx) })
-                }
-              />
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-neutral-400">Subtext Color</span>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={titleCard.subtextColor}
-                    onChange={(e) => onChangeTitleCard({ subtextColor: e.target.value })}
-                    className="h-7 w-9 shrink-0 rounded"
-                  />
-                  <span className="font-mono text-[11px] text-neutral-300">
-                    {titleCard.subtextColor}
-                  </span>
-                </div>
-              </div>
-
-              <SliderInput
-                label="Subtext Opacity"
-                value={titleCard.subtextOpacity}
-                min={0.2}
-                max={1}
-                step={0.05}
-                displayScale={100}
-                suffix="%"
-                onChange={(subtextOpacity) => onChangeTitleCard({ subtextOpacity })}
-              />
-
-              <SliderInput
-                label="Title / Subtext Gap"
-                value={titleCard.subtextGapPx}
-                min={0}
-                max={56}
-                step={2}
-                suffix="px"
-                onChange={(subtextGapPx) =>
-                  onChangeTitleCard({ subtextGapPx: Math.round(subtextGapPx) })
-                }
+            {/* Multiple Subtexts (Independent Size, Spacing, Color, Effects & Cutouts) */}
+            <div className="border-t border-[#3b3b3b] pt-2.5">
+              <CardSubtextsEditor
+                cardConfig={titleCard}
+                cardText={titleCardText}
+                charBgAssets={charBgAssets}
+                onUploadCharBgImages={onUploadCharBgImages}
+                onChangeCardConfig={(patch) => onChangeTitleCard(patch)}
+                onChangeCardText={onChangeTitleCardText}
+                placeholder="Artist name, album, or subtitle..."
               />
             </div>
           </section>

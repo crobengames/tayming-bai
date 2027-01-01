@@ -1,16 +1,21 @@
-import { memo, useMemo } from "react";
-import type {
-  CardVisualStyleConfig,
-  TitleCardText,
-  TitleCardTransition,
+import { memo, useEffect, useMemo, useRef } from "react";
+import {
+  hasAdvancedCardFeatures,
+  type CardVisualStyleConfig,
+  type TitleCardText,
+  type TitleCardTransition,
 } from "../../shared/types";
 import { buildLinearGradientCss, hexToRgba } from "../../shared/colorUtils";
 import { ACTIVE_LINE_HEIGHT_MULT } from "../../shared/lyricLayout";
+import { computeZoomedCanvasSize } from "../../shared/previewZoom";
+import { sampleParticleAudioEnergy } from "../../shared/particleEngine";
 import {
   computeTitleCardLayout,
   evaluateTitleCardAtTime,
   type ResolvedCardTimingBase,
 } from "../../shared/titleCard";
+import type { VisualizerTrackData } from "../../shared/visualizerEngine";
+import { drawAdvancedCard } from "../../utils/advancedTextCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
 import { buildFontFamilyWithEmoji } from "../../shared/emoji";
 import { StyledTextContent } from "./StyledTextContent";
@@ -19,11 +24,17 @@ interface TitleCardOverlayProps {
   config: CardVisualStyleConfig & {
     enabled: boolean;
     transitionEffect: TitleCardTransition;
+    transitionMs: number;
   };
   text: TitleCardText;
   timing: ResolvedCardTimingBase;
   stageSize: { width: number; height: number };
   playbackStore: PlaybackTimeStore;
+  isPlaying?: boolean;
+  previewMotionWhenPaused?: boolean;
+  previewZoom?: number;
+  visualizerTrack?: VisualizerTrackData | null;
+  charBgImages?: Readonly<Record<string, HTMLImageElement>>;
   isDragging: boolean;
   zIndex: number;
   dragTitle?: string;
@@ -36,12 +47,23 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   timing,
   stageSize,
   playbackStore,
+  isPlaying = false,
+  previewMotionWhenPaused = false,
+  previewZoom = 1,
+  visualizerTrack = null,
+  charBgImages,
   isDragging,
   zIndex,
   dragTitle = "Drag to reposition Title Card",
   onPointerDown,
 }: TitleCardOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const useAdvancedCanvas = useMemo(
+    () => hasAdvancedCardFeatures(config, text),
+    [config, text]
+  );
 
   const layout = useMemo(
     () =>
@@ -53,6 +75,141 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       }),
     [text, config, stageSize.width, stageSize.height]
   );
+
+  const needsAudioEnergy = useMemo(() => {
+    return layout.blocks.some(
+      (b) => b.idleEffect.effect === "beat-bounce" && b.idleEffect.intensity > 0.001
+    );
+  }, [layout.blocks]);
+
+  const hasAnyIdleMotion = useMemo(() => {
+    return layout.blocks.some(
+      (b) => b.idleEffect.effect !== "none" && b.idleEffect.intensity > 0.001
+    );
+  }, [layout.blocks]);
+
+  // Advanced 2D Canvas render effect (supports per-char transitions, wipes, 8 idle effects, cutouts & multi-subtexts)
+  useEffect(() => {
+    if (!useAdvancedCanvas || !config.enabled || !timing.shouldRender) return;
+    if (layout.blocks.length === 0) return;
+
+    const paint = (evalTimeSec: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const { width: cw, height: ch } = computeZoomedCanvasSize({
+        cssWidth: stageSize.width,
+        cssHeight: stageSize.height,
+        devicePixelRatio: window.devicePixelRatio || 1,
+        zoom: previewZoom,
+        minWidth: 64,
+        minHeight: 64,
+        maxWidth: 2560,
+        maxHeight: 2560,
+      });
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const scaleX = cw / Math.max(1, stageSize.width);
+      const scaleY = ch / Math.max(1, stageSize.height);
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+      ctx.clearRect(0, 0, stageSize.width, stageSize.height);
+
+      const audioEnergy =
+        needsAudioEnergy && visualizerTrack
+          ? sampleParticleAudioEnergy(visualizerTrack, evalTimeSec, 1)
+          : 0;
+
+      drawAdvancedCard({
+        ctx,
+        config,
+        timing,
+        layout,
+        width: stageSize.width,
+        height: stageSize.height,
+        playbackSec: evalTimeSec,
+        audioEnergy,
+        charBgImages,
+      });
+    };
+
+    paint(playbackStore.getTime());
+
+    if (!previewMotionWhenPaused || isPlaying || !hasAnyIdleMotion) {
+      return;
+    }
+
+    let rafId = 0;
+    let idleOffsetSec = 0;
+    let lastMs = performance.now();
+    const tick = (nowMs: number) => {
+      const dt = Math.min(0.1, Math.max(0, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      idleOffsetSec += dt;
+      // Keep card inside its visible hold window while advancing idle clock
+      const baseTime = playbackStore.getTime();
+      const clampedPreviewTime =
+        baseTime >= timing.startSec && baseTime <= timing.endSec
+          ? Math.min(timing.endSec - 0.01, Math.max(timing.startSec, baseTime))
+          : baseTime;
+      if (clampedPreviewTime >= timing.startSec - 0.001 && clampedPreviewTime <= timing.endSec + 0.001) {
+        // Evaluate with a synthetic hold timing window so idle motion loops cleanly without exiting
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            const scaleX = canvas.width / Math.max(1, stageSize.width);
+            const scaleY = canvas.height / Math.max(1, stageSize.height);
+            ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+            ctx.clearRect(0, 0, stageSize.width, stageSize.height);
+            const loopTiming: ResolvedCardTimingBase = {
+              ...timing,
+              startSec: -1000,
+              endSec: 1e9,
+              enterSec: 0,
+              exitSec: 0,
+              holdAtEndBoundary: true,
+            };
+            drawAdvancedCard({
+              ctx,
+              config,
+              timing: loopTiming,
+              layout,
+              width: stageSize.width,
+              height: stageSize.height,
+              playbackSec: baseTime + idleOffsetSec,
+              audioEnergy: 0,
+              charBgImages,
+            });
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [
+    useAdvancedCanvas,
+    config,
+    timing,
+    layout,
+    stageSize.width,
+    stageSize.height,
+    previewZoom,
+    currentTime,
+    playbackStore,
+    isPlaying,
+    previewMotionWhenPaused,
+    hasAnyIdleMotion,
+    needsAudioEnergy,
+    visualizerTrack,
+    charBgImages,
+  ]);
 
   const textShadow = useMemo(() => {
     const scaledOutline = Math.max(0, config.outlineWidth * layout.scaleFactor);
@@ -129,7 +286,48 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   );
 
   if (!config.enabled || !timing.shouldRender) return null;
-  if (layout.titleLines.length === 0 && layout.subtextLines.length === 0) return null;
+  if (layout.blocks.length === 0) return null;
+
+  const pastEnd = timing.holdAtEndBoundary
+    ? currentTime > timing.endSec + 0.001
+    : currentTime >= timing.endSec;
+  const isInTimingWindow = currentTime >= timing.startSec - 0.001 && !pastEnd;
+
+  const ringClass = isDragging
+    ? "ring-2 ring-[#3771C8]"
+    : "hover:ring-1 hover:ring-dashed hover:ring-[#3771C8]/80";
+
+  const hitHeightPx = Math.max(
+    layout.titleFontSize * 1.6,
+    layout.totalHeightPx + layout.titleFontSize * 0.45
+  );
+
+  if (useAdvancedCanvas) {
+    if (!isInTimingWindow) return null;
+    return (
+      <>
+        <canvas
+          ref={canvasRef}
+          className="pointer-events-none absolute inset-0 h-full w-full"
+          style={{ zIndex }}
+        />
+        <div
+          data-stage-overlay="card"
+          onPointerDown={onPointerDown}
+          style={{
+            left: `${config.x * 100}%`,
+            top: `${config.y * 100}%`,
+            width: `${config.maxWidthPct * 100}%`,
+            height: `${hitHeightPx}px`,
+            zIndex,
+            transform: "translate(-50%, -50%)",
+          }}
+          className={`absolute cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+          title={dragTitle}
+        />
+      </>
+    );
+  }
 
   const evaluated = evaluateTitleCardAtTime({
     timing,
@@ -150,12 +348,6 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       : config.align === "right"
         ? "right center"
         : "center center";
-
-  const ringClass = isDragging
-    ? "ring-2 ring-[#3771C8]"
-    : "hover:ring-1 hover:ring-dashed hover:ring-[#3771C8]/80";
-
-  const hitHeightPx = Math.max(layout.titleFontSize * 1.6, layout.totalHeightPx + layout.titleFontSize * 0.45);
 
   const renderMainTitleSpan = (str: string) => (
     <StyledTextContent

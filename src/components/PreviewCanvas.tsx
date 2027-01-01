@@ -35,6 +35,7 @@ import {
   type HeatWarpScratch,
 } from "../utils/particleCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
+import { useCharBgImageLoader } from "../hooks/useCharBgImageLoader";
 import { usePreviewZoom, type PreviewZoomActions } from "../hooks/usePreviewZoom";
 import { useStageDrag } from "../hooks/useStageDrag";
 import { LayerVisibilityBar } from "./preview/LayerVisibilityBar";
@@ -50,6 +51,7 @@ interface PreviewCanvasProps {
   audioAsset: MediaAsset | null;
   bgAsset: MediaAsset | null;
   logoAsset: MediaAsset | null;
+  charBgAssets?: Readonly<Record<string, MediaAsset>>;
   background: BackgroundConfig;
   particles: ParticlesConfig;
   logo: LogoConfig;
@@ -63,6 +65,7 @@ interface PreviewCanvasProps {
   endCardTiming: ResolvedEndCardTiming;
   layerOrder: OverlayLayerId[];
   previewParticlesMotion?: boolean;
+  previewTextMotion?: boolean;
   visualizerTrack: VisualizerTrackData | null;
   waveformPeaks: readonly number[] | null;
   isWaveformLoading?: boolean;
@@ -150,6 +153,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   audioAsset,
   bgAsset,
   logoAsset,
+  charBgAssets,
   background,
   particles,
   logo,
@@ -163,6 +167,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   endCardTiming,
   layerOrder,
   previewParticlesMotion = false,
+  previewTextMotion = false,
   visualizerTrack,
   waveformPeaks,
   isWaveformLoading = false,
@@ -222,6 +227,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const staticBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const heatWarpScratchRef = useRef<HeatWarpScratch | null>(null);
   const [loadedBgImg, setLoadedBgImg] = useState<HTMLImageElement | null>(null);
+  const loadedCharBgImages = useCharBgImageLoader(charBgAssets);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [showSafeArea, setShowSafeArea] = useState(true);
 
@@ -735,6 +741,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     stageSize={stageSize}
                     playbackStore={playbackStore}
                     isPlaying={isPlaying}
+                    previewMotionWhenPaused={previewTextMotion}
+                    previewZoom={zoom}
+                    visualizerTrack={visualizerTrack}
+                    charBgImages={loadedCharBgImages}
                     isDragging={dragTarget === "lyrics"}
                     zIndex={layerZIndex.lyrics}
                     titleCardWindow={titleCardWindow}
@@ -751,6 +761,11 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     timing={titleCardTiming}
                     stageSize={stageSize}
                     playbackStore={playbackStore}
+                    isPlaying={isPlaying}
+                    previewMotionWhenPaused={previewTextMotion}
+                    previewZoom={zoom}
+                    visualizerTrack={visualizerTrack}
+                    charBgImages={loadedCharBgImages}
                     isDragging={dragTarget === "titleCard"}
                     zIndex={layerZIndex.titleCard}
                     dragTitle="Drag to reposition Title Card"
@@ -766,6 +781,11 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     timing={endCardTiming}
                     stageSize={stageSize}
                     playbackStore={playbackStore}
+                    isPlaying={isPlaying}
+                    previewMotionWhenPaused={previewTextMotion}
+                    previewZoom={zoom}
+                    visualizerTrack={visualizerTrack}
+                    charBgImages={loadedCharBgImages}
                     isDragging={dragTarget === "endCard"}
                     zIndex={layerZIndex.endCard}
                     dragTitle="Drag to reposition End Card"

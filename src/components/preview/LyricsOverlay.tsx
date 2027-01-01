@@ -1,7 +1,17 @@
-import { memo, useMemo } from "react";
-import type { AspectRatio, LyricCue, LyricsStyleConfig } from "../../shared/types";
+import { memo, useEffect, useMemo, useRef } from "react";
+import {
+  DEFAULT_CHAR_BACKGROUND_CONFIG,
+  DEFAULT_TEXT_IDLE_CONFIG,
+  DEFAULT_TEXT_TRANSITION_OPTIONS,
+  hasAdvancedLyricsFeatures,
+  type AspectRatio,
+  type LyricCue,
+  type LyricsStyleConfig,
+} from "../../shared/types";
 import { buildLinearGradientCss, hexToRgba } from "../../shared/colorUtils";
 import { getAspectRatioMetrics } from "../../shared/positionPresets";
+import { computeZoomedCanvasSize } from "../../shared/previewZoom";
+import { sampleParticleAudioEnergy } from "../../shared/particleEngine";
 import { findActiveCueIndex, findDisplayContextIndex } from "../../shared/subtitles";
 import {
   ACTIVE_LINE_HEIGHT_MULT,
@@ -29,6 +39,9 @@ import {
   type EvaluatedCountdown,
   type KaraokeWrappedLine,
 } from "../../shared/karaoke";
+import type { VisualizerTrackData } from "../../shared/visualizerEngine";
+import { drawCountdownDots } from "../../browser/styledTextCanvas";
+import { drawAdvancedTextBlock } from "../../utils/advancedTextCanvas";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
 import { buildFontFamilyWithEmoji } from "../../shared/emoji";
 import { resolveCueFontFamily } from "../../shared/fonts";
@@ -41,6 +54,10 @@ interface LyricsOverlayProps {
   stageSize: { width: number; height: number };
   playbackStore: PlaybackTimeStore;
   isPlaying: boolean;
+  previewMotionWhenPaused?: boolean;
+  previewZoom?: number;
+  visualizerTrack?: VisualizerTrackData | null;
+  charBgImages?: Readonly<Record<string, HTMLImageElement>>;
   isDragging: boolean;
   zIndex?: number;
   titleCardWindow?: { startSec: number; endSec: number } | null;
@@ -55,6 +72,10 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   stageSize,
   playbackStore,
   isPlaying,
+  previewMotionWhenPaused = false,
+  previewZoom = 1,
+  visualizerTrack = null,
+  charBgImages,
   isDragging,
   zIndex,
   titleCardWindow = null,
@@ -62,6 +83,8 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   onPointerDown,
 }: LyricsOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const useAdvancedCanvas = useMemo(() => hasAdvancedLyricsFeatures(style), [style]);
 
   const karaokeEnabled = Boolean(style.karaokeEnabled);
   const karaokeMode = style.karaokeMode ?? "wipe";
@@ -433,6 +456,373 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   const ringClass = isDragging
     ? "ring-2 ring-[#FF6600]"
     : "hover:ring-1 hover:ring-dashed hover:ring-[#FF6600]/60";
+
+  // Advanced 2D Canvas rendering for Lyrics when kinetic/wipe transitions, idle effects,
+  // letter spacing, or character cutout backgrounds are enabled.
+  const idleCfg = style.idleEffect ?? DEFAULT_TEXT_IDLE_CONFIG;
+  const charBgCfg = style.charBackground ?? DEFAULT_CHAR_BACKGROUND_CONFIG;
+  const transOpts = style.transitionOptions ?? DEFAULT_TEXT_TRANSITION_OPTIONS;
+  const hasIdleMotion = idleCfg.effect !== "none" && idleCfg.intensity > 0.001;
+  const needsBeatEnergy = idleCfg.effect === "beat-bounce" && idleCfg.intensity > 0.001;
+
+  useEffect(() => {
+    if (!useAdvancedCanvas) return;
+
+    const paint = (evalTimeSec: number, idleClockSec: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const { width: cw, height: ch } = computeZoomedCanvasSize({
+        cssWidth: stageSize.width,
+        cssHeight: stageSize.height,
+        devicePixelRatio: window.devicePixelRatio || 1,
+        zoom: previewZoom,
+        minWidth: 64,
+        minHeight: 64,
+        maxWidth: 2560,
+        maxHeight: 2560,
+      });
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      ctx.setTransform(cw / Math.max(1, stageSize.width), 0, 0, ch / Math.max(1, stageSize.height), 0, 0);
+      ctx.clearRect(0, 0, stageSize.width, stageSize.height);
+
+      const boxW = style.maxWidthPct * stageSize.width;
+      const centerX = style.x * stageSize.width;
+      const anchorX =
+        style.align === "left"
+          ? centerX - boxW / 2
+          : style.align === "right"
+            ? centerX + boxW / 2
+            : centerX;
+      const centerY = style.y * stageSize.height;
+      const scaledOutline = Math.max(0, style.outlineWidth * scaleFactor);
+      const scaledShadow = Math.max(0, style.shadowDepth * scaleFactor);
+      const letterSpacing = (style.letterSpacingPx ?? 0) * scaleFactor;
+      const audioEnergy =
+        needsBeatEnergy && visualizerTrack
+          ? sampleParticleAudioEnergy(visualizerTrack, evalTimeSec, 1)
+          : 0;
+
+      if (activeCountdown) {
+        drawCountdownDots({
+          ctx,
+          anchorX,
+          centerY: centerY + activeCountdown.yUnits * activeFontSize,
+          align: style.align,
+          activeFontSize,
+          activeDots: activeCountdown.activeDots,
+          totalDots: activeCountdown.totalDots,
+          dotColor: style.karaokeCountdownColor || "#ffd400",
+          dimColor: style.textColor,
+          outlineColor: style.outlineColor,
+          outlineWidth: Math.max(1.5 * scaleFactor, scaledOutline),
+          opacity: activeCountdown.opacity,
+        });
+      }
+
+      const drawCue = (opts: {
+        lines: string[];
+        cueIdx: number;
+        cy: number;
+        opacity: number;
+        scale: number;
+        isActive: boolean;
+        startSec: number;
+        endSec: number;
+        enterSec: number;
+        exitSec: number;
+        evalT: number;
+      }) => {
+        const cueFont =
+          opts.cueIdx >= 0 && opts.cueIdx < wrappedShiftedCues.length
+            ? wrappedShiftedCues[opts.cueIdx].fontFamily
+            : style.fontFamily;
+        const kLines =
+          opts.isActive && karaokeEnabled
+            ? opts.cueIdx === -2
+              ? placeholderKaraoke
+              : karaokeLinesByCue[opts.cueIdx]
+            : undefined;
+        const evalKLines =
+          kLines && kLines.length > 0
+            ? evaluateKaraokeCueAtTime(kLines, opts.evalT, karaokeMode)
+            : undefined;
+
+        drawAdvancedTextBlock({
+          ctx,
+          lines: opts.lines,
+          anchorX,
+          centerY: opts.cy,
+          align: style.align,
+          fontFamily: cueFont,
+          monochromeEmoji,
+          fontSizePx: opts.isActive ? activeFontSize : dimFontSize,
+          bold: opts.isActive ? style.bold : false,
+          fillColor: style.textColor,
+          gradientColors: opts.isActive && useTextGradient ? style.textGradientColors : undefined,
+          gradientDirection: style.textGradientDirection,
+          opacity: opts.opacity,
+          outlineWidth: opts.isActive ? scaledOutline : 0,
+          outlineColor: style.outlineColor,
+          shadowDepth: opts.isActive
+            ? scaledShadow
+            : style.boxEnabled
+              ? 0
+              : 1.5 * scaleFactor,
+          shadowColor: style.shadowColor || "#000000",
+          boxEnabled: style.boxEnabled,
+          boxColor: style.boxColor,
+          boxOpacity: style.boxOpacity,
+          letterSpacingPx: opts.isActive ? letterSpacing : letterSpacing * INACTIVE_SCALE,
+          lineHeightMult: ACTIVE_LINE_HEIGHT_MULT,
+          scaleFactor,
+          scale: opts.scale,
+          transitionEffect: opts.isActive ? style.transitionEffect : "none",
+          transitionOptions: transOpts,
+          startSec: opts.startSec,
+          endSec: opts.endSec,
+          enterSec: opts.enterSec,
+          exitSec: opts.exitSec,
+          playbackSec: idleClockSec,
+          holdAtEndBoundary: true,
+          idleEffect: opts.isActive ? idleCfg : DEFAULT_TEXT_IDLE_CONFIG,
+          audioEnergy,
+          charBackground: opts.isActive ? charBgCfg : DEFAULT_CHAR_BACKGROUND_CONFIG,
+          charBgImages,
+          karaokeLines: evalKLines,
+          karaokeHighlightColor: style.karaokeHighlightColor || "#00b4ff",
+          karaokeHighlightGradientColors: useKaraokeGradient
+            ? style.karaokeHighlightGradientColors
+            : undefined,
+          karaokeHighlightGradientDirection: style.karaokeHighlightGradientDirection,
+        });
+      };
+
+      const transSec =
+        style.transitionEffect === "none" ? 0 : Math.max(0, style.transitionMs ?? style.fadeMs ?? 280) / 1000;
+
+      if (isVideokeTwoLine) {
+        const waitingOp = Math.max(0.55, style.inactiveOpacity ?? 0.85);
+        const liveSlots =
+          !isPlaceholderPreview && shiftedCues.length > 0
+            ? evaluateVideokeTracksAtTime(videokeTracks, evalTimeSec, waitingOp)
+            : [];
+        if (liveSlots.length > 0) {
+          for (const slot of liveSlots) {
+            const cue = shiftedCues[slot.cueIndex];
+            drawCue({
+              lines: slot.text.split("\n"),
+              cueIdx: slot.cueIndex,
+              cy: centerY + slot.yUnits * activeFontSize,
+              opacity: slot.opacity,
+              scale: 1,
+              isActive: true,
+              startSec: cue?.startSec ?? -1000,
+              endSec: cue?.endSec ?? 1e9,
+              enterSec: 0,
+              exitSec: 0,
+              evalT: evalTimeSec,
+            });
+          }
+          return;
+        }
+      }
+
+      if (!isVideokeTwoLine && style.transitionEffect === "scroll" && !isPlaceholderPreview && shiftedCues.length > 0) {
+        const slots = evaluateScrollTracksAtTime(scrollTracks, evalTimeSec);
+        if (slots.length > 0) {
+          for (const slot of slots) {
+            const isAct = slot.role === "active";
+            drawCue({
+              lines: slot.text.split("\n"),
+              cueIdx: slot.cueIndex,
+              cy: centerY + slot.yUnits * activeFontSize,
+              opacity: slot.opacity,
+              scale: slot.scale,
+              isActive: isAct,
+              startSec: -1000,
+              endSec: 1e9,
+              enterSec: 0,
+              exitSec: 0,
+              evalT: evalTimeSec,
+            });
+          }
+          return;
+        }
+      }
+
+      // Standard & kinetic/wipe single/current-next/three-line rendering
+      const showPrevSlot = style.displayMode === "three-line";
+      const showNextSlot = style.displayMode === "current-next" || style.displayMode === "three-line";
+      const inactiveOp = style.inactiveOpacity ?? 0.42;
+
+      const curCue = previewCueIdx >= 0 ? wrappedShiftedCues[previewCueIdx] : null;
+      const actLines = isPlaceholderPreview
+        ? placeholderLines.active
+        : curCue
+          ? curCue.lines
+          : [];
+      if (actLines.length === 0) return;
+
+      const actLineCount = Math.max(1, actLines.length);
+      const prevEntry = !isPlaceholderPreview && previewCueIdx > 0 ? wrappedShiftedCues[previewCueIdx - 1] : null;
+      const nextEntry =
+        !isPlaceholderPreview && previewCueIdx >= 0 && previewCueIdx < wrappedShiftedCues.length - 1
+          ? wrappedShiftedCues[previewCueIdx + 1]
+          : null;
+
+      if (showPrevSlot && (isPlaceholderPreview || prevEntry)) {
+        const pLines = isPlaceholderPreview ? placeholderLines.prev : prevEntry!.lines;
+        const pOffset =
+          computePrevCenterOffsetUnits(actLineCount, Math.max(1, pLines.length)) * activeFontSize;
+        drawCue({
+          lines: pLines,
+          cueIdx: previewCueIdx - 1,
+          cy: centerY + pOffset,
+          opacity: inactiveOp,
+          scale: 1,
+          isActive: false,
+          startSec: -1000,
+          endSec: 1e9,
+          enterSec: 0,
+          exitSec: 0,
+          evalT: evalTimeSec,
+        });
+      }
+
+      const cueStart = isPlaceholderPreview || !curCue ? -1000 : curCue.cue.startSec;
+      const cueEnd = isPlaceholderPreview || !curCue ? 1e9 : curCue.cue.endSec;
+      const isLiveActiveCue = !isPlaceholderPreview && curCue && activeIdx === previewCueIdx;
+      const useStaticFullReveal = !isLiveActiveCue;
+
+      drawCue({
+        lines: actLines,
+        cueIdx: isPlaceholderPreview ? -2 : previewCueIdx,
+        cy: centerY,
+        opacity: isPlaceholderPreview ? 0.9 : 1,
+        scale: 1,
+        isActive: true,
+        startSec: useStaticFullReveal ? -1000 : cueStart,
+        endSec: useStaticFullReveal ? 1e9 : cueEnd,
+        enterSec: useStaticFullReveal ? 0 : transSec,
+        exitSec: useStaticFullReveal ? 0 : style.transitionEffect === "fade" || transOpts.reverseExit ? transSec : 0,
+        evalT: isPlaceholderPreview
+          ? 2.2
+          : useStaticFullReveal && curCue
+            ? curCue.cue.startSec + (curCue.cue.endSec - curCue.cue.startSec) * 0.45
+            : evalTimeSec,
+      });
+
+      if (showNextSlot && (isPlaceholderPreview || nextEntry)) {
+        const nLines = isPlaceholderPreview ? placeholderLines.next : nextEntry!.lines;
+        const nOffset =
+          computeNextCenterOffsetUnits(actLineCount, Math.max(1, nLines.length)) * activeFontSize;
+        drawCue({
+          lines: nLines,
+          cueIdx: previewCueIdx + 1,
+          cy: centerY + nOffset,
+          opacity: inactiveOp,
+          scale: 1,
+          isActive: false,
+          startSec: -1000,
+          endSec: 1e9,
+          enterSec: 0,
+          exitSec: 0,
+          evalT: evalTimeSec,
+        });
+      }
+    };
+
+    const tNow = playbackStore.getTime();
+    paint(tNow, tNow);
+
+    if (!previewMotionWhenPaused || isPlaying || !hasIdleMotion) return;
+
+    let rafId = 0;
+    let idleOffsetSec = 0;
+    let lastMs = performance.now();
+    const tick = (nowMs: number) => {
+      const dt = Math.min(0.1, Math.max(0, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      idleOffsetSec += dt;
+      const baseT = playbackStore.getTime();
+      paint(baseT, baseT + idleOffsetSec);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [
+    useAdvancedCanvas,
+    stageSize.width,
+    stageSize.height,
+    previewZoom,
+    currentTime,
+    playbackStore,
+    isPlaying,
+    previewMotionWhenPaused,
+    hasIdleMotion,
+    needsBeatEnergy,
+    visualizerTrack,
+    charBgImages,
+    style,
+    wrappedShiftedCues,
+    karaokeEnabled,
+    karaokeMode,
+    karaokeLinesByCue,
+    placeholderLines,
+    placeholderKaraoke,
+    scrollTracks,
+    videokeTracks,
+    activeCountdown,
+    activeIdx,
+    previewCueIdx,
+    isPlaceholderPreview,
+    isVideokeTwoLine,
+    activeFontSize,
+    dimFontSize,
+    scaleFactor,
+    monochromeEmoji,
+    useTextGradient,
+    useKaraokeGradient,
+    shiftedCues,
+    idleCfg,
+    charBgCfg,
+    transOpts,
+  ]);
+
+  if (useAdvancedCanvas) {
+    if (shouldSuppressIdle) return null;
+    const hitH = Math.max(activeFontSize * 3.8, activeFontSize * 4.5);
+    return (
+      <>
+        <canvas
+          ref={canvasRef}
+          className="pointer-events-none absolute inset-0 h-full w-full"
+          style={{ zIndex }}
+        />
+        <div
+          data-stage-overlay="lyrics"
+          onPointerDown={onPointerDown}
+          style={{
+            left: `${style.x * 100}%`,
+            top: `${style.y * 100}%`,
+            width: `${style.maxWidthPct * 100}%`,
+            height: `${hitH}px`,
+            zIndex,
+          }}
+          className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+          title="Drag to reposition lyrics"
+        />
+      </>
+    );
+  }
 
   // Classic Philippine 2-Line Alternating Videoke Layout
   if (isVideokeTwoLine) {
