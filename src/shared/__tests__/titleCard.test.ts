@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  createDefaultSubtextStyle,
   DEFAULT_END_CARD_CONFIG,
   DEFAULT_LAYER_ORDER,
   DEFAULT_TITLE_CARD_CONFIG,
+  hasAdvancedCardFeatures,
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeTitleCardConfig,
@@ -12,8 +14,11 @@ import {
 import {
   computeTitleCardLayout,
   evaluateTitleCardAtTime,
+  resolveCardBlockTimings,
   resolveEndCardTiming,
+  resolveExportDeadAir,
   resolveTitleCardTiming,
+  shiftCuesByDelay,
   TITLE_CARD_FALLBACK_DURATION_SEC,
   TITLE_CARD_LEAD_GAP_SEC,
   TITLE_CARD_ZOOM_MIN_SCALE,
@@ -561,5 +566,265 @@ describe("multi-subtext layout, sizing & independent effects", () => {
     expect(layout.blocks[2].idleEffect.effect).toBe("zine-wobble");
     expect(layout.blocks[2].charBackground.enabled).toBe(true);
     expect(layout.blocks[2].centerOffsetPx).toBeGreaterThan(layout.blocks[1].centerOffsetPx);
+  });
+});
+
+describe("subtext color accuracy, stroke/shadow, sequencing & dead air", () => {
+  it("defaults subtext color to pure #ffffff at 100% opacity so white matches the title", () => {
+    expect(DEFAULT_TITLE_CARD_CONFIG.subtextColor).toBe("#ffffff");
+    expect(DEFAULT_TITLE_CARD_CONFIG.subtextOpacity).toBe(1);
+    const sub = createDefaultSubtextStyle("sub_0", DEFAULT_TITLE_CARD_CONFIG);
+    expect(sub.color).toBe("#ffffff");
+    expect(sub.opacity).toBe(1);
+  });
+
+  it("resolves per-subtext custom stroke & shadow overrides and flags advanced rendering", () => {
+    const sub0 = createDefaultSubtextStyle("sub_0", DEFAULT_TITLE_CARD_CONFIG);
+    const cfg = normalizeTitleCardConfig({
+      enabled: true,
+      outlineColor: "#000000",
+      outlineWidth: 3,
+      shadowColor: "#000000",
+      shadowDepth: 2,
+      subtextStyles: [
+        {
+          ...sub0,
+          strokeShadowMode: "custom",
+          outlineColor: "#ff6600",
+          outlineWidth: 6,
+          shadowColor: "#3771c8",
+          shadowDepth: 8,
+        },
+      ],
+    });
+    const text = normalizeTitleCardText({
+      title: "Hello",
+      subtext: "World",
+      subtexts: [{ id: "sub_0", text: "World" }],
+    });
+    const layout = computeTitleCardLayout({ text, config: cfg, width: 1920, height: 1080 });
+    expect(layout.blocks[0].outlineColor).toBe("#000000");
+    expect(layout.blocks[0].outlineWidth).toBe(3);
+    expect(layout.blocks[1].outlineColor).toBe("#ff6600");
+    expect(layout.blocks[1].outlineWidth).toBe(6);
+    expect(layout.blocks[1].shadowColor).toBe("#3771c8");
+    expect(layout.blocks[1].shadowDepth).toBe(8);
+    expect(hasAdvancedCardFeatures(cfg, text)).toBe(true);
+  });
+
+  it("sequences title and multiple subtexts cleanly in sequential vs together modes with per-subtext overrides", () => {
+    const baseSub0 = createDefaultSubtextStyle("sub_0", DEFAULT_TITLE_CARD_CONFIG);
+    const baseSub1 = createDefaultSubtextStyle("sub_1", DEFAULT_TITLE_CARD_CONFIG);
+    const cfg = normalizeTitleCardConfig({
+      enabled: true,
+      behavior: "manual",
+      manualDurationSec: 6.0,
+      animateIn: true,
+      transitionEffect: "typewriter",
+      transitionMs: 800,
+      subtextEntryOrder: "sequential",
+      subtextSequenceGapMs: 200,
+      subtextStyles: [
+        { ...baseSub0, entryTimingMode: "match-card" },
+        { ...baseSub1, entryTimingMode: "match-card" },
+      ],
+    });
+    const text = normalizeTitleCardText({
+      title: "Mama",
+      subtext: "by",
+      subtexts: [
+        { id: "sub_0", text: "by" },
+        { id: "sub_1", text: "Mantequilla" },
+      ],
+    });
+    const timing = resolveTitleCardTiming({
+      config: cfg,
+      text,
+      shiftedCues: [],
+      clipStartSec: 0,
+      clipDurationSec: 20,
+      lyricsEnabled: false,
+    });
+    const layout = computeTitleCardLayout({ text, config: cfg, width: 1920, height: 1080 });
+
+    const seqTimings = resolveCardBlockTimings({
+      blocks: layout.blocks,
+      timing,
+      subtextEntryOrder: "sequential",
+      subtextSequenceGapMs: 200,
+    });
+    expect(seqTimings[0].enterDelaySec).toBe(0);
+    expect(seqTimings[0].enterSec).toBeCloseTo(0.8, 3);
+    // sub_0 starts after title finishes (0.8s) + 0.2s pause = 1.0s
+    expect(seqTimings[1].enterDelaySec).toBeCloseTo(1.0, 3);
+    // sub_1 starts after sub_0 finishes (1.0 + 0.8 = 1.8s) + 0.2s pause = 2.0s
+    expect(seqTimings[2].enterDelaySec).toBeCloseTo(2.0, 3);
+
+    // Together mode: all blocks start at 0s unless overridden
+    const togTimings = resolveCardBlockTimings({
+      blocks: layout.blocks.map((b, idx) =>
+        idx === 2 ? { ...b, entryTimingMode: "custom-delay" as const, transitionOptions: { ...b.transitionOptions, enterDelayMs: 650 } } : b
+      ),
+      timing,
+      subtextEntryOrder: "together",
+      subtextSequenceGapMs: 200,
+    });
+    expect(togTimings[0].enterDelaySec).toBe(0);
+    expect(togTimings[1].enterDelaySec).toBe(0);
+    expect(togTimings[2].enterDelaySec).toBeCloseTo(0.65, 3);
+
+    // Per-subtext "together" override inside sequential card
+    const mixedTimings = resolveCardBlockTimings({
+      blocks: layout.blocks.map((b, idx) =>
+        idx === 1 ? { ...b, entryTimingMode: "together" as const } : b
+      ),
+      timing,
+      subtextEntryOrder: "sequential",
+      subtextSequenceGapMs: 200,
+    });
+    expect(mixedTimings[0].enterDelaySec).toBe(0);
+    expect(mixedTimings[1].enterDelaySec).toBe(0);
+    expect(mixedTimings[2].enterDelaySec).toBeCloseTo(1.0, 3);
+  });
+
+  it("calculates required auto-fit and fixed intro/outro dead air and shifts cues accurately", () => {
+    const cues: LyricCue[] = [
+      {
+        id: "c1",
+        startSec: 0.5,
+        endSec: 4.0,
+        text: "Immediate opening line",
+        words: [{ startSec: 0.5, endSec: 1.5, text: "Immediate" }],
+      },
+      { id: "c2", startSec: 25.0, endSec: 29.0, text: "Late closing line" },
+    ];
+    const titleText = { title: "Song Title", subtext: "Artist" };
+    const endText = { title: "Thanks!", subtext: "Subscribe" };
+
+    // Default ("none"): zero dead air
+    const noneRes = resolveExportDeadAir({
+      titleCard: { ...DEFAULT_TITLE_CARD_CONFIG, enabled: true },
+      titleCardText: titleText,
+      endCard: { ...DEFAULT_END_CARD_CONFIG, enabled: true },
+      endCardText: endText,
+      shiftedCues: cues,
+      clipStartSec: 0,
+      clipAudioDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(noneRes.introDeadAirSec).toBe(0);
+    expect(noneRes.outroDeadAirSec).toBe(0);
+    expect(noneRes.totalOutputSec).toBe(30);
+
+    // Auto-Fit: title wants 3.0s (first cue at 0.5s -> needs 3.0 + 0.35 - 0.5 = 2.85s);
+    // end wants 4.0s (last cue ends at 29s of 30s -> needs 4.0 + 0.35 - 1.0 = 3.35s)
+    const autoRes = resolveExportDeadAir({
+      titleCard: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        enabled: true,
+        behavior: "manual",
+        manualDurationSec: 3.0,
+        introDeadAirMode: "auto-fit",
+      },
+      titleCardText: titleText,
+      endCard: {
+        ...DEFAULT_END_CARD_CONFIG,
+        enabled: true,
+        behavior: "manual",
+        manualDurationSec: 4.0,
+        outroDeadAirMode: "auto-fit",
+      },
+      endCardText: endText,
+      shiftedCues: cues,
+      clipStartSec: 0,
+      clipAudioDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(autoRes.introDeadAirSec).toBeCloseTo(2.85, 2);
+    expect(autoRes.outroDeadAirSec).toBeCloseTo(3.35, 2);
+    expect(autoRes.totalOutputSec).toBeCloseTo(36.2, 2);
+
+    // Shifted cues allow title card to fit cleanly with zero overlap in export & negative-start preview
+    const shifted = shiftCuesByDelay(cues, autoRes.introDeadAirSec);
+    expect(shifted[0].startSec).toBeCloseTo(3.35, 2);
+    expect(shifted[0].words?.[0].startSec).toBeCloseTo(3.35, 2);
+
+    const exportTitleTiming = resolveTitleCardTiming({
+      config: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        enabled: true,
+        behavior: "manual",
+        manualDurationSec: 3.0,
+      },
+      text: titleText,
+      shiftedCues: shifted,
+      clipStartSec: 0,
+      clipDurationSec: autoRes.totalOutputSec,
+      lyricsEnabled: true,
+    });
+    expect(exportTitleTiming.overlapsLyrics).toBe(false);
+    expect(exportTitleTiming.durationSec).toBeCloseTo(3.0, 2);
+
+    // Live Preview virtual negative start matches export duration identically
+    const previewTitleTiming = resolveTitleCardTiming({
+      config: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        enabled: true,
+        behavior: "manual",
+        manualDurationSec: 3.0,
+      },
+      text: titleText,
+      shiftedCues: cues,
+      clipStartSec: -autoRes.introDeadAirSec,
+      clipDurationSec: autoRes.totalOutputSec,
+      lyricsEnabled: true,
+    });
+    expect(previewTitleTiming.startSec).toBeCloseTo(-2.85, 2);
+    expect(previewTitleTiming.durationSec).toBeCloseTo(3.0, 2);
+    expect(previewTitleTiming.overlapsLyrics).toBe(false);
+
+    // Auto-Fit returns 0s when natural intro already exceeds target duration
+    const alreadyFits = resolveExportDeadAir({
+      titleCard: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        enabled: true,
+        behavior: "manual",
+        manualDurationSec: 3.0,
+        introDeadAirMode: "auto-fit",
+      },
+      titleCardText: titleText,
+      endCard: DEFAULT_END_CARD_CONFIG,
+      endCardText: endText,
+      shiftedCues: [{ id: "c1", startSec: 6.0, endSec: 9.0, text: "Plenty of intro" }],
+      clipStartSec: 0,
+      clipAudioDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(alreadyFits.introDeadAirSec).toBe(0);
+
+    // Fixed mode adds exact configured duration
+    const fixedRes = resolveExportDeadAir({
+      titleCard: {
+        ...DEFAULT_TITLE_CARD_CONFIG,
+        enabled: true,
+        introDeadAirMode: "fixed",
+        introDeadAirSec: 4.5,
+      },
+      titleCardText: titleText,
+      endCard: {
+        ...DEFAULT_END_CARD_CONFIG,
+        enabled: true,
+        outroDeadAirMode: "fixed",
+        outroDeadAirSec: 2.5,
+      },
+      endCardText: endText,
+      shiftedCues: cues,
+      clipStartSec: 0,
+      clipAudioDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(fixedRes.introDeadAirSec).toBe(4.5);
+    expect(fixedRes.outroDeadAirSec).toBe(2.5);
+    expect(fixedRes.totalOutputSec).toBe(37);
   });
 });

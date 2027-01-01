@@ -13,11 +13,13 @@ import {
   normalizeTextTransitionOptions,
   resolveCardSubtextStyle,
   resolveCardSubtexts,
+  type CardSubtextEntryOrder,
   type CardVisualStyleConfig,
   type CharBackgroundConfig,
   type EndCardConfig,
   type GradientDirection,
   type LyricCue,
+  type SubtextEntryTimingMode,
   type TextIdleConfig,
   type TextTransitionOptions,
   type TitleCardConfig,
@@ -90,11 +92,269 @@ export interface TitleCardBlockLayout {
   gapAbovePx: number;
   /** Vertical offset from card center anchor (anchorY) to this block's vertical center. */
   centerOffsetPx: number;
+  outlineColor: string;
+  outlineWidth: number;
+  shadowColor: string;
+  shadowDepth: number;
+  entryTimingMode: SubtextEntryTimingMode;
   transitionEffect: TitleCardTransition;
   transitionMs: number;
   transitionOptions: TextTransitionOptions;
   idleEffect: TextIdleConfig;
   charBackground: CharBackgroundConfig;
+}
+
+export interface ResolvedCardBlockTiming {
+  enterDelaySec: number;
+  enterSec: number;
+  exitSec: number;
+}
+
+export interface ResolvedExportDeadAir {
+  introDeadAirSec: number;
+  outroDeadAirSec: number;
+  naturalIntroSec: number | null;
+  naturalOutroSec: number | null;
+  totalOutputSec: number;
+}
+
+/**
+ * Shifts all cue timestamps (and per-word karaoke timings) forward by `+delaySec`
+ * when optional intro dead air prepends silence before the audio track begins.
+ */
+export function shiftCuesByDelay(cues: readonly LyricCue[], delaySec: number): LyricCue[] {
+  if (!Number.isFinite(delaySec) || delaySec <= 0.0005) {
+    return [...cues];
+  }
+  return cues.map((cue) => ({
+    ...cue,
+    startSec: round3(cue.startSec + delaySec),
+    endSec: round3(cue.endSec + delaySec),
+    ...(cue.words
+      ? {
+          words: cue.words.map((w) => ({
+            ...w,
+            startSec: round3(w.startSec + delaySec),
+            endSec: round3(w.endSec + delaySec),
+          })),
+        }
+      : {}),
+  }));
+}
+
+/**
+ * Computes optional silent padding ("dead air") before music (Title Card) and after music (End Card).
+ * - Default mode `"none"` returns 0s (current behavior).
+ * - `"auto-fit"` adds ONLY the required silence needed so the card displays for its target duration
+ *   without overlapping the first/last lyric (returns 0s when natural intro/outro already fits).
+ * - `"fixed"` always adds the user-configured silence duration.
+ */
+export function resolveExportDeadAir(params: {
+  titleCard?: Partial<TitleCardConfig> | null;
+  titleCardText?: Partial<TitleCardText> | null;
+  endCard?: Partial<EndCardConfig> | null;
+  endCardText?: Partial<TitleCardText> | null;
+  shiftedCues: readonly LyricCue[];
+  clipStartSec: number;
+  clipAudioDurationSec: number;
+  lyricsEnabled: boolean;
+}): ResolvedExportDeadAir {
+  const {
+    titleCard,
+    titleCardText,
+    endCard,
+    endCardText,
+    shiftedCues,
+    clipStartSec,
+    clipAudioDurationSec,
+    lyricsEnabled,
+  } = params;
+
+  const safeStart = Math.max(0, Number.isFinite(clipStartSec) ? clipStartSec : 0);
+  const safeAudioDur =
+    Number.isFinite(clipAudioDurationSec) && clipAudioDurationSec > 0
+      ? round3(clipAudioDurationSec)
+      : 0;
+  const clipEnd = safeStart + safeAudioDur;
+
+  let firstCueRelSec: number | null = null;
+  let lastCueRelEndSec: number | null = null;
+  if (lyricsEnabled && safeAudioDur > 0) {
+    for (const cue of shiftedCues) {
+      if (cue.endSec <= safeStart + 0.05 || cue.startSec >= clipEnd - 0.05) continue;
+      const relStart = round3(Math.max(0, cue.startSec - safeStart));
+      const relEnd = round3(Math.min(safeAudioDur, Math.max(0, cue.endSec - safeStart)));
+      if (firstCueRelSec === null || relStart < firstCueRelSec) firstCueRelSec = relStart;
+      if (lastCueRelEndSec === null || relEnd > lastCueRelEndSec) lastCueRelEndSec = relEnd;
+    }
+  }
+
+  const naturalIntroSec =
+    firstCueRelSec !== null ? round3(Math.max(0, firstCueRelSec - TITLE_CARD_LEAD_GAP_SEC)) : null;
+  const naturalOutroSec =
+    lastCueRelEndSec !== null
+      ? round3(Math.max(0, safeAudioDur - lastCueRelEndSec - TITLE_CARD_LEAD_GAP_SEC))
+      : null;
+
+  const titleSubs = resolveCardSubtexts(titleCardText);
+  const titleHasContent = Boolean(
+    titleCardText?.title?.trim() || titleSubs.some((s) => s.text.trim().length > 0)
+  );
+  let introDeadAirSec = 0;
+  if (
+    titleCard?.enabled &&
+    titleHasContent &&
+    titleCard.behavior !== "always" &&
+    titleCard.introDeadAirMode &&
+    titleCard.introDeadAirMode !== "none"
+  ) {
+    if (titleCard.introDeadAirMode === "fixed") {
+      introDeadAirSec = round3(
+        Math.max(0, Math.min(15, Number(titleCard.introDeadAirSec ?? 3.0) || 0))
+      );
+    } else if (titleCard.introDeadAirMode === "auto-fit") {
+      const desiredSec =
+        titleCard.behavior === "manual"
+          ? Math.max(0.5, Number(titleCard.manualDurationSec ?? 4.0) || 4.0)
+          : Math.max(0.5, Number(titleCard.minDurationSec ?? 2.0) || 2.0);
+      if (naturalIntroSec !== null) {
+        introDeadAirSec = round3(Math.max(0, Math.min(30, desiredSec - naturalIntroSec)));
+      } else if (safeAudioDur > 0 && safeAudioDur < desiredSec) {
+        introDeadAirSec = round3(Math.max(0, Math.min(30, desiredSec - safeAudioDur)));
+      }
+    }
+  }
+
+  const endSubs = resolveCardSubtexts(endCardText);
+  const endHasContent = Boolean(
+    endCardText?.title?.trim() || endSubs.some((s) => s.text.trim().length > 0)
+  );
+  let outroDeadAirSec = 0;
+  if (
+    endCard?.enabled &&
+    endHasContent &&
+    endCard.outroDeadAirMode &&
+    endCard.outroDeadAirMode !== "none"
+  ) {
+    if (endCard.outroDeadAirMode === "fixed") {
+      outroDeadAirSec = round3(
+        Math.max(0, Math.min(15, Number(endCard.outroDeadAirSec ?? 3.0) || 0))
+      );
+    } else if (endCard.outroDeadAirMode === "auto-fit") {
+      const desiredSec =
+        endCard.behavior === "manual"
+          ? Math.max(0.5, Number(endCard.manualDurationSec ?? 4.0) || 4.0)
+          : Math.max(0.5, Number(endCard.minDurationSec ?? 2.0) || 2.0);
+      if (naturalOutroSec !== null) {
+        outroDeadAirSec = round3(Math.max(0, Math.min(30, desiredSec - naturalOutroSec)));
+      } else if (safeAudioDur > 0 && safeAudioDur < desiredSec) {
+        outroDeadAirSec = round3(Math.max(0, Math.min(30, desiredSec - safeAudioDur)));
+      }
+    }
+  }
+
+  return {
+    introDeadAirSec,
+    outroDeadAirSec,
+    naturalIntroSec,
+    naturalOutroSec,
+    totalOutputSec: round3(safeAudioDur + introDeadAirSec + outroDeadAirSec),
+  };
+}
+
+/**
+ * Resolves exact per-block entry delay, entry duration, and exit duration for all blocks
+ * on a Title Card or End Card, supporting simultaneous ("together") and chained sequential
+ * ("after-previous") subtext animation identically in Preview, Browser Export, and FFmpeg Export.
+ */
+export function resolveCardBlockTimings(params: {
+  blocks: ReadonlyArray<{
+    role: "title" | "subtext";
+    entryTimingMode?: SubtextEntryTimingMode;
+    transitionEffect: TitleCardTransition;
+    transitionMs: number;
+    transitionOptions: TextTransitionOptions;
+  }>;
+  timing: ResolvedCardTimingBase;
+  subtextEntryOrder?: CardSubtextEntryOrder;
+  subtextSequenceGapMs?: number;
+}): ResolvedCardBlockTiming[] {
+  const {
+    blocks,
+    timing,
+    subtextEntryOrder = "together",
+    subtextSequenceGapMs = 0,
+  } = params;
+
+  const seqGapSec = (subtextSequenceGapMs ?? 0) / 1000;
+  const maxEntryWindow = Math.max(0.05, timing.durationSec - timing.exitSec * 0.85);
+  const rawResults: ResolvedCardBlockTiming[] = [];
+
+  let prevEnterEndSec = 0;
+
+  for (let i = 0; i < blocks.length; i++) {
+    const blk = blocks[i];
+    const transSec =
+      blk.transitionEffect === "none" ? 0 : Math.max(0, blk.transitionMs) / 1000;
+    const exitSec =
+      timing.exitSec > 0 ? Math.min(transSec, timing.durationSec * 0.85) : 0;
+
+    if (blk.role === "title") {
+      const enterDelaySec = Math.max(0, (blk.transitionOptions.enterDelayMs ?? 0) / 1000);
+      const enterSec =
+        timing.enterSec > 0 ? Math.min(transSec, timing.durationSec * 0.85) : 0;
+      rawResults.push({ enterDelaySec, enterSec, exitSec });
+      prevEnterEndSec = enterDelaySec + enterSec;
+      continue;
+    }
+
+    const mode: SubtextEntryTimingMode = blk.entryTimingMode ?? "match-card";
+    const effectiveMode =
+      mode === "match-card"
+        ? subtextEntryOrder === "sequential"
+          ? "after-previous"
+          : "together"
+        : mode;
+
+    let enterDelaySec = 0;
+    if (effectiveMode === "after-previous") {
+      enterDelaySec = Math.max(0, prevEnterEndSec + seqGapSec);
+    } else if (effectiveMode === "custom-delay") {
+      enterDelaySec = Math.max(0, (blk.transitionOptions.enterDelayMs ?? 0) / 1000);
+    } else {
+      enterDelaySec = 0;
+    }
+
+    const wantsEnter =
+      timing.enterSec > 0 ||
+      effectiveMode === "after-previous" ||
+      enterDelaySec > 0 ||
+      blk.transitionEffect !== "none";
+    const enterSec =
+      wantsEnter && blk.transitionEffect !== "none"
+        ? Math.min(transSec, timing.durationSec * 0.85)
+        : 0;
+
+    rawResults.push({ enterDelaySec, enterSec, exitSec });
+    prevEnterEndSec = Math.max(prevEnterEndSec, enterDelaySec + enterSec);
+  }
+
+  // If chained sequential entry exceeds the card's available display window, compress proportionally
+  const maxEnd = rawResults.reduce((m, r) => Math.max(m, r.enterDelaySec + r.enterSec), 0);
+  if (maxEnd > maxEntryWindow && maxEnd > 0.05) {
+    const compress = maxEntryWindow / maxEnd;
+    return rawResults.map((r) => ({
+      enterDelaySec: round3(r.enterDelaySec * compress),
+      enterSec: round3(r.enterSec * compress),
+      exitSec: r.exitSec,
+    }));
+  }
+
+  return rawResults.map((r) => ({
+    enterDelaySec: round3(r.enterDelaySec),
+    enterSec: round3(r.enterSec),
+    exitSec: round3(r.exitSec),
+  }));
 }
 
 export interface TitleCardLayoutMetrics {
@@ -144,7 +404,7 @@ export function resolveTitleCardTiming(params: {
     lyricsStyleY,
   } = params;
 
-  const safeStart = Math.max(0, Number.isFinite(clipStartSec) ? clipStartSec : 0);
+  const safeStart = Number.isFinite(clipStartSec) ? round3(clipStartSec) : 0;
   const safeClipDur =
     Number.isFinite(clipDurationSec) && clipDurationSec > 0
       ? round3(clipDurationSec)
@@ -243,7 +503,7 @@ export function resolveEndCardTiming(params: {
 }): ResolvedEndCardTiming {
   const { config, text, shiftedCues, clipStartSec, clipDurationSec, lyricsEnabled } = params;
 
-  const safeStart = Math.max(0, Number.isFinite(clipStartSec) ? clipStartSec : 0);
+  const safeStart = Number.isFinite(clipStartSec) ? round3(clipStartSec) : 0;
   const safeClipDur =
     Number.isFinite(clipDurationSec) && clipDurationSec > 0
       ? round3(clipDurationSec)
@@ -469,6 +729,11 @@ export function computeTitleCardLayout(params: {
       blockHeightPx: titleBlockHeightPx,
       gapAbovePx: 0,
       centerOffsetPx: 0,
+      outlineColor: config.outlineColor,
+      outlineWidth: config.outlineWidth,
+      shadowColor: config.shadowColor || "#000000",
+      shadowDepth: config.shadowDepth,
+      entryTimingMode: "together",
       transitionEffect: cardTransitionEffect,
       transitionMs: cardTransitionMs,
       transitionOptions: cardTransitionOptions,
@@ -497,6 +762,7 @@ export function computeTitleCardLayout(params: {
     const lineHeightMult = st.lineHeightMult || ACTIVE_LINE_HEIGHT_MULT;
     const blockHeightPx = lines.length * subSizePx * lineHeightMult;
     const gapAbovePx = blocks.length > 0 ? st.gapPx * scaleFactor : 0;
+    const useCustomStroke = st.strokeShadowMode === "custom";
 
     blocks.push({
       id: subItem.id,
@@ -517,11 +783,23 @@ export function computeTitleCardLayout(params: {
       blockHeightPx,
       gapAbovePx,
       centerOffsetPx: 0,
+      outlineColor: useCustomStroke ? (st.outlineColor ?? config.outlineColor) : config.outlineColor,
+      outlineWidth: useCustomStroke ? (st.outlineWidth ?? config.outlineWidth) : config.outlineWidth,
+      shadowColor: useCustomStroke
+        ? (st.shadowColor ?? config.shadowColor ?? "#000000")
+        : (config.shadowColor || "#000000"),
+      shadowDepth: useCustomStroke ? (st.shadowDepth ?? config.shadowDepth) : config.shadowDepth,
+      entryTimingMode: st.entryTimingMode ?? "match-card",
       transitionEffect:
         st.transitionMode === "custom" ? st.transitionEffect : cardTransitionEffect,
       transitionMs: st.transitionMode === "custom" ? st.transitionMs : cardTransitionMs,
       transitionOptions:
-        st.transitionMode === "custom" ? st.transitionOptions : cardTransitionOptions,
+        st.transitionMode === "custom"
+          ? st.transitionOptions
+          : {
+              ...cardTransitionOptions,
+              enterDelayMs: st.transitionOptions.enterDelayMs ?? 0,
+            },
       idleEffect: st.idleMode === "custom" ? st.idleEffect : cardIdleEffect,
       charBackground: st.charBgMode === "custom" ? st.charBackground : cardCharBg,
     });

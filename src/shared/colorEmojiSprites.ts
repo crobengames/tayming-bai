@@ -1,7 +1,9 @@
 import type {
+  CardSubtextEntryOrder,
   CardTransitionEffect,
   CharBackgroundConfig,
   LyricsTransitionEffect,
+  SubtextEntryTimingMode,
   TextAlign,
   TextIdleConfig,
   TextTransitionOptions,
@@ -74,6 +76,7 @@ export interface AdvancedTextBlockPlan {
   boxEnabled: boolean;
   boxColor: string;
   boxOpacity: number;
+  entryTimingMode?: SubtextEntryTimingMode;
   transitionEffect: CardTransitionEffect | LyricsTransitionEffect;
   transitionMs: number;
   transitionOptions: TextTransitionOptions;
@@ -91,6 +94,8 @@ export interface AdvancedCardSpriteBundle {
   blocks: AdvancedTextBlockPlan[];
   glyphSprites: Record<string, RenderedTextSprite>;
   cutoutSprites: Record<string, RenderedTextSprite>;
+  subtextEntryOrder?: CardSubtextEntryOrder;
+  subtextSequenceGapMs?: number;
 }
 
 export interface AdvancedLyricsSpriteBundle {

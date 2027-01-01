@@ -180,6 +180,13 @@ export type OverlayLayerId =
 export type TitleCardBehavior = "auto" | "manual" | "always";
 export type EndCardBehavior = "auto" | "manual";
 export type TitleCardTransition = CardTransitionEffect;
+export type CardSubtextEntryOrder = "together" | "sequential";
+export type SubtextEntryTimingMode =
+  | "match-card"
+  | "together"
+  | "after-previous"
+  | "custom-delay";
+export type CardDeadAirMode = "none" | "auto-fit" | "fixed";
 
 export const DEFAULT_LAYER_ORDER: readonly OverlayLayerId[] = [
   "particles",
@@ -421,9 +428,17 @@ export interface CardSubtextStyleConfig {
   gapPx: number; // -32..96 (negative allows overlapping collage rows)
   letterSpacingPx: number; // -8..32
   lineHeightMult: number; // 0.85..1.8
+  /** Controls whether this subtext enters with the title, waits for previous block, or uses custom delay. */
+  entryTimingMode?: SubtextEntryTimingMode;
+  /** Stroke & shadow override: match-title inherits card outline/shadow, custom uses per-subtext controls. */
+  strokeShadowMode?: "match-title" | "custom";
+  outlineColor?: string;
+  outlineWidth?: number; // 0..12
+  shadowColor?: string;
+  shadowDepth?: number; // 0..12
   transitionMode: "match-title" | "custom";
   transitionEffect: TitleCardTransition;
-  transitionMs: number; // 100..2500
+  transitionMs: number; // 100..2000
   transitionOptions: TextTransitionOptions;
   idleMode: "match-title" | "custom";
   idleEffect: TextIdleConfig;
@@ -458,6 +473,10 @@ export interface CardVisualStyleConfig {
   boxEnabled: boolean;
   boxColor: string;
   boxOpacity: number; // 0..1
+  /** Default entry sequencing for subtexts: together with title, or one after another. */
+  subtextEntryOrder?: CardSubtextEntryOrder;
+  /** Pause (or slight overlap when negative) in ms between sequential blocks (-1000..3000). */
+  subtextSequenceGapMs?: number;
   /** Extra options for kinetic/typewriter transitions on the Main Title. */
   transitionOptions?: TextTransitionOptions;
   /** Continuous still/idle animation on the Main Title. */
@@ -477,6 +496,10 @@ export interface TitleCardConfig extends CardVisualStyleConfig {
   transitionEffect: TitleCardTransition; // default "fade"
   transitionMs: number; // 100..2000 (default 500)
   animateIn: boolean; // default false (starts visible at clip start, fades out by default)
+  /** Optional silent padding before music starts so the Title Card fits cleanly without overlapping lyrics. */
+  introDeadAirMode?: CardDeadAirMode; // default "none"
+  /** Fixed silent intro duration in seconds (0.5..15) when introDeadAirMode === "fixed". */
+  introDeadAirSec?: number;
 }
 
 export interface EndCardConfig extends CardVisualStyleConfig {
@@ -488,6 +511,10 @@ export interface EndCardConfig extends CardVisualStyleConfig {
   transitionEffect: TitleCardTransition; // default "fade"
   transitionMs: number; // 100..2000 (default 500)
   animateOut: boolean; // default false (fades in after last lyric, holds through final frame)
+  /** Optional silent padding after music ends so the End Card fits cleanly without overlapping lyrics. */
+  outroDeadAirMode?: CardDeadAirMode; // default "none"
+  /** Fixed silent outro duration in seconds (0.5..15) when outroDeadAirMode === "fixed". */
+  outroDeadAirSec?: number;
 }
 
 export interface ExportConfig {
@@ -888,8 +915,8 @@ const DEFAULT_CARD_VISUAL_STYLE: CardVisualStyleConfig = {
   titleLineHeightMult: 1.22,
   subtextFontSizePx: 34,
   subtextBold: false,
-  subtextColor: "#e5e5e5",
-  subtextOpacity: 0.85,
+  subtextColor: "#ffffff",
+  subtextOpacity: 1,
   subtextGapPx: 14,
   outlineColor: "#000000",
   outlineWidth: 3,
@@ -898,6 +925,8 @@ const DEFAULT_CARD_VISUAL_STYLE: CardVisualStyleConfig = {
   boxEnabled: false,
   boxColor: "#000000",
   boxOpacity: 0.55,
+  subtextEntryOrder: "together",
+  subtextSequenceGapMs: 0,
   transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
   idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
   charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
@@ -919,6 +948,8 @@ export const DEFAULT_TITLE_CARD_CONFIG: TitleCardConfig = {
   transitionEffect: "fade",
   transitionMs: 500,
   animateIn: false,
+  introDeadAirMode: "none",
+  introDeadAirSec: 3.0,
 };
 
 export const DEFAULT_END_CARD_CONFIG: EndCardConfig = {
@@ -936,6 +967,8 @@ export const DEFAULT_END_CARD_CONFIG: EndCardConfig = {
   transitionEffect: "fade",
   transitionMs: 500,
   animateOut: false,
+  outroDeadAirMode: "none",
+  outroDeadAirSec: 3.0,
 };
 
 export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
@@ -1205,6 +1238,25 @@ export function createDefaultSubtextStyle(
     ),
     letterSpacingPx: 0,
     lineHeightMult: 1.22,
+    entryTimingMode: "match-card",
+    strokeShadowMode: "match-title",
+    outlineColor: normalizeHexColor(
+      baseCard?.outlineColor,
+      DEFAULT_CARD_VISUAL_STYLE.outlineColor
+    ),
+    outlineWidth: clampNumber(
+      baseCard?.outlineWidth ?? DEFAULT_CARD_VISUAL_STYLE.outlineWidth,
+      0,
+      12,
+      DEFAULT_CARD_VISUAL_STYLE.outlineWidth
+    ),
+    shadowColor: normalizeHexColor(baseCard?.shadowColor, DEFAULT_CARD_VISUAL_STYLE.shadowColor),
+    shadowDepth: clampNumber(
+      baseCard?.shadowDepth ?? DEFAULT_CARD_VISUAL_STYLE.shadowDepth,
+      0,
+      12,
+      DEFAULT_CARD_VISUAL_STYLE.shadowDepth
+    ),
     transitionMode: "match-title",
     transitionEffect: "fade",
     transitionMs: 500,
@@ -1226,6 +1278,12 @@ export function normalizeCardSubtextStyle(
     typeof src.id === "string" && src.id.trim() ? src.id.trim() : fallbackId,
     baseCard
   );
+  const entryTimingMode: SubtextEntryTimingMode =
+    src.entryTimingMode === "together" ||
+    src.entryTimingMode === "after-previous" ||
+    src.entryTimingMode === "custom-delay"
+      ? src.entryTimingMode
+      : "match-card";
   return {
     id: defaults.id,
     fontFamily:
@@ -1242,6 +1300,22 @@ export function normalizeCardSubtextStyle(
     gapPx: Math.round(clampNumber(src.gapPx ?? defaults.gapPx, -32, 96, defaults.gapPx)),
     letterSpacingPx: clampNumber(src.letterSpacingPx ?? 0, -8, 32, 0),
     lineHeightMult: clampNumber(src.lineHeightMult ?? 1.22, 0.85, 1.8, 1.22),
+    entryTimingMode,
+    strokeShadowMode: src.strokeShadowMode === "custom" ? "custom" : "match-title",
+    outlineColor: normalizeHexColor(src.outlineColor, defaults.outlineColor ?? "#000000"),
+    outlineWidth: clampNumber(
+      src.outlineWidth ?? defaults.outlineWidth ?? 3,
+      0,
+      12,
+      defaults.outlineWidth ?? 3
+    ),
+    shadowColor: normalizeHexColor(src.shadowColor, defaults.shadowColor ?? "#000000"),
+    shadowDepth: clampNumber(
+      src.shadowDepth ?? defaults.shadowDepth ?? 0,
+      0,
+      12,
+      defaults.shadowDepth ?? 0
+    ),
     transitionMode: src.transitionMode === "custom" ? "custom" : "match-title",
     transitionEffect: normalizeCardTransitionEffect(src.transitionEffect),
     transitionMs: Math.round(clampNumber(src.transitionMs ?? 500, 100, 2000, 500)),
@@ -1412,6 +1486,10 @@ function normalizeCardVisualFields(
       1,
       DEFAULT_CARD_VISUAL_STYLE.boxOpacity
     ),
+    subtextEntryOrder: (src.subtextEntryOrder === "sequential"
+      ? "sequential"
+      : "together") as CardSubtextEntryOrder,
+    subtextSequenceGapMs: Math.round(clampNumber(src.subtextSequenceGapMs ?? 0, -1000, 3000, 0)),
     transitionOptions: normalizeTextTransitionOptions(src.transitionOptions),
     idleEffect: normalizeTextIdleConfig(src.idleEffect),
     charBackground: normalizeCharBackgroundConfig(src.charBackground),
@@ -1468,6 +1546,7 @@ export function hasAdvancedCardFeatures(
   }
   const subtexts = resolveCardSubtexts(text);
   const nonEmptySubtexts = subtexts.filter((s) => s.text.trim().length > 0);
+  if (nonEmptySubtexts.length > 0 && config.subtextEntryOrder === "sequential") return true;
   if (nonEmptySubtexts.length > 1) return true;
   if (nonEmptySubtexts.length === 1) {
     const sub = nonEmptySubtexts[0];
@@ -1478,6 +1557,8 @@ export function hasAdvancedCardFeatures(
     if (st.colorMode === "gradient") return true;
     if (Math.abs(st.letterSpacingPx) > 0.01 || Math.abs(st.lineHeightMult - 1.22) > 0.01) return true;
     if (st.gapPx < 0) return true;
+    if (st.entryTimingMode === "after-previous" || st.entryTimingMode === "custom-delay") return true;
+    if (st.strokeShadowMode === "custom") return true;
     if (st.transitionMode === "custom") return true;
     if (st.idleMode === "custom" && st.idleEffect.effect !== "none") return true;
     if (st.charBgMode === "custom" && hasActiveCharBackground(st.charBackground)) return true;
@@ -1605,6 +1686,18 @@ export function normalizeTitleCardConfig(
       typeof src.animateIn === "boolean"
         ? src.animateIn
         : DEFAULT_TITLE_CARD_CONFIG.animateIn,
+    introDeadAirMode:
+      src.introDeadAirMode === "auto-fit" || src.introDeadAirMode === "fixed"
+        ? src.introDeadAirMode
+        : "none",
+    introDeadAirSec: Number(
+      clampNumber(
+        src.introDeadAirSec ?? DEFAULT_TITLE_CARD_CONFIG.introDeadAirSec ?? 3.0,
+        0.5,
+        15,
+        3.0
+      ).toFixed(2)
+    ),
   };
 }
 
@@ -1654,6 +1747,18 @@ export function normalizeEndCardConfig(
       typeof src.animateOut === "boolean"
         ? src.animateOut
         : DEFAULT_END_CARD_CONFIG.animateOut,
+    outroDeadAirMode:
+      src.outroDeadAirMode === "auto-fit" || src.outroDeadAirMode === "fixed"
+        ? src.outroDeadAirMode
+        : "none",
+    outroDeadAirSec: Number(
+      clampNumber(
+        src.outroDeadAirSec ?? DEFAULT_END_CARD_CONFIG.outroDeadAirSec ?? 3.0,
+        0.5,
+        15,
+        3.0
+      ).toFixed(2)
+    ),
   };
 }
 
