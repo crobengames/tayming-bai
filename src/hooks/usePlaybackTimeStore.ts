@@ -21,7 +21,7 @@ export function createPlaybackTimeStore(initialSec = 0): PlaybackTimeStore {
   return {
     getTime: () => current,
     setTime: (sec: number) => {
-      const next = Number.isFinite(sec) ? Math.max(0, sec) : 0;
+      const next = Number.isFinite(sec) ? sec : 0;
       if (next === current) return;
       current = next;
       for (const listener of listeners) {

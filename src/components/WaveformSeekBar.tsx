@@ -586,18 +586,25 @@ export function WaveformSeekBar({
       {/* Compact timestamp, Trim/Fade quick controls, & Zoom controls header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs text-neutral-200">{formatTimestamp(displayTime)}</span>
+          <span
+            className={`font-mono text-xs ${
+              displayTime < -0.005 ? "text-blue-300" : "text-neutral-200"
+            }`}
+          >
+            {displayTime < -0.005 ? `-${formatTimestamp(-displayTime)}` : formatTimestamp(displayTime)}
+          </span>
 
           {hasAudio && onChangeTrimRange && (
             <div className="flex items-center gap-1 rounded border border-[#383838] bg-[#181818] px-1 py-0.5">
               <button
                 type="button"
                 onClick={() => {
+                  const clamped = Math.max(0, Math.min(duration, currentTime));
                   if (isLengthLocked) {
-                    emitWindowFromStart(currentTime);
+                    emitWindowFromStart(clamped);
                   } else {
                     emitTrimRange(
-                      Math.min(currentTime, exportTrimRange.endSec - minClip),
+                      Math.min(clamped, exportTrimRange.endSec - minClip),
                       exportTrimRange.endSec
                     );
                   }
@@ -610,10 +617,11 @@ export function WaveformSeekBar({
               <button
                 type="button"
                 onClick={() => {
+                  const clamped = Math.max(0, Math.min(duration, currentTime));
                   if (isLengthLocked) onChangeLengthLock?.(false);
                   emitTrimRange(
                     exportTrimRange.startSec,
-                    Math.max(currentTime, exportTrimRange.startSec + minClip)
+                    Math.max(clamped, exportTrimRange.startSec + minClip)
                   );
                 }}
                 className="rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 transition hover:bg-[#2a2a2a] hover:text-white"

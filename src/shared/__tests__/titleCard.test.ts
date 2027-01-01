@@ -24,6 +24,7 @@ import {
   TITLE_CARD_ZOOM_MIN_SCALE,
 } from "../titleCard.js";
 import { computeTitleCardPositionPresets } from "../positionPresets.js";
+import { createPlaybackTimeStore } from "../../hooks/usePlaybackTimeStore.js";
 
 const SAMPLE_CUES: LyricCue[] = [
   { id: "c1", startSec: 6.0, endSec: 9.0, text: "First lyric line" },
@@ -826,5 +827,22 @@ describe("subtext color accuracy, stroke/shadow, sequencing & dead air", () => {
     expect(fixedRes.introDeadAirSec).toBe(4.5);
     expect(fixedRes.outroDeadAirSec).toBe(2.5);
     expect(fixedRes.totalOutputSec).toBe(37);
+  });
+
+  it("preserves negative intro dead-air timestamps in PlaybackTimeStore so live animations tick immediately", () => {
+    const store = createPlaybackTimeStore(0);
+    const observed: number[] = [];
+    const unsub = store.subscribe(() => {
+      observed.push(store.getTime());
+    });
+
+    store.setTime(-3.0);
+    store.setTime(-2.5);
+    store.setTime(-1.0);
+    store.setTime(0);
+    unsub();
+
+    expect(observed).toEqual([-3.0, -2.5, -1.0, 0]);
+    expect(store.getTime()).toBe(0);
   });
 });
