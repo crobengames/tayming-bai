@@ -914,20 +914,9 @@ export function drawAdvancedCard(params: {
   audioEnergy?: number;
   charBgImages?: Readonly<Record<string, HTMLImageElement | null | undefined>>;
 }): void {
-  const { ctx, config, timing, layout, width, height, playbackSec, audioEnergy = 0, charBgImages } =
-    params;
+  const { ctx, config, timing, layout, playbackSec, audioEnergy = 0, charBgImages } = params;
 
   if (!config.enabled || !timing.shouldRender || layout.blocks.length === 0) return;
-
-  const centerX = config.x * width;
-  const boxW = config.maxWidthPct * width;
-  const anchorX =
-    config.align === "left"
-      ? centerX - boxW / 2
-      : config.align === "right"
-        ? centerX + boxW / 2
-        : centerX;
-  const baseY = config.y * height;
 
   const blockTimings = resolveCardBlockTimings({
     blocks: layout.blocks,
@@ -946,9 +935,9 @@ export function drawAdvancedCard(params: {
     drawAdvancedTextBlock({
       ctx,
       lines: blk.lines,
-      anchorX,
-      centerY: baseY + blk.centerOffsetPx,
-      align: config.align,
+      anchorX: blk.anchorXPx,
+      centerY: blk.centerYPx,
+      align: blk.align,
       fontFamily: blk.fontFamily,
       monochromeEmoji: config.monochromeEmoji,
       fontSizePx: blk.fontSizePx,

@@ -1,5 +1,8 @@
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowUp,
   Bold,
@@ -17,19 +20,24 @@ import {
   createSubtextId,
   resolveCardSubtextStyle,
   resolveCardSubtexts,
+  type AspectRatio,
   type CardSubtextStyleConfig,
   type CardSubtextTextItem,
   type CardVisualStyleConfig,
   type MediaAsset,
   type SubtextEntryTimingMode,
+  type SubtextPositionMode,
+  type TextAlign,
   type TitleCardText,
   type TitleCardTransition,
 } from "../../shared/types";
+import { computeTitleCardPositionPresets } from "../../shared/positionPresets";
 import { SliderInput } from "../SliderInput";
 import { CharBgControls } from "./CharBgControls";
 import { ColorFillControl } from "./ColorFillControl";
 import { ColorHexInput } from "./ColorHexInput";
 import { FontPicker } from "./FontPicker";
+import { PositionControls } from "./PositionControls";
 import { IdleEffectControls, TransitionDropdownControls } from "./TextEffectsControls";
 
 interface CardSubtextsEditorProps {
@@ -38,6 +46,7 @@ interface CardSubtextsEditorProps {
     transitionMs: number;
   };
   cardText: TitleCardText;
+  aspectRatio?: AspectRatio;
   charBgAssets?: Readonly<Record<string, MediaAsset>>;
   onUploadCharBgImages?: (files: File[]) => Promise<MediaAsset[]>;
   onChangeCardConfig: (patch: Partial<CardVisualStyleConfig>) => void;
@@ -48,6 +57,7 @@ interface CardSubtextsEditorProps {
 export const CardSubtextsEditor = memo(function CardSubtextsEditor({
   cardConfig,
   cardText,
+  aspectRatio = "16:9",
   charBgAssets,
   onUploadCharBgImages,
   onChangeCardConfig,
@@ -56,6 +66,17 @@ export const CardSubtextsEditor = memo(function CardSubtextsEditor({
 }: CardSubtextsEditorProps) {
   const subtexts = resolveCardSubtexts(cardText);
   const [expandedId, setExpandedId] = useState<string | null>(() => subtexts[0]?.id ?? null);
+  const freePosPresets = useMemo(
+    () =>
+      computeTitleCardPositionPresets({
+        aspectRatio,
+        titleFontSizePx: cardConfig.subtextFontSizePx,
+        subtextFontSizePx: cardConfig.subtextFontSizePx,
+        subtextGapPx: 0,
+        hasSubtext: false,
+      }),
+    [aspectRatio, cardConfig.subtextFontSizePx]
+  );
 
   const commitSubtexts = (
     nextItems: CardSubtextTextItem[],
@@ -134,12 +155,17 @@ export const CardSubtextsEditor = memo(function CardSubtextsEditor({
     commitSubtexts(nextItems);
   };
 
-  const handleUpdateStyle = (idx: number, patch: Partial<CardSubtextStyleConfig>) => {
+  const handleUpdateStyle = (
+    idx: number,
+    patch: Partial<CardSubtextStyleConfig>,
+    cardPatch?: Partial<CardVisualStyleConfig>
+  ) => {
     const nextStyles = ensureStyleList().map((st, i) =>
       i === idx ? { ...st, ...patch } : st
     );
     const first = nextStyles[0];
     onChangeCardConfig({
+      ...cardPatch,
       subtextStyles: nextStyles,
       ...(idx === 0 && first
         ? {
@@ -454,20 +480,116 @@ export const CardSubtextsEditor = memo(function CardSubtextsEditor({
                       )}
                     </div>
 
+                    {/* Placement & Horizontal Alignment */}
+                    <div className="space-y-2 border-t border-[#333] pt-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                        Placement &amp; Alignment
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="block text-[10px] text-neutral-400">Position Mode</span>
+                        <select
+                          value={st.positionMode ?? "flow"}
+                          onChange={(e) => {
+                            const nextMode = e.target.value as SubtextPositionMode;
+                            const isPin =
+                              nextMode === "pin-top" ||
+                              nextMode === "pin-center" ||
+                              nextMode === "pin-bottom";
+                            const autoExpandCardBounds: Partial<CardVisualStyleConfig> | undefined =
+                              isPin && cardConfig.boxHeightMode !== "custom"
+                                ? {
+                                    boxHeightMode: "custom",
+                                    boxHeightPct: aspectRatio === "9:16" ? 0.6 : 0.8,
+                                    ...(aspectRatio === "9:16" ? { y: 0.45 } : {}),
+                                  }
+                                : undefined;
+                            handleUpdateStyle(idx, { positionMode: nextMode }, autoExpandCardBounds);
+                          }}
+                          className="w-full rounded border border-[#434343] bg-[#161616] px-2 py-1 text-[11px] text-neutral-100 focus:border-[#3771C8] focus:outline-none"
+                          aria-label={`Subtext ${idx + 1} Position Mode`}
+                        >
+                          <option value="flow">Flow (Stack with Title)</option>
+                          <option value="pin-top">Pin to Top of Card Bounds</option>
+                          <option value="pin-center">Pin to Center of Card Bounds</option>
+                          <option value="pin-bottom">Pin to Bottom of Card Bounds</option>
+                          <option value="free">Free Position (Draggable X / Y)</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="block text-[10px] text-neutral-400">Horizontal Align</span>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              { id: "match-card", label: "Match", icon: null },
+                              { id: "left", label: "Left", icon: AlignLeft },
+                              { id: "center", label: "Center", icon: AlignCenter },
+                              { id: "right", label: "Right", icon: AlignRight },
+                            ] as Array<{
+                              id: TextAlign | "match-card";
+                              label: string;
+                              icon: typeof AlignLeft | null;
+                            }>
+                          ).map((opt) => {
+                            const Icon = opt.icon;
+                            const active = (st.alignOverride ?? "match-card") === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => handleUpdateStyle(idx, { alignOverride: opt.id })}
+                                className={`flex items-center justify-center gap-1 rounded border py-1 text-[10px] font-medium transition ${
+                                  active
+                                    ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                                    : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
+                                }`}
+                                title={`Horizontal align: ${opt.label}`}
+                              >
+                                {Icon && <Icon className="h-3 w-3" />}
+                                {!Icon && <span>{opt.label}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {st.positionMode === "free" && (
+                        <div className="space-y-1.5 rounded border border-[#383838] bg-[#181818] p-2">
+                          <PositionControls
+                            x={st.freeX ?? 0.5}
+                            y={st.freeY ?? 0.82}
+                            presets={freePosPresets}
+                            onChange={(pos) =>
+                              handleUpdateStyle(idx, {
+                                ...(pos.x !== undefined ? { freeX: pos.x } : {}),
+                                ...(pos.y !== undefined ? { freeY: pos.y } : {}),
+                              })
+                            }
+                          />
+                          <div className="text-[10px] text-neutral-500">
+                            Tip: Drag this subtext directly on the preview canvas.
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     {/* Spacing Controls: Gap Above (allows negative overlap!), Letter Spacing, Line Height */}
                     <div className="space-y-1.5 border-t border-[#333] pt-2">
                       <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
                         Spacing
                       </div>
-                      <SliderInput
-                        label="Gap Above"
-                        value={st.gapPx}
-                        min={-32}
-                        max={96}
-                        step={1}
-                        suffix="px"
-                        onChange={(gapPx) => handleUpdateStyle(idx, { gapPx: Math.round(gapPx) })}
-                      />
+                      {st.positionMode !== "free" && (
+                        <SliderInput
+                          label="Gap Above"
+                          value={st.gapPx}
+                          min={-32}
+                          max={96}
+                          step={1}
+                          suffix="px"
+                          onChange={(gapPx) => handleUpdateStyle(idx, { gapPx: Math.round(gapPx) })}
+                        />
+                      )}
                       <div className="grid grid-cols-2 gap-2">
                         <SliderInput
                           label="Letter Space"

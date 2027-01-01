@@ -1,12 +1,14 @@
 import { memo, useEffect, useRef } from "react";
-import type { VisualizerConfig } from "../../shared/types";
+import type { EndCardConfig, TitleCardConfig, VisualizerConfig } from "../../shared/types";
 import {
   computeFadeGainAtTime,
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../../shared/exportTiming";
 import { computeZoomedCanvasSize } from "../../shared/previewZoom";
+import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../../shared/titleCard";
 import {
+  computeVisualizerCardVisibilityAlpha,
   createVisualizerFrame,
   fillDemoVisualizerFrame,
   fillSilentVisualizerFrame,
@@ -30,6 +32,10 @@ interface VisualizerOverlayProps {
   fadeConfig: ResolvedExportFadeConfig;
   introDeadAirSec?: number;
   outroDeadAirSec?: number;
+  titleCard?: TitleCardConfig;
+  titleCardTiming?: ResolvedTitleCardTiming;
+  endCard?: EndCardConfig;
+  endCardTiming?: ResolvedEndCardTiming;
   isDragging: boolean;
   previewZoom?: number;
   zIndex?: number;
@@ -53,11 +59,16 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
   fadeConfig,
   introDeadAirSec = 0,
   outroDeadAirSec = 0,
+  titleCard,
+  titleCardTiming,
+  endCard,
+  endCardTiming,
   isDragging,
   previewZoom = 1,
   zIndex,
   onPointerDown,
 }: VisualizerOverlayProps) {
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cssSizeRef = useRef({ width: 0, height: 0 });
   const fillCacheRef = useRef<FillCache | null>(null);
@@ -73,6 +84,10 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     fadeConfig,
     introDeadAirSec,
     outroDeadAirSec,
+    titleCard,
+    titleCardTiming,
+    endCard,
+    endCardTiming,
     previewZoom,
   });
   liveParamsRef.current = {
@@ -84,6 +99,10 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     fadeConfig,
     introDeadAirSec,
     outroDeadAirSec,
+    titleCard,
+    titleCardTiming,
+    endCard,
+    endCardTiming,
     previewZoom,
   };
 
@@ -104,8 +123,34 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       fadeConfig: activeFade,
       introDeadAirSec: introPad,
       outroDeadAirSec: outroPad,
+      titleCard: activeTitleCard,
+      titleCardTiming: activeTitleTiming,
+      endCard: activeEndCard,
+      endCardTiming: activeEndTiming,
       previewZoom: activeZoom,
     } = liveParamsRef.current;
+
+    const currentTimeSec = store.getTime();
+    const cardVisAlpha = computeVisualizerCardVisibilityAlpha({
+      timeSec: currentTimeSec,
+      hideDuringTitleCard: viz.hideDuringTitleCard,
+      hideDuringEndCard: viz.hideDuringEndCard,
+      titleCardEnabled: activeTitleCard?.enabled,
+      titleCardBehavior: activeTitleCard?.behavior,
+      titleCardTiming: activeTitleTiming,
+      endCardEnabled: activeEndCard?.enabled,
+      endCardTiming: activeEndTiming,
+    });
+
+    const wrapper = wrapperRef.current;
+    if (wrapper) {
+      wrapper.style.opacity = String(viz.opacity * cardVisAlpha);
+      wrapper.style.pointerEvents = cardVisAlpha <= 0.02 ? "none" : "";
+    }
+    if (cardVisAlpha <= 0.002) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
 
     const cssW = cssSizeRef.current.width || canvas.clientWidth || 160;
     const cssH = cssSizeRef.current.height || canvas.clientHeight || 48;
@@ -214,10 +259,19 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     visualizer.gradientDirection,
     visualizer.widthPct,
     visualizer.heightPct,
+    visualizer.opacity,
+    visualizer.hideDuringTitleCard,
+    visualizer.hideDuringEndCard,
+    titleCard?.enabled,
+    titleCard?.behavior,
+    titleCardTiming,
+    endCard?.enabled,
+    endCardTiming,
   ]);
 
   return (
     <div
+      ref={wrapperRef}
       data-stage-overlay="visualizer"
       onPointerDown={onPointerDown}
       style={{

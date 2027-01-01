@@ -19,7 +19,9 @@ import {
   resolveCardSubtexts,
   type AspectRatio,
   type CardDeadAirMode,
+  type CardHeightMode,
   type CardSubtextEntryOrder,
+  type CardVerticalAlign,
   type MediaAsset,
   type TitleCardBehavior,
   type TitleCardConfig,
@@ -646,6 +648,7 @@ export const TitleCardControls = memo(function TitleCardControls({
               <CardSubtextsEditor
                 cardConfig={titleCard}
                 cardText={titleCardText}
+                aspectRatio={aspectRatio}
                 charBgAssets={charBgAssets}
                 onUploadCharBgImages={onUploadCharBgImages}
                 onChangeCardConfig={(patch) => onChangeTitleCard(patch)}
@@ -754,10 +757,112 @@ export const TitleCardControls = memo(function TitleCardControls({
             </div>
           </section>
 
-          {/* 6. Position */}
+          {/* 6. Position & Card Bounds */}
           <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-              Title Card Position
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                Position &amp; Bounds
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  aspectRatio === "9:16"
+                    ? onChangeTitleCard({
+                        boxHeightMode: "custom",
+                        boxHeightPct: 0.6,
+                        maxWidthPct: 0.88,
+                        x: 0.5,
+                        y: 0.45,
+                      })
+                    : onChangeTitleCard({
+                        boxHeightMode: "custom",
+                        boxHeightPct: 0.84,
+                        maxWidthPct: 0.88,
+                        x: 0.5,
+                        y: 0.5,
+                      })
+                }
+                className="rounded border border-[#434343] bg-[#1c1c1c] px-2 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                title="Expand Card Bounds to frame full content area for top/bottom subtext pinning"
+              >
+                {aspectRatio === "9:16" ? "Fit 9:16 Safe" : "Full Frame"}
+              </button>
+            </div>
+
+            {/* Card Height Mode & Vertical Alignment */}
+            <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#1e1e1e] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-neutral-300">Card Height</span>
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { id: "auto", label: "Auto" },
+                      { id: "custom", label: "Custom" },
+                    ] as Array<{ id: CardHeightMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onChangeTitleCard({ boxHeightMode: m.id })}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-medium transition ${
+                        (titleCard.boxHeightMode ?? "auto") === m.id
+                          ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                          : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {titleCard.boxHeightMode === "custom" && (
+                <>
+                  <SliderInput
+                    label="Height"
+                    value={titleCard.boxHeightPct ?? 0.75}
+                    min={0.15}
+                    max={0.95}
+                    step={0.01}
+                    displayScale={100}
+                    suffix="%"
+                    onChange={(boxHeightPct) => onChangeTitleCard({ boxHeightPct })}
+                  />
+
+                  <div className="space-y-1">
+                    <span className="block text-[10px] text-neutral-400">
+                      Vertical Align (Flow Blocks)
+                    </span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: "top", label: "Top" },
+                          { id: "center", label: "Center" },
+                          { id: "bottom", label: "Bottom" },
+                          { id: "space-between", label: "Spread" },
+                        ] as Array<{ id: CardVerticalAlign; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeTitleCard({ verticalAlign: opt.id })}
+                          className={`rounded border py-1 text-[10px] font-medium transition ${
+                            (titleCard.verticalAlign ?? "center") === opt.id
+                              ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
+                              : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="text-[10px] text-neutral-500">
+                Tip: Hover the card on the preview and drag its edges to resize bounds directly.
+              </div>
             </div>
 
             <PositionControls

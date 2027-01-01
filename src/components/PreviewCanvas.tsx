@@ -37,7 +37,7 @@ import {
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { useCharBgImageLoader } from "../hooks/useCharBgImageLoader";
 import { usePreviewZoom, type PreviewZoomActions } from "../hooks/usePreviewZoom";
-import { useStageDrag } from "../hooks/useStageDrag";
+import { useStageDrag, type CardBoundsPatch, type CardResizeEdge } from "../hooks/useStageDrag";
 import { LayerVisibilityBar } from "./preview/LayerVisibilityBar";
 import { LyricsOverlay } from "./preview/LyricsOverlay";
 import { ParticleOverlay } from "./preview/ParticleOverlay";
@@ -108,6 +108,10 @@ interface PreviewCanvasProps {
   onChangeVisualizerPos: (x: number, y: number) => void;
   onChangeTitleCardPos: (x: number, y: number) => void;
   onChangeEndCardPos: (x: number, y: number) => void;
+  onResizeTitleCardBounds?: (patch: CardBoundsPatch) => void;
+  onResizeEndCardBounds?: (patch: CardBoundsPatch) => void;
+  onMoveTitleCardSubtext?: (subtextId: string, freeX: number, freeY: number) => void;
+  onMoveEndCardSubtext?: (subtextId: string, freeX: number, freeY: number) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   onToggleBgVisible: () => void;
@@ -246,6 +250,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onChangeVisualizerPos,
   onChangeTitleCardPos,
   onChangeEndCardPos,
+  onResizeTitleCardBounds,
+  onResizeEndCardBounds,
+  onMoveTitleCardSubtext,
+  onMoveEndCardSubtext,
   onDragStart,
   onDragEnd,
   onToggleBgVisible,
@@ -296,9 +304,12 @@ export const PreviewCanvas = memo(function PreviewCanvas({
 
   const {
     dragTarget,
+    activeSubtextId,
     snapX,
     snapYTarget,
     handlePointerDown,
+    handleCardResizePointerDown,
+    handleFreeSubtextPointerDown,
     handlePointerMove,
     handlePointerUp,
   } = useStageDrag({
@@ -317,6 +328,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     onChangeVisualizerPos,
     onChangeTitleCardPos,
     onChangeEndCardPos,
+    onResizeTitleCardBounds,
+    onResizeEndCardBounds,
+    onMoveTitleCardSubtext,
+    onMoveEndCardSubtext,
     onDragStart,
     onDragEnd,
   });
@@ -340,6 +355,26 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const handleEndCardPointerDown = useCallback(
     (e: React.PointerEvent) => handlePointerDown("endCard", e),
     [handlePointerDown]
+  );
+  const handleTitleCardResizeDown = useCallback(
+    (edge: CardResizeEdge, hPx: number, e: React.PointerEvent) =>
+      handleCardResizePointerDown("titleCard", edge, hPx, e),
+    [handleCardResizePointerDown]
+  );
+  const handleEndCardResizeDown = useCallback(
+    (edge: CardResizeEdge, hPx: number, e: React.PointerEvent) =>
+      handleCardResizePointerDown("endCard", edge, hPx, e),
+    [handleCardResizePointerDown]
+  );
+  const handleTitleCardFreeSubDown = useCallback(
+    (subId: string, fx: number, fy: number, e: React.PointerEvent) =>
+      handleFreeSubtextPointerDown("titleCard", subId, fx, fy, e),
+    [handleFreeSubtextPointerDown]
+  );
+  const handleEndCardFreeSubDown = useCallback(
+    (subId: string, fx: number, fy: number, e: React.PointerEvent) =>
+      handleFreeSubtextPointerDown("endCard", subId, fx, fy, e),
+    [handleFreeSubtextPointerDown]
   );
 
   useEffect(() => {
@@ -751,6 +786,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     fadeConfig={liveFadeConfig}
                     introDeadAirSec={introDeadAirSec}
                     outroDeadAirSec={outroDeadAirSec}
+                    titleCard={titleCard}
+                    titleCardTiming={titleCardTiming}
+                    endCard={endCard}
+                    endCardTiming={endCardTiming}
                     isDragging={dragTarget === "visualizer"}
                     previewZoom={zoom}
                     zIndex={layerZIndex.visualizer}
@@ -821,9 +860,15 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     visualizerTrack={visualizerTrack}
                     charBgImages={loadedCharBgImages}
                     isDragging={dragTarget === "titleCard"}
+                    isResizing={dragTarget === "titleCardResize"}
+                    activeFreeSubtextId={
+                      dragTarget === "titleCardSubtext" ? activeSubtextId : null
+                    }
                     zIndex={layerZIndex.titleCard}
                     dragTitle="Drag to reposition Title Card"
                     onPointerDown={handleTitleCardPointerDown}
+                    onResizePointerDown={handleTitleCardResizeDown}
+                    onFreeSubtextPointerDown={handleTitleCardFreeSubDown}
                   />
                 )}
 
@@ -841,9 +886,15 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     visualizerTrack={visualizerTrack}
                     charBgImages={loadedCharBgImages}
                     isDragging={dragTarget === "endCard"}
+                    isResizing={dragTarget === "endCardResize"}
+                    activeFreeSubtextId={
+                      dragTarget === "endCardSubtext" ? activeSubtextId : null
+                    }
                     zIndex={layerZIndex.endCard}
                     dragTitle="Drag to reposition End Card"
                     onPointerDown={handleEndCardPointerDown}
+                    onResizePointerDown={handleEndCardResizeDown}
+                    onFreeSubtextPointerDown={handleEndCardFreeSubDown}
                   />
                 )}
               </div>

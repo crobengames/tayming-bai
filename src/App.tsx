@@ -12,6 +12,7 @@ import {
   normalizeLayerOrder,
   normalizeParticlesConfig,
   normalizeTitleCardText,
+  resolveCardSubtextStyle,
   resolveCardSubtexts,
   stripMp4Extension,
   type AppServerConfig,
@@ -105,6 +106,7 @@ import { ExportPanel, type ExportScrollRequest } from "./components/ExportPanel"
 import { MediaPanel } from "./components/MediaPanel";
 import { PresetsModal } from "./components/PresetsModal";
 import { PreviewCanvas } from "./components/PreviewCanvas";
+import type { CardBoundsPatch } from "./hooks/useStageDrag";
 import { ProjectsModal } from "./components/ProjectsModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { StudioHeader } from "./components/StudioHeader";
@@ -1068,6 +1070,9 @@ export default function App() {
           x: tc.x,
           y: tc.y,
           maxWidthPct: tc.maxWidthPct,
+          boxHeightMode: tc.boxHeightMode,
+          boxHeightPct: tc.boxHeightPct,
+          verticalAlign: tc.verticalAlign,
           align: tc.align,
           fontFamily: tc.fontFamily,
           monochromeEmoji: tc.monochromeEmoji !== false,
@@ -1264,6 +1269,66 @@ export default function App() {
         endCard: { ...prevView.endCard, x, y },
       })),
     [commitActiveView]
+  );
+
+  const handleResizeTitleCardBounds = useCallback(
+    (patch: CardBoundsPatch) =>
+      commitActiveView((prevView) => ({
+        ...prevView,
+        titleCard: { ...prevView.titleCard, ...patch },
+      })),
+    [commitActiveView]
+  );
+
+  const handleResizeEndCardBounds = useCallback(
+    (patch: CardBoundsPatch) =>
+      commitActiveView((prevView) => ({
+        ...prevView,
+        endCard: { ...prevView.endCard, ...patch },
+      })),
+    [commitActiveView]
+  );
+
+  const handleMoveTitleCardSubtext = useCallback(
+    (subtextId: string, freeX: number, freeY: number) =>
+      commitEditor((prev) => {
+        const subs = resolveCardSubtexts(prev.titleCardText);
+        return {
+          ...prev,
+          views: updateActiveAspectView(prev.views, prev.exportConfig.aspectRatio, (prevView) => {
+            const nextStyles = subs.map((item, idx) => {
+              const st = resolveCardSubtextStyle(prevView.titleCard, item.id, idx);
+              return item.id === subtextId ? { ...st, freeX, freeY } : st;
+            });
+            return {
+              ...prevView,
+              titleCard: { ...prevView.titleCard, subtextStyles: nextStyles },
+            };
+          }),
+        };
+      }),
+    [commitEditor]
+  );
+
+  const handleMoveEndCardSubtext = useCallback(
+    (subtextId: string, freeX: number, freeY: number) =>
+      commitEditor((prev) => {
+        const subs = resolveCardSubtexts(prev.endCardText);
+        return {
+          ...prev,
+          views: updateActiveAspectView(prev.views, prev.exportConfig.aspectRatio, (prevView) => {
+            const nextStyles = subs.map((item, idx) => {
+              const st = resolveCardSubtextStyle(prevView.endCard, item.id, idx);
+              return item.id === subtextId ? { ...st, freeX, freeY } : st;
+            });
+            return {
+              ...prevView,
+              endCard: { ...prevView.endCard, subtextStyles: nextStyles },
+            };
+          }),
+        };
+      }),
+    [commitEditor]
   );
 
   const handleToggleTitleCardVisible = useCallback(() => {
@@ -1724,6 +1789,10 @@ export default function App() {
           onChangeVisualizerPos={handleChangeVisualizerPos}
           onChangeTitleCardPos={handleChangeTitleCardPos}
           onChangeEndCardPos={handleChangeEndCardPos}
+          onResizeTitleCardBounds={handleResizeTitleCardBounds}
+          onResizeEndCardBounds={handleResizeEndCardBounds}
+          onMoveTitleCardSubtext={handleMoveTitleCardSubtext}
+          onMoveEndCardSubtext={handleMoveEndCardSubtext}
           onDragStart={beginHistoryTransaction}
           onDragEnd={endHistoryTransaction}
           onToggleBgVisible={handleToggleBgVisible}

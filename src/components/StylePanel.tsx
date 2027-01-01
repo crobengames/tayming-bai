@@ -846,6 +846,38 @@ export const StylePanel = memo(function StylePanel({
               presets={visualizerPresets}
               onChange={(pos) => onChangeVisualizer(pos)}
             />
+
+            {/* Card Visibility Crossfade Toggles */}
+            <div className="space-y-1.5 border-t border-[#3b3b3b] pt-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                Card Visibility
+              </div>
+              <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                <span className="text-[11px] text-neutral-300">Hide during Title Card</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(visualizer.hideDuringTitleCard)}
+                  onChange={(e) => onChangeVisualizer({ hideDuringTitleCard: e.target.checked })}
+                  className="h-3.5 w-3.5 shrink-0 accent-[#FF6600]"
+                />
+              </label>
+              {visualizer.hideDuringTitleCard &&
+                titleCard.enabled &&
+                titleCard.behavior === "always" && (
+                  <div className="text-[10px] text-amber-300/90">
+                    Ignored while Title Card is set to Always Show.
+                  </div>
+                )}
+              <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                <span className="text-[11px] text-neutral-300">Hide during End Card</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(visualizer.hideDuringEndCard)}
+                  onChange={(e) => onChangeVisualizer({ hideDuringEndCard: e.target.checked })}
+                  className="h-3.5 w-3.5 shrink-0 accent-[#FF6600]"
+                />
+              </label>
+            </div>
           </div>
         )}
       </section>

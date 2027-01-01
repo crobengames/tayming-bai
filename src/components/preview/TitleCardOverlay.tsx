@@ -16,6 +16,7 @@ import {
 } from "../../shared/titleCard";
 import type { VisualizerTrackData } from "../../shared/visualizerEngine";
 import { drawAdvancedCard } from "../../utils/advancedTextCanvas";
+import type { CardResizeEdge } from "../../hooks/useStageDrag";
 import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
 import { buildFontFamilyWithEmoji } from "../../shared/emoji";
 import { StyledTextContent } from "./StyledTextContent";
@@ -36,9 +37,18 @@ interface TitleCardOverlayProps {
   visualizerTrack?: VisualizerTrackData | null;
   charBgImages?: Readonly<Record<string, HTMLImageElement>>;
   isDragging: boolean;
+  isResizing?: boolean;
+  activeFreeSubtextId?: string | null;
   zIndex: number;
   dragTitle?: string;
   onPointerDown: (e: React.PointerEvent) => void;
+  onResizePointerDown?: (edge: CardResizeEdge, boxHeightPx: number, e: React.PointerEvent) => void;
+  onFreeSubtextPointerDown?: (
+    subtextId: string,
+    freeX: number,
+    freeY: number,
+    e: React.PointerEvent
+  ) => void;
 }
 
 export const TitleCardOverlay = memo(function TitleCardOverlay({
@@ -53,9 +63,13 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   visualizerTrack = null,
   charBgImages,
   isDragging,
+  isResizing = false,
+  activeFreeSubtextId = null,
   zIndex,
   dragTitle = "Drag to reposition Title Card",
   onPointerDown,
+  onResizePointerDown,
+  onFreeSubtextPointerDown,
 }: TitleCardOverlayProps) {
   const currentTime = usePlaybackTime(playbackStore);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -295,14 +309,56 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     : currentTime >= timing.endSec;
   const isInTimingWindow = currentTime >= timing.startSec - 0.001 && !pastEnd;
 
-  const ringClass = isDragging
-    ? "ring-2 ring-[#3771C8]"
-    : "hover:ring-1 hover:ring-dashed hover:ring-[#3771C8]/80";
+  const isCustomHeight = config.boxHeightMode === "custom";
+  const ringClass =
+    isDragging || isResizing
+      ? "ring-2 ring-[#3771C8]"
+      : isCustomHeight
+        ? "ring-1 ring-dashed ring-[#3771C8]/45 hover:ring-[#3771C8]/90"
+        : "hover:ring-1 hover:ring-dashed hover:ring-[#3771C8]/80";
 
-  const hitHeightPx = Math.max(
-    layout.titleFontSize * 1.6,
-    layout.totalHeightPx + layout.titleFontSize * 0.45
-  );
+  const hitHeightPx = isCustomHeight
+    ? Math.max(24, layout.boxHeightPx)
+    : Math.max(layout.titleFontSize * 1.6, layout.totalHeightPx + layout.titleFontSize * 0.45);
+
+  const freeBlocks = layout.blocks.filter((b) => b.positionMode === "free");
+
+  const renderResizeHandles = () => {
+    if (!onResizePointerDown) return null;
+    const gripVis = isResizing || isDragging ? "opacity-100" : "opacity-0 group-hover/card:opacity-100";
+    return (
+      <>
+        <div
+          onPointerDown={(e) => onResizePointerDown("top", hitHeightPx, e)}
+          className={`absolute -top-1.5 right-4 left-4 z-10 flex h-3 cursor-ns-resize items-center justify-center ${gripVis} transition-opacity`}
+          title="Drag to resize card top bound (hold Alt for symmetric)"
+        >
+          <span className="h-1 w-9 rounded-full bg-[#3771C8] shadow" />
+        </div>
+        <div
+          onPointerDown={(e) => onResizePointerDown("bottom", hitHeightPx, e)}
+          className={`absolute right-4 -bottom-1.5 left-4 z-10 flex h-3 cursor-ns-resize items-center justify-center ${gripVis} transition-opacity`}
+          title="Drag to resize card bottom bound (hold Alt for symmetric)"
+        >
+          <span className="h-1 w-9 rounded-full bg-[#3771C8] shadow" />
+        </div>
+        <div
+          onPointerDown={(e) => onResizePointerDown("left", hitHeightPx, e)}
+          className={`absolute top-4 bottom-4 -left-1.5 z-10 flex w-3 cursor-ew-resize items-center justify-center ${gripVis} transition-opacity`}
+          title="Drag to resize card left bound (hold Alt for symmetric)"
+        >
+          <span className="h-9 w-1 rounded-full bg-[#3771C8] shadow" />
+        </div>
+        <div
+          onPointerDown={(e) => onResizePointerDown("right", hitHeightPx, e)}
+          className={`absolute top-4 -right-1.5 bottom-4 z-10 flex w-3 cursor-ew-resize items-center justify-center ${gripVis} transition-opacity`}
+          title="Drag to resize card right bound (hold Alt for symmetric)"
+        >
+          <span className="h-9 w-1 rounded-full bg-[#3771C8] shadow" />
+        </div>
+      </>
+    );
+  };
 
   if (useAdvancedCanvas) {
     if (!isInTimingWindow) return null;
@@ -324,9 +380,51 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
             zIndex,
             transform: "translate(-50%, -50%)",
           }}
-          className={`absolute cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+          className={`group/card absolute cursor-grab touch-none rounded active:cursor-grabbing ${ringClass}`}
           title={dragTitle}
-        />
+        >
+          {renderResizeHandles()}
+        </div>
+        {freeBlocks.map((blk) => {
+          const isSubDragging = activeFreeSubtextId === blk.id;
+          const subHitH = Math.max(24, blk.blockHeightPx + blk.fontSizePx * 0.35);
+          const estW = Math.min(
+            layout.boxWidthPx,
+            Math.max(
+              blk.fontSizePx * 2.5,
+              Math.max(...blk.lines.map((l) => l.length)) * blk.fontSizePx * 0.62 + 24
+            )
+          );
+          const tx =
+            blk.align === "left"
+              ? "translate(0%, -50%)"
+              : blk.align === "right"
+                ? "translate(-100%, -50%)"
+                : "translate(-50%, -50%)";
+          return (
+            <div
+              key={blk.id}
+              data-stage-overlay="card-subtext"
+              onPointerDown={(e) =>
+                onFreeSubtextPointerDown?.(blk.id, blk.freeX, blk.freeY, e)
+              }
+              style={{
+                left: `${blk.freeX * 100}%`,
+                top: `${blk.freeY * 100}%`,
+                width: `${estW}px`,
+                height: `${subHitH}px`,
+                zIndex: zIndex + 1,
+                transform: tx,
+              }}
+              className={`absolute cursor-grab touch-none rounded active:cursor-grabbing ${
+                isSubDragging
+                  ? "ring-2 ring-[#FF6600]"
+                  : "hover:ring-1 hover:ring-dashed hover:ring-[#FF6600]/85"
+              }`}
+              title={`Drag to move Subtext #${blk.subtextIndex + 1}`}
+            />
+          );
+        })}
       </>
     );
   }
@@ -377,9 +475,10 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
         transform: `translate(-50%, -50%) translateY(${translateY}px) scale(${scale})`,
         transformOrigin,
       }}
-      className={`absolute cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+      className={`group/card absolute cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
       title={dragTitle}
     >
+      {renderResizeHandles()}
       {layout.titleLines.length > 0 && (
         <div
           style={{
