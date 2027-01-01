@@ -8,6 +8,7 @@ import type {
   LogoConfig,
   LyricCue,
   LyricsStyleConfig,
+  MediaAsset,
   OverlayLayerId,
   ParticlesConfig,
   TitleCardConfig,
@@ -134,6 +135,8 @@ export interface StartExportRequest {
   exportDir?: string;
   destinationPath?: string;
   colorEmojiSprites?: ColorEmojiOverlaySprites;
+  /** Optional client-only lookup map used when pre-rendering cutout sprites before POST /api/export. */
+  charBgAssets?: Readonly<Record<string, MediaAsset>>;
 }
 
 export async function startExportRequest(
@@ -142,18 +145,20 @@ export async function startExportRequest(
   if (isStaticWebMode()) {
     return startBrowserExport(payload);
   }
+  const { charBgAssets, ...wirePayload } = payload;
   const colorEmojiSprites =
-    payload.colorEmojiSprites ??
+    wirePayload.colorEmojiSprites ??
     (await buildColorEmojiOverlaySprites({
-      style: payload.style,
-      cues: payload.cues,
-      titleCard: payload.titleCard,
-      titleCardText: payload.titleCardText,
-      endCard: payload.endCard,
-      endCardText: payload.endCardText,
-      exportConfig: payload.exportConfig,
+      style: wirePayload.style,
+      cues: wirePayload.cues,
+      titleCard: wirePayload.titleCard,
+      titleCardText: wirePayload.titleCardText,
+      endCard: wirePayload.endCard,
+      endCardText: wirePayload.endCardText,
+      exportConfig: wirePayload.exportConfig,
+      charBgAssets,
     }));
-  const body = colorEmojiSprites ? { ...payload, colorEmojiSprites } : payload;
+  const body = colorEmojiSprites ? { ...wirePayload, colorEmojiSprites } : wirePayload;
   return apiJson("/api/export", "POST", body, {
     fallbackError: "Failed to start export.",
   });

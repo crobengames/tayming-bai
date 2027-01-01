@@ -47,6 +47,7 @@ import {
   fillMissingAspectViews,
   mountViewsMedia,
   normalizeSavedView,
+  persistCharBgAssetsAsync,
   persistMediaSlotAsync,
 } from "./viewMediaStore.js";
 
@@ -296,7 +297,7 @@ export async function saveProject(
           ? existingProject?.media.logoImage
           : undefined);
 
-      const [bgMeta, logoMeta] = await Promise.all([
+      const [bgMeta, logoMeta, charBgImages] = await Promise.all([
         persistMediaSlotAsync(
           mediaDir,
           `background_${suffix}`,
@@ -311,6 +312,7 @@ export async function saveProject(
           fallbackPrevLogo,
           Boolean(logoAsset || viewPayload.logo.assetId)
         ),
+        persistCharBgAssetsAsync(mediaDir, suffix, viewPayload, prevViewMedia?.charBgImages),
       ]);
 
       partialSaved[ratio] = normalizeSavedView({
@@ -324,10 +326,11 @@ export async function saveProject(
         endCard: viewPayload.endCard,
         layerOrder: viewPayload.layerOrder,
         media:
-          bgMeta || logoMeta
+          bgMeta || logoMeta || charBgImages
             ? {
                 ...(bgMeta ? { backgroundImage: bgMeta } : {}),
                 ...(logoMeta ? { logoImage: logoMeta } : {}),
+                ...(charBgImages ? { charBgImages } : {}),
               }
             : undefined,
       });

@@ -1,4 +1,10 @@
 import {
+  DEFAULT_CHAR_BACKGROUND_CONFIG,
+  DEFAULT_TEXT_IDLE_CONFIG,
+  DEFAULT_TEXT_TRANSITION_OPTIONS,
+  hasAdvancedCardFeatures,
+  hasAdvancedLyricsFeatures,
+  needsTextAudioEnergy,
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
@@ -89,6 +95,7 @@ import {
   drawKaraokeMultilineText,
   drawStyledMultilineText,
 } from "./styledTextCanvas";
+import { drawAdvancedCard, drawAdvancedTextBlock } from "../utils/advancedTextCanvas";
 
 export interface PreparedFrameRenderer {
   width: number;
@@ -127,6 +134,7 @@ export function createCanvasFrameRenderer(params: {
   endCardText?: TitleCardText;
   layerOrder?: OverlayLayerId[];
   clippedCues: LyricCue[];
+  charBgImages?: Readonly<Record<string, HTMLImageElement | null | undefined>>;
 }): PreparedFrameRenderer {
   const {
     canvas,
@@ -139,6 +147,7 @@ export function createCanvasFrameRenderer(params: {
     logoImage,
     visualizerTrack,
     clippedCues,
+    charBgImages,
   } = params;
 
   canvas.width = width;
@@ -310,6 +319,26 @@ export function createCanvasFrameRenderer(params: {
     height,
   });
 
+  const useAdvancedLyrics = hasAdvancedLyricsFeatures(normalizedStyle);
+  const useAdvancedTitleCard = hasAdvancedCardFeatures(normalizedTitleCard, normalizedTitleText);
+  const useAdvancedEndCard = hasAdvancedCardFeatures(normalizedEndCard, normalizedEndText);
+  const needsBeatAudio = needsTextAudioEnergy({
+    style: normalizedStyle,
+    titleCard: normalizedTitleCard,
+    endCard: normalizedEndCard,
+  });
+
+  const sampleClipAudioEnergy = (clipTimeSec: number): number => {
+    if (!needsBeatAudio || !visualizerTrack) return 0;
+    const sourceTimeSec = trimRange.startSec + clipTimeSec;
+    const { audioGain } = computeFadeGainAtTime({
+      timeSec: sourceTimeSec,
+      trimRange,
+      fade: fadeConfig,
+    });
+    return sampleParticleAudioEnergy(visualizerTrack, sourceTimeSec, audioGain);
+  };
+
   const drawParticlesLayer = (clipTimeSec: number) => {
     if (!normalizedParticles.enabled || !particleCanvas || !particleCtx) return;
     const sourceTimeSec = trimRange.startSec + clipTimeSec;
@@ -436,9 +465,60 @@ export function createCanvasFrameRenderer(params: {
       lines: string[],
       cy: number,
       opacity: number,
-      scale = 1
+      scale = 1,
+      timingWindow?: { startSec: number; endSec: number; enterSec: number; exitSec: number }
     ) => {
       const cueFont = getCueFont(cueIdx);
+      if (useAdvancedLyrics) {
+        const evalKLines =
+          karaokeEnabled && cueIdx >= 0 && cueIdx < karaokeLinesByCue.length
+            ? evaluateKaraokeCueAtTime(karaokeLinesByCue[cueIdx], clipTimeSec, karaokeMode)
+            : undefined;
+        drawAdvancedTextBlock({
+          ctx,
+          lines,
+          anchorX,
+          centerY: cy,
+          align: normalizedStyle.align,
+          fontFamily: cueFont,
+          monochromeEmoji: normalizedStyle.monochromeEmoji,
+          fontSizePx: activeFontSize,
+          bold: normalizedStyle.bold,
+          fillColor: normalizedStyle.textColor,
+          gradientColors: useGradient ? normalizedStyle.textGradientColors : undefined,
+          gradientDirection: normalizedStyle.textGradientDirection,
+          opacity,
+          outlineWidth: scaledOutline,
+          outlineColor: normalizedStyle.outlineColor,
+          shadowDepth: scaledShadow,
+          shadowColor: normalizedStyle.shadowColor || "#000000",
+          boxEnabled: normalizedStyle.boxEnabled,
+          boxColor: normalizedStyle.boxColor,
+          boxOpacity: normalizedStyle.boxOpacity,
+          letterSpacingPx: (normalizedStyle.letterSpacingPx ?? 0) * scaleFactor,
+          scaleFactor,
+          scale,
+          transitionEffect: timingWindow ? normalizedStyle.transitionEffect : "none",
+          transitionOptions: normalizedStyle.transitionOptions ?? DEFAULT_TEXT_TRANSITION_OPTIONS,
+          startSec: timingWindow?.startSec ?? -1000,
+          endSec: timingWindow?.endSec ?? 1e9,
+          enterSec: timingWindow?.enterSec ?? 0,
+          exitSec: timingWindow?.exitSec ?? 0,
+          playbackSec: clipTimeSec,
+          holdAtEndBoundary: true,
+          idleEffect: normalizedStyle.idleEffect ?? DEFAULT_TEXT_IDLE_CONFIG,
+          audioEnergy: sampleClipAudioEnergy(clipTimeSec),
+          charBackground: normalizedStyle.charBackground ?? DEFAULT_CHAR_BACKGROUND_CONFIG,
+          charBgImages,
+          karaokeLines: evalKLines,
+          karaokeHighlightColor: normalizedStyle.karaokeHighlightColor || "#00b4ff",
+          karaokeHighlightGradientColors: useKaraokeGradient
+            ? normalizedStyle.karaokeHighlightGradientColors
+            : undefined,
+          karaokeHighlightGradientDirection: normalizedStyle.karaokeHighlightGradientDirection,
+        });
+        return;
+      }
       if (karaokeEnabled && cueIdx >= 0 && cueIdx < karaokeLinesByCue.length) {
         drawKaraokeMultilineText({
           ctx,
@@ -598,7 +678,29 @@ export function createCanvasFrameRenderer(params: {
       });
     }
 
-    drawActiveCueLines(activeIdx, activeEntry.lines, centerY, fadeAlpha, 1);
+    const transSec =
+      normalizedStyle.transitionEffect === "none" ? 0 : Math.max(0, transitionMs) / 1000;
+    const activeCueObj = clippedCues[activeIdx];
+    const activeTimingWindow = useAdvancedLyrics
+      ? {
+          startSec: activeCueObj.startSec,
+          endSec: activeCueObj.endSec,
+          enterSec: transSec,
+          exitSec:
+            normalizedStyle.transitionEffect === "fade" ||
+            normalizedStyle.transitionOptions?.reverseExit
+              ? transSec
+              : 0,
+        }
+      : undefined;
+    drawActiveCueLines(
+      activeIdx,
+      activeEntry.lines,
+      centerY,
+      useAdvancedLyrics ? 1 : fadeAlpha,
+      1,
+      activeTimingWindow
+    );
 
     if (showNext && nextEntry) {
       const nextOffset =
@@ -627,13 +729,33 @@ export function createCanvasFrameRenderer(params: {
   };
 
   const drawCardLayer = (
-    cardConfig: CardVisualStyleConfig & { enabled: boolean; transitionEffect: TitleCardConfig["transitionEffect"] },
+    cardConfig: CardVisualStyleConfig & {
+      enabled: boolean;
+      transitionEffect: TitleCardConfig["transitionEffect"];
+      transitionMs: number;
+    },
     timing: ResolvedCardTimingBase,
     layout: TitleCardLayoutMetrics,
-    clipTimeSec: number
+    clipTimeSec: number,
+    useAdvanced: boolean
   ) => {
     if (!cardConfig.enabled || !timing.shouldRender) return;
-    if (layout.titleLines.length === 0 && layout.subtextLines.length === 0) return;
+    if (layout.blocks.length === 0) return;
+
+    if (useAdvanced) {
+      drawAdvancedCard({
+        ctx,
+        config: cardConfig,
+        timing,
+        layout,
+        width,
+        height,
+        playbackSec: clipTimeSec,
+        audioEnergy: sampleClipAudioEnergy(clipTimeSec),
+        charBgImages,
+      });
+      return;
+    }
 
     const evaluated = evaluateTitleCardAtTime({
       timing,
@@ -741,10 +863,22 @@ export function createCanvasFrameRenderer(params: {
           drawLyricsLayer(clipTimeSec);
           break;
         case "titleCard":
-          drawCardLayer(normalizedTitleCard, titleTiming, titleLayout, clipTimeSec);
+          drawCardLayer(
+            normalizedTitleCard,
+            titleTiming,
+            titleLayout,
+            clipTimeSec,
+            useAdvancedTitleCard
+          );
           break;
         case "endCard":
-          drawCardLayer(normalizedEndCard, endTiming, endLayout, clipTimeSec);
+          drawCardLayer(
+            normalizedEndCard,
+            endTiming,
+            endLayout,
+            clipTimeSec,
+            useAdvancedEndCard
+          );
           break;
       }
     }

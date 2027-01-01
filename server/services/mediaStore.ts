@@ -137,7 +137,10 @@ interface ProbeInfo {
   height?: number;
 }
 
-async function probeMedia(filePath: string, kind: "audio" | "image" | "logo"): Promise<ProbeInfo> {
+async function probeMedia(
+  filePath: string,
+  kind: MediaAsset["kind"]
+): Promise<ProbeInfo> {
   return new Promise((resolve) => {
     const args =
       kind === "audio"
@@ -214,7 +217,7 @@ export function checkBinaryAvailable(bin: string): Promise<boolean> {
 function normalizeMimeType(
   originalName: string,
   providedMime: string,
-  kind: "audio" | "image" | "logo"
+  kind: MediaAsset["kind"]
 ): string {
   const ext = path.extname(originalName).toLowerCase();
   if (kind === "audio") {
@@ -243,7 +246,7 @@ function normalizeMimeType(
 
 export async function registerUploadedAsset(
   file: Express.Multer.File,
-  kind: "audio" | "image" | "logo"
+  kind: MediaAsset["kind"]
 ): Promise<StoredAsset> {
   ensureHydrated();
   const id = randomUUID();
@@ -270,7 +273,7 @@ export async function registerExistingFile(params: {
   filePath: string;
   originalName: string;
   mimeType?: string;
-  kind: "audio" | "image" | "logo";
+  kind: MediaAsset["kind"];
   existingInfo?: ProbeInfo;
   deferSave?: boolean;
 }): Promise<StoredAsset> {

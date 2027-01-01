@@ -6,7 +6,9 @@ import {
   Output,
 } from "mediabunny";
 import {
+  collectViewCharBgAssetIds,
   getCurrentYearString,
+  needsTextAudioEnergy,
   normalizeParticlesConfig,
   normalizeVisualizerConfig,
   stripMp4Extension,
@@ -203,7 +205,12 @@ async function runBrowserMp4Export(
     const normalizedParticles = normalizeParticlesConfig(payload.particles);
     const needsAudioAnalysis =
       normalizedViz.enabled ||
-      (normalizedParticles.enabled && normalizedParticles.audioReactivity > 0.001);
+      (normalizedParticles.enabled && normalizedParticles.audioReactivity > 0.001) ||
+      needsTextAudioEnergy({
+        style: payload.style,
+        titleCard: payload.titleCard,
+        endCard: payload.endCard,
+      });
     let visualizerTrack: VisualizerTrackData | null = null;
     if (needsAudioAnalysis) {
       emitProgress(job, {
@@ -239,10 +246,23 @@ async function runBrowserMp4Export(
       getBrowserMediaRecord(payload.background.imageAssetId),
       getBrowserMediaRecord(payload.logo.assetId),
     ]);
-    const [bgImage, logoImage] = await Promise.all([
+    const charBgIds = collectViewCharBgAssetIds({
+      style: payload.style,
+      titleCard: payload.titleCard,
+      endCard: payload.endCard,
+    });
+    const charBgRecs = await Promise.all(
+      charBgIds.map(async (id) => ({ id, rec: await getBrowserMediaRecord(id) }))
+    );
+    const [bgImage, logoImage, ...loadedCharBgs] = await Promise.all([
       loadHtmlImage(bgRec?.asset.url),
       loadHtmlImage(logoRec?.asset.url),
+      ...charBgRecs.map((entry) => loadHtmlImage(entry.rec?.asset.url)),
     ]);
+    const charBgImages: Record<string, HTMLImageElement | null> = {};
+    charBgRecs.forEach((entry, idx) => {
+      charBgImages[entry.id] = loadedCharBgs[idx] ?? null;
+    });
 
     const { width, height } = getOutputDimensions(
       payload.exportConfig.resolution,
@@ -260,11 +280,17 @@ async function runBrowserMp4Export(
     for (const cue of clippedCues) {
       if (cue.fontFamily?.trim()) usedFonts.push(cue.fontFamily.trim());
     }
-    if (payload.titleCard?.enabled && payload.titleCard.fontFamily) {
-      usedFonts.push(payload.titleCard.fontFamily);
+    if (payload.titleCard?.enabled) {
+      if (payload.titleCard.fontFamily) usedFonts.push(payload.titleCard.fontFamily);
+      for (const st of payload.titleCard.subtextStyles ?? []) {
+        if (st.fontFamily?.trim()) usedFonts.push(st.fontFamily.trim());
+      }
     }
-    if (payload.endCard?.enabled && payload.endCard.fontFamily) {
-      usedFonts.push(payload.endCard.fontFamily);
+    if (payload.endCard?.enabled) {
+      if (payload.endCard.fontFamily) usedFonts.push(payload.endCard.fontFamily);
+      for (const st of payload.endCard.subtextStyles ?? []) {
+        if (st.fontFamily?.trim()) usedFonts.push(st.fontFamily.trim());
+      }
     }
     await ensureFontsLoaded(usedFonts);
 
@@ -290,6 +316,7 @@ async function runBrowserMp4Export(
       endCardText: payload.endCardText,
       layerOrder: payload.layerOrder,
       clippedCues,
+      charBgImages,
     });
 
     emitProgress(job, {

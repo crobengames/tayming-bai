@@ -39,8 +39,10 @@ export function createMediaRouter(): Router {
       throw badRequest("No file uploaded.");
     }
     const kindParam = String(req.body?.kind || "audio");
-    const kind: "audio" | "image" | "logo" =
-      kindParam === "image" || kindParam === "logo" ? kindParam : "audio";
+    const kind: "audio" | "image" | "logo" | "char-bg" =
+      kindParam === "image" || kindParam === "logo" || kindParam === "char-bg"
+        ? kindParam
+        : "audio";
 
     try {
       const stored = await registerUploadedAsset(req.file, kind);

@@ -2,6 +2,7 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_LAYER_ORDER,
   DEFAULT_LOGO_CONFIG,
+  collectViewCharBgAssetIds,
   normalizeEndCardConfig,
   normalizeExportConfig,
   normalizeLayerOrder,
@@ -10,6 +11,7 @@ import {
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
+  remapViewCharBgAssetIds,
   type AspectRatio,
   type LoadedPresetResponse,
   type LoadedPresetViewAssets,
@@ -60,19 +62,25 @@ export interface StoredMediaRecord {
   updatedAt: number;
 }
 
+interface StoredBrowserViewMediaIds {
+  bgId?: string;
+  logoId?: string;
+  charBgIds?: string[];
+}
+
 interface StoredBrowserProjectRecord {
   project: ProjectData;
   mediaIds: {
     audio?: string;
     backgroundImage?: string;
     logoImage?: string;
-    views?: Partial<Record<AspectRatio, { bgId?: string; logoId?: string }>>;
+    views?: Partial<Record<AspectRatio, StoredBrowserViewMediaIds>>;
   };
 }
 
 interface StoredBrowserPresetRecord {
   preset: PresetData;
-  viewMediaIds: Partial<Record<AspectRatio, { bgId?: string; logoId?: string }>>;
+  viewMediaIds: Partial<Record<AspectRatio, StoredBrowserViewMediaIds>>;
 }
 
 // Graceful in-memory fallback when IndexedDB is unavailable (e.g. strict private browsing / jsdom)
@@ -287,11 +295,21 @@ async function hydrateProjectRecord(record: StoredBrowserProjectRecord): Promise
 
   for (const ratio of ASPECT_RATIOS) {
     const ids = record.mediaIds.views?.[ratio];
-    const [bgAsset, logoAsset] = await Promise.all([
+    const cbIds = ids?.charBgIds ?? [];
+    const [bgAsset, logoAsset, ...cbHydrated] = await Promise.all([
       hydrateBrowserMediaAsset(ids?.bgId),
       hydrateBrowserMediaAsset(ids?.logoId),
+      ...cbIds.map((cbId) => hydrateBrowserMediaAsset(cbId)),
     ]);
-    viewAssets[ratio] = { bgAsset, logoAsset };
+    const charBgAssets: Record<string, MediaAsset> = {};
+    cbHydrated.forEach((asset) => {
+      if (asset) charBgAssets[asset.id] = asset;
+    });
+    viewAssets[ratio] = {
+      bgAsset,
+      logoAsset,
+      ...(Object.keys(charBgAssets).length > 0 ? { charBgAssets } : {}),
+    };
   }
 
   const activeRatio = record.project.exportConfig.aspectRatio;
@@ -327,7 +345,7 @@ export async function browserSaveProject(
   const activeRatio = exportConfig.aspectRatio;
 
   const views = {} as Record<AspectRatio, SavedProjectView>;
-  const viewMediaIds: Partial<Record<AspectRatio, { bgId?: string; logoId?: string }>> = {};
+  const viewMediaIds: Partial<Record<AspectRatio, StoredBrowserViewMediaIds>> = {};
 
   for (const ratio of ASPECT_RATIOS) {
     const rawView = payload.views?.[ratio] ?? {
@@ -344,16 +362,28 @@ export async function browserSaveProject(
     const cleaned = stripAssetIdsFromView(rawView);
     const bgId = rawView.background?.imageAssetId;
     const logoId = rawView.logo?.assetId;
-    const [bgMeta, logoMeta] = await Promise.all([
+    const charBgIds = collectViewCharBgAssetIds(rawView);
+    const [bgMeta, logoMeta, ...cbMetas] = await Promise.all([
       assetToSavedMeta(bgId),
       assetToSavedMeta(logoId),
+      ...charBgIds.map((cbId) => assetToSavedMeta(cbId)),
     ]);
+    const charBgImages: Record<string, SavedMediaMeta> = {};
+    charBgIds.forEach((cbId, idx) => {
+      const m = cbMetas[idx];
+      if (m) charBgImages[cbId] = m;
+    });
     cleaned.media = {
       backgroundImage: bgMeta,
       logoImage: logoMeta,
+      ...(Object.keys(charBgImages).length > 0 ? { charBgImages } : {}),
     };
     views[ratio] = cleaned;
-    viewMediaIds[ratio] = { bgId, logoId };
+    viewMediaIds[ratio] = {
+      bgId,
+      logoId,
+      ...(charBgIds.length > 0 ? { charBgIds } : {}),
+    };
   }
 
   const audioMeta = await assetToSavedMeta(payload.audioAssetId);
@@ -479,6 +509,7 @@ export async function exportBrowserProjectBundle(id: string): Promise<{
     const v = record.mediaIds.views?.[ratio];
     if (v?.bgId) uniqueAssetIds.add(v.bgId);
     if (v?.logoId) uniqueAssetIds.add(v.logoId);
+    for (const cbId of v?.charBgIds ?? []) uniqueAssetIds.add(cbId);
   }
 
   const embeddedAssets: EncodedBundleAsset[] = [];
@@ -537,24 +568,51 @@ export async function importBrowserProjectBundle(jsonText: string): Promise<Load
   }
 
   const remap = (oldId?: string) => (oldId ? idMap.get(oldId) : undefined);
+  const idMapRecord = Object.fromEntries(idMap.entries());
   const oldMedia = parsed.mediaIds ?? {};
-  const newViewMedia: Partial<Record<AspectRatio, { bgId?: string; logoId?: string }>> = {};
+  const newViewMedia: Partial<Record<AspectRatio, StoredBrowserViewMediaIds>> = {};
   for (const ratio of ASPECT_RATIOS) {
     const v = oldMedia.views?.[ratio];
     if (v) {
+      const mappedCb = (v.charBgIds ?? [])
+        .map((cid) => remap(cid))
+        .filter((cid): cid is string => Boolean(cid));
       newViewMedia[ratio] = {
         bgId: remap(v.bgId),
         logoId: remap(v.logoId),
+        ...(mappedCb.length > 0 ? { charBgIds: mappedCb } : {}),
       };
     }
   }
 
+  const remappedProject: ProjectData = {
+    ...parsed.project,
+    ...(parsed.project.views
+      ? {
+          views: Object.fromEntries(
+            ASPECT_RATIOS.map((r) => {
+              const rv = parsed.project!.views![r];
+              const remapped = remapViewCharBgAssetIds(
+                {
+                  style: normalizeLyricsStyleConfig(rv.style),
+                  titleCard: normalizeTitleCardConfig(rv.titleCard),
+                  endCard: normalizeEndCardConfig(rv.endCard),
+                },
+                idMapRecord
+              );
+              return [r, { ...rv, ...remapped }];
+            })
+          ) as Record<AspectRatio, SavedProjectView>,
+        }
+      : {}),
+  };
+
   const now = new Date().toISOString();
   const newId = makeId("proj");
-  const activeRatio = parsed.project.exportConfig?.aspectRatio ?? "16:9";
+  const activeRatio = remappedProject.exportConfig?.aspectRatio ?? "16:9";
   const record: StoredBrowserProjectRecord = {
     project: {
-      ...parsed.project,
+      ...remappedProject,
       id: newId,
       createdAt: now,
       updatedAt: now,
@@ -640,11 +698,21 @@ async function hydratePresetRecord(record: StoredBrowserPresetRecord): Promise<L
   const viewAssets = {} as Record<AspectRatio, LoadedPresetViewAssets>;
   for (const ratio of ASPECT_RATIOS) {
     const ids = record.viewMediaIds[ratio];
-    const [bgAsset, logoAsset] = await Promise.all([
+    const cbIds = ids?.charBgIds ?? [];
+    const [bgAsset, logoAsset, ...cbHydrated] = await Promise.all([
       hydrateBrowserMediaAsset(ids?.bgId),
       hydrateBrowserMediaAsset(ids?.logoId),
+      ...cbIds.map((cbId) => hydrateBrowserMediaAsset(cbId)),
     ]);
-    viewAssets[ratio] = { bgAsset, logoAsset };
+    const charBgAssets: Record<string, MediaAsset> = {};
+    cbHydrated.forEach((asset) => {
+      if (asset) charBgAssets[asset.id] = asset;
+    });
+    viewAssets[ratio] = {
+      bgAsset,
+      logoAsset,
+      ...(Object.keys(charBgAssets).length > 0 ? { charBgAssets } : {}),
+    };
   }
   return {
     preset: record.preset,
@@ -682,23 +750,35 @@ export async function browserSavePreset(
   const includeLogo = payload.includeLogoImage !== false;
 
   const views = {} as Record<AspectRatio, SavedPresetView>;
-  const viewMediaIds: Partial<Record<AspectRatio, { bgId?: string; logoId?: string }>> = {};
+  const viewMediaIds: Partial<Record<AspectRatio, StoredBrowserViewMediaIds>> = {};
 
   for (const ratio of ASPECT_RATIOS) {
     const rawView = payload.views[ratio];
     const cleaned = stripAssetIdsFromView(rawView);
     const bgId = includeBg ? rawView.background?.imageAssetId : undefined;
     const logoId = includeLogo ? rawView.logo?.assetId : undefined;
-    const [bgMeta, logoMeta] = await Promise.all([
+    const charBgIds = collectViewCharBgAssetIds(rawView);
+    const [bgMeta, logoMeta, ...cbMetas] = await Promise.all([
       assetToSavedMeta(bgId),
       assetToSavedMeta(logoId),
+      ...charBgIds.map((cbId) => assetToSavedMeta(cbId)),
     ]);
+    const charBgImages: Record<string, SavedMediaMeta> = {};
+    charBgIds.forEach((cbId, idx) => {
+      const m = cbMetas[idx];
+      if (m) charBgImages[cbId] = m;
+    });
     cleaned.media = {
       backgroundImage: bgMeta,
       logoImage: logoMeta,
+      ...(Object.keys(charBgImages).length > 0 ? { charBgImages } : {}),
     };
     views[ratio] = cleaned;
-    viewMediaIds[ratio] = { bgId, logoId };
+    viewMediaIds[ratio] = {
+      bgId,
+      logoId,
+      ...(charBgIds.length > 0 ? { charBgIds } : {}),
+    };
   }
 
   const preset: PresetData = {

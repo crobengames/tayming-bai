@@ -368,7 +368,7 @@ export function blitRgbaSprite(params: {
   }
 }
 
-function getAlignedAnchorX(
+export function getAlignedAnchorX(
   width: number,
   xPct: number,
   maxWidthPct: number,
@@ -381,7 +381,7 @@ function getAlignedAnchorX(
   return centerX;
 }
 
-function clampCropRect(
+export function clampCropRect(
   minX: number,
   minY: number,
   maxX: number,
@@ -401,6 +401,137 @@ function clampCropRect(
     width: w % 2 === 0 ? w : Math.min(videoW - x0, w + 1),
     height: h % 2 === 0 ? h : Math.min(videoH - y0, h + 1),
   };
+}
+
+/**
+ * Streams rendered RGBA frame buffers directly into FFmpeg qtrle ARGB movie encoding
+ * with automatic frame deduplication via caller-supplied signature keys.
+ */
+export async function encodeRgbaBufferMovie(params: {
+  jobDir: string;
+  fileName: string;
+  cropW: number;
+  cropH: number;
+  fps: number;
+  totalFrames: number;
+  renderFrame: (
+    frameIndex: number,
+    reuseBuf: Buffer
+  ) => { signature: string; isEmpty: boolean; buffer?: Buffer };
+}): Promise<void> {
+  const { jobDir, fileName, cropW, cropH, fps, totalFrames, renderFrame } = params;
+  const ffmpegBin = getFfmpegPath();
+
+  const args = [
+    "-y",
+    "-f",
+    "rawvideo",
+    "-pix_fmt",
+    "rgba",
+    "-s",
+    `${cropW}x${cropH}`,
+    "-r",
+    String(fps),
+    "-i",
+    "pipe:0",
+    "-c:v",
+    "qtrle",
+    "-pix_fmt",
+    "argb",
+    fileName,
+  ];
+
+  await new Promise<void>((resolve, reject) => {
+    const proc = spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "ignore", "pipe"] });
+    let stderrTail = "";
+    proc.stderr?.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk.toString()).slice(-1500);
+    });
+
+    let stdinClosed = false;
+    const stdin = proc.stdin;
+    if (!stdin) {
+      reject(new Error("Failed to open FFmpeg stdin for text overlay."));
+      return;
+    }
+    stdin.on("error", () => {
+      stdinClosed = true;
+    });
+    stdin.on("close", () => {
+      stdinClosed = true;
+    });
+
+    const waitForDrain = (): Promise<void> =>
+      new Promise((res) => {
+        if (stdinClosed || stdin.destroyed) {
+          res();
+          return;
+        }
+        const cleanup = () => {
+          stdin.off("drain", onDone);
+          stdin.off("close", onDone);
+          stdin.off("error", onDone);
+        };
+        const onDone = () => {
+          cleanup();
+          res();
+        };
+        stdin.once("drain", onDone);
+        stdin.once("close", onDone);
+        stdin.once("error", onDone);
+      });
+
+    proc.on("error", (err) => reject(err));
+    proc.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(stderrTail.trim() || `Text overlay encode failed (${code}).`));
+    });
+
+    void (async () => {
+      const frameBytes = cropW * cropH * 4;
+      const emptyFrame = Buffer.alloc(frameBytes);
+      let workBuf = Buffer.alloc(frameBytes);
+      let cachedSig = "";
+      let cachedBuf: Buffer = emptyFrame;
+
+      try {
+        for (let f = 0; f < totalFrames; f++) {
+          if (stdinClosed || stdin.destroyed) break;
+          const res = renderFrame(f, workBuf);
+          let outBuf: Buffer;
+          if (res.isEmpty) {
+            outBuf = emptyFrame;
+            cachedSig = "";
+            cachedBuf = emptyFrame;
+          } else if (res.signature && res.signature === cachedSig) {
+            outBuf = cachedBuf;
+          } else {
+            outBuf = res.buffer ?? workBuf;
+            cachedSig = res.signature;
+            cachedBuf = Buffer.from(outBuf);
+            workBuf = Buffer.alloc(frameBytes);
+          }
+
+          const ok = stdin.write(outBuf);
+          if (!ok) {
+            await waitForDrain();
+          } else if ((f & 15) === 15) {
+            await new Promise<void>((r) => setImmediate(r));
+          }
+        }
+      } catch {
+        // Close listener handles error reporting
+      } finally {
+        if (!stdin.destroyed && !stdin.writableEnded) {
+          try {
+            stdin.end();
+          } catch {
+            // Ignore
+          }
+        }
+      }
+    })();
+  });
 }
 
 interface DrawItem {

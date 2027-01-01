@@ -9,12 +9,16 @@ import type {
   SavedProjectView,
 } from "../../src/shared/types.js";
 import {
+  cloneCardSubtextStyle,
+  cloneCharBackgroundConfig,
+  collectViewCharBgAssetIds,
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeLyricsStyleConfig,
   normalizeParticlesConfig,
   normalizeTitleCardConfig,
   normalizeVisualizerConfig,
+  remapViewCharBgAssetIds,
 } from "../../src/shared/types.js";
 import {
   normalizeBackgroundConfig,
@@ -27,10 +31,49 @@ import {
 } from "./fsAtomic.js";
 import {
   flushManifest,
+  getAsset,
   registerExistingFile,
   toPublicAsset,
   type StoredAsset,
 } from "./mediaStore.js";
+
+/**
+ * Persists all custom character-background cutout images referenced by an aspect view into `mediaDir`.
+ */
+export async function persistCharBgAssetsAsync(
+  mediaDir: string,
+  suffix: string,
+  view: {
+    style?: SavedProjectView["style"];
+    titleCard?: SavedProjectView["titleCard"];
+    endCard?: SavedProjectView["endCard"];
+  },
+  previousMap?: Record<string, SavedMediaMeta>
+): Promise<Record<string, SavedMediaMeta> | undefined> {
+  const ids = collectViewCharBgAssetIds(view);
+  if (ids.length === 0) return undefined;
+
+  const out: Record<string, SavedMediaMeta> = {};
+  await Promise.all(
+    ids.map(async (assetId, idx) => {
+      const safeId = assetId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || `cb${idx}`;
+      const stored = getAsset(assetId);
+      const prevMeta = previousMap?.[assetId];
+      const saved = await persistMediaSlotAsync(
+        mediaDir,
+        `charbg_${suffix}_${safeId}`,
+        stored,
+        prevMeta,
+        Boolean(stored || prevMeta)
+      );
+      if (saved) {
+        out[assetId] = saved;
+      }
+    })
+  );
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export async function persistMediaSlotAsync(
   mediaDir: string,
@@ -72,14 +115,24 @@ export async function persistMediaSlotAsync(
 export function cloneSavedView(view: SavedProjectView, customized: boolean): SavedProjectView {
   const normalizedTitleCard = normalizeTitleCardConfig(view.titleCard);
   const normalizedEndCard = normalizeEndCardConfig(view.endCard);
+  const normalizedStyle = normalizeLyricsStyleConfig(view.style);
+  const clonedCharBgImages = view.media?.charBgImages
+    ? Object.fromEntries(
+        Object.entries(view.media.charBgImages).map(([k, m]) => [k, { ...m }])
+      )
+    : undefined;
   return {
     customized,
     background: { ...view.background },
     particles: normalizeParticlesConfig(view.particles),
     logo: { ...view.logo },
     style: {
-      ...view.style,
-      textGradientColors: [...view.style.textGradientColors],
+      ...normalizedStyle,
+      textGradientColors: [...normalizedStyle.textGradientColors],
+      karaokeHighlightGradientColors: [...normalizedStyle.karaokeHighlightGradientColors],
+      charBackground: normalizedStyle.charBackground
+        ? cloneCharBackgroundConfig(normalizedStyle.charBackground)
+        : undefined,
     },
     visualizer: {
       ...view.visualizer,
@@ -88,10 +141,18 @@ export function cloneSavedView(view: SavedProjectView, customized: boolean): Sav
     titleCard: {
       ...normalizedTitleCard,
       titleGradientColors: [...normalizedTitleCard.titleGradientColors],
+      charBackground: normalizedTitleCard.charBackground
+        ? cloneCharBackgroundConfig(normalizedTitleCard.charBackground)
+        : undefined,
+      subtextStyles: (normalizedTitleCard.subtextStyles ?? []).map(cloneCardSubtextStyle),
     },
     endCard: {
       ...normalizedEndCard,
       titleGradientColors: [...normalizedEndCard.titleGradientColors],
+      charBackground: normalizedEndCard.charBackground
+        ? cloneCharBackgroundConfig(normalizedEndCard.charBackground)
+        : undefined,
+      subtextStyles: (normalizedEndCard.subtextStyles ?? []).map(cloneCardSubtextStyle),
     },
     layerOrder: normalizeLayerOrder(view.layerOrder),
     media: view.media
@@ -100,6 +161,7 @@ export function cloneSavedView(view: SavedProjectView, customized: boolean): Sav
             ? { backgroundImage: { ...view.media.backgroundImage } }
             : {}),
           ...(view.media.logoImage ? { logoImage: { ...view.media.logoImage } } : {}),
+          ...(clonedCharBgImages ? { charBgImages: clonedCharBgImages } : {}),
         }
       : undefined,
   };
@@ -113,6 +175,10 @@ export function normalizeSavedView(
   const { assetId: _logoId, ...normalizedLogo } = normalizeLogoConfig(rawView?.logo);
   const bgMeta = rawView?.media?.backgroundImage ?? fallbackMedia?.backgroundImage;
   const logoMeta = rawView?.media?.logoImage ?? fallbackMedia?.logoImage;
+  const charBgImages =
+    rawView?.media?.charBgImages && Object.keys(rawView.media.charBgImages).length > 0
+      ? rawView.media.charBgImages
+      : undefined;
 
   return {
     customized: Boolean(rawView?.customized),
@@ -125,10 +191,11 @@ export function normalizeSavedView(
     endCard: normalizeEndCardConfig(rawView?.endCard),
     layerOrder: normalizeLayerOrder(rawView?.layerOrder),
     media:
-      bgMeta || logoMeta
+      bgMeta || logoMeta || charBgImages
         ? {
             ...(bgMeta ? { backgroundImage: bgMeta } : {}),
             ...(logoMeta ? { logoImage: logoMeta } : {}),
+            ...(charBgImages ? { charBgImages } : {}),
           }
         : undefined,
   };
@@ -165,6 +232,11 @@ export function collectViewsMediaFiles(
     const v = views[ratio];
     if (v?.media?.backgroundImage?.fileName) files.add(v.media.backgroundImage.fileName);
     if (v?.media?.logoImage?.fileName) files.add(v.media.logoImage.fileName);
+    if (v?.media?.charBgImages) {
+      for (const meta of Object.values(v.media.charBgImages)) {
+        if (meta?.fileName) files.add(meta.fileName);
+      }
+    }
   }
   return files;
 }
@@ -205,7 +277,7 @@ export async function mountViewsMedia(
 
   const mountMeta = (
     meta: SavedMediaMeta | undefined,
-    kind: "image" | "logo"
+    kind: "image" | "logo" | "char-bg"
   ): Promise<MediaAsset | null> => {
     if (!meta) return Promise.resolve(null);
     const cacheKey = `${kind}:${meta.fileName}`;
@@ -246,11 +318,42 @@ export async function mountViewsMedia(
           ? fallbackActive.logoImage
           : undefined);
 
-      const [bgAsset, logoAsset] = await Promise.all([
+      const charBgEntries = Object.entries(v?.media?.charBgImages ?? {});
+      const [bgAsset, logoAsset, ...mountedCharBgs] = await Promise.all([
         mountMeta(bgMeta, "image"),
         mountMeta(logoMeta, "logo"),
+        ...charBgEntries.map(([, meta]) => mountMeta(meta, "char-bg")),
       ]);
-      viewAssets[ratio] = { bgAsset, logoAsset };
+
+      const charBgAssets: Record<string, MediaAsset> = {};
+      const idRemap: Record<string, string> = {};
+      charBgEntries.forEach(([savedId], idx) => {
+        const mounted = mountedCharBgs[idx];
+        if (mounted) {
+          charBgAssets[mounted.id] = mounted;
+          idRemap[savedId] = mounted.id;
+        }
+      });
+
+      if (Object.keys(idRemap).length > 0 && v) {
+        const remapped = remapViewCharBgAssetIds(
+          {
+            style: v.style,
+            titleCard: normalizeTitleCardConfig(v.titleCard),
+            endCard: normalizeEndCardConfig(v.endCard),
+          },
+          idRemap
+        );
+        v.style = remapped.style;
+        v.titleCard = remapped.titleCard;
+        v.endCard = remapped.endCard;
+      }
+
+      viewAssets[ratio] = {
+        bgAsset,
+        logoAsset,
+        ...(Object.keys(charBgAssets).length > 0 ? { charBgAssets } : {}),
+      };
     })
   );
 

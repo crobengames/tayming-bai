@@ -307,6 +307,7 @@ export function useExportManager(params: UseExportManagerParams) {
               cues: p.cues,
               exportDir: targetExportDir || stateRef.current.exportDir || undefined,
               destinationPath,
+              charBgAssets: view.charBgAssets,
             });
 
             activeBatchJobIdRef.current = jobId;

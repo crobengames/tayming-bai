@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   getCurrentYearString,
   MAX_GRADIENT_COLORS,
+  needsTextAudioEnergy,
   normalizeEndCardConfig,
   normalizeLayerOrder,
   normalizeParticlesConfig,
@@ -77,6 +78,11 @@ import {
   renderTitleCardColorOverlayMovie,
   type RenderedColorOverlayMovie,
 } from "./colorTextOverlayService.js";
+import {
+  renderAdvancedEndCardOverlayMovie,
+  renderAdvancedLyricsOverlayMovie,
+  renderAdvancedTitleCardOverlayMovie,
+} from "./advancedTextOverlayService.js";
 import { MONOCHROME_EMOJI_FONT_FILE } from "../../src/shared/emoji.js";
 import { resolveCueFontFamily } from "../../src/shared/fonts.js";
 import {
@@ -1225,12 +1231,16 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
 
   const fps = params.exportConfig.fps || 30;
   const lyricsEnabled = params.style.enabled !== false;
+  const useAdvancedLyricsOverlay =
+    lyricsEnabled && Boolean(params.colorEmojiSprites?.advancedLyrics);
   const useColorLyricsOverlay =
+    !useAdvancedLyricsOverlay &&
     lyricsEnabled &&
     params.style.monochromeEmoji === false &&
     Boolean(params.colorEmojiSprites?.lyrics);
   const useLyricsGradient =
     lyricsEnabled &&
+    !useAdvancedLyricsOverlay &&
     !useColorLyricsOverlay &&
     (params.style.karaokeEnabled
       ? params.style.karaokeHighlightColorMode === "gradient" &&
@@ -1239,7 +1249,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         (params.style.textGradientColors?.length ?? 0) >= 2);
 
   const assFileName =
-    lyricsEnabled && !useColorLyricsOverlay
+    lyricsEnabled && !useColorLyricsOverlay && !useAdvancedLyricsOverlay
       ? useLyricsGradient
         ? "subtitles_base.ass"
         : "subtitles.ass"
@@ -1271,7 +1281,48 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   let titleCardColorOverlay: RenderedColorOverlayMovie | undefined;
   let endCardColorOverlay: RenderedColorOverlayMovie | undefined;
 
-  if (useColorLyricsOverlay && params.colorEmojiSprites?.lyrics) {
+  const normalizedParticles = normalizeParticlesConfig(params.particles);
+  const hasParticles = normalizedParticles.enabled;
+  const hasVisualizer = Boolean(params.visualizer?.enabled);
+  const needsBeatAudio = needsTextAudioEnergy({
+    style: params.style,
+    titleCard: params.titleCard,
+    endCard: params.endCard,
+  });
+  const needsVizTrack =
+    hasVisualizer ||
+    (hasParticles && normalizedParticles.audioReactivity > 0.001) ||
+    needsBeatAudio;
+  const vizTrackPromise = needsVizTrack
+    ? getOrExtractVisualizerTrack(params.audio.id, params.audio.filePath)
+    : Promise.resolve(null);
+
+  if (useAdvancedLyricsOverlay && params.colorEmojiSprites?.advancedLyrics) {
+    const bundle = params.colorEmojiSprites.advancedLyrics;
+    pendingWrites.push(
+      (needsBeatAudio ? vizTrackPromise : Promise.resolve(null)).then((resolvedTrack) =>
+        renderAdvancedLyricsOverlayMovie({
+          jobDir,
+          fileName: "lyrics_advanced.mov",
+          cues: params.cues,
+          style: params.style,
+          bundle,
+          width,
+          height,
+          fps,
+          offsetMs: params.exportConfig.offsetMs,
+          clipDurationSec: progressDurationSec,
+          maxDurationSec: fullDurationSec,
+          ...(trimRange.isTrimmed
+            ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+            : {}),
+          visualizerTrack: resolvedTrack,
+        }).then((movie) => {
+          if (movie) lyricsColorOverlay = movie;
+        })
+      )
+    );
+  } else if (useColorLyricsOverlay && params.colorEmojiSprites?.lyrics) {
     const sprites = params.colorEmojiSprites.lyrics;
     pendingWrites.push(
       renderLyricsColorOverlayMovie({
@@ -1389,11 +1440,40 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   if (params.titleCard?.enabled) {
     const normalizedTitleCard = normalizeTitleCardConfig(params.titleCard);
     const normalizedTitleText = normalizeTitleCardText(params.titleCardText);
+    const useAdvancedTitleOverlay = Boolean(params.colorEmojiSprites?.advancedTitleCard);
     const useColorTitleOverlay =
+      !useAdvancedTitleOverlay &&
       normalizedTitleCard.monochromeEmoji === false &&
       Boolean(params.colorEmojiSprites?.titleCard);
 
-    if (useColorTitleOverlay && params.colorEmojiSprites?.titleCard) {
+    if (useAdvancedTitleOverlay && params.colorEmojiSprites?.advancedTitleCard) {
+      const bundle = params.colorEmojiSprites.advancedTitleCard;
+      pendingWrites.push(
+        (needsBeatAudio ? vizTrackPromise : Promise.resolve(null)).then((resolvedTrack) =>
+          renderAdvancedTitleCardOverlayMovie({
+            jobDir,
+            fileName: "title_card_advanced.mov",
+            config: normalizedTitleCard,
+            text: normalizedTitleText,
+            cues: params.cues,
+            lyricsEnabled,
+            bundle,
+            width,
+            height,
+            fps,
+            offsetMs: params.exportConfig.offsetMs,
+            clipDurationSec: progressDurationSec,
+            maxDurationSec: fullDurationSec,
+            ...(trimRange.isTrimmed
+              ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+              : {}),
+            visualizerTrack: resolvedTrack,
+          }).then((movie) => {
+            if (movie) titleCardColorOverlay = movie;
+          })
+        )
+      );
+    } else if (useColorTitleOverlay && params.colorEmojiSprites?.titleCard) {
       const sprites = params.colorEmojiSprites.titleCard;
       pendingWrites.push(
         renderTitleCardColorOverlayMovie({
@@ -1493,11 +1573,40 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   if (params.endCard?.enabled) {
     const normalizedEndCard = normalizeEndCardConfig(params.endCard);
     const normalizedEndText = normalizeTitleCardText(params.endCardText);
+    const useAdvancedEndOverlay = Boolean(params.colorEmojiSprites?.advancedEndCard);
     const useColorEndOverlay =
+      !useAdvancedEndOverlay &&
       normalizedEndCard.monochromeEmoji === false &&
       Boolean(params.colorEmojiSprites?.endCard);
 
-    if (useColorEndOverlay && params.colorEmojiSprites?.endCard) {
+    if (useAdvancedEndOverlay && params.colorEmojiSprites?.advancedEndCard) {
+      const bundle = params.colorEmojiSprites.advancedEndCard;
+      pendingWrites.push(
+        (needsBeatAudio ? vizTrackPromise : Promise.resolve(null)).then((resolvedTrack) =>
+          renderAdvancedEndCardOverlayMovie({
+            jobDir,
+            fileName: "end_card_advanced.mov",
+            config: normalizedEndCard,
+            text: normalizedEndText,
+            cues: params.cues,
+            lyricsEnabled,
+            bundle,
+            width,
+            height,
+            fps,
+            offsetMs: params.exportConfig.offsetMs,
+            clipDurationSec: progressDurationSec,
+            maxDurationSec: fullDurationSec,
+            ...(trimRange.isTrimmed
+              ? { trimStartSec: trimRange.startSec, trimEndSec: trimRange.endSec }
+              : {}),
+            visualizerTrack: resolvedTrack,
+          }).then((movie) => {
+            if (movie) endCardColorOverlay = movie;
+          })
+        )
+      );
+    } else if (useColorEndOverlay && params.colorEmojiSprites?.endCard) {
       const sprites = params.colorEmojiSprites.endCard;
       pendingWrites.push(
         renderEndCardColorOverlayMovie({
@@ -1639,8 +1748,6 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     pendingWrites.push(writeFile(path.join(jobDir, vignetteMaskFileName), vigBuf));
   }
 
-  const normalizedParticles = normalizeParticlesConfig(params.particles);
-  const hasParticles = normalizedParticles.enabled;
   const hasBgImageVisible =
     normalizedBg.mode === "image" && normalizedBg.imageVisible && Boolean(params.backgroundImage);
   const needsHeatWarp =
@@ -1648,12 +1755,6 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     normalizedParticles.effect === "super-heat" &&
     normalizedParticles.bgHeatWarp &&
     hasBgImageVisible;
-  const hasVisualizer = Boolean(params.visualizer?.enabled);
-  const needsVizTrack =
-    hasVisualizer || (hasParticles && normalizedParticles.audioReactivity > 0.001);
-  const vizTrackPromise = needsVizTrack
-    ? getOrExtractVisualizerTrack(params.audio.id, params.audio.filePath)
-    : Promise.resolve(null);
 
   let vizTrack: VisualizerTrackData | null = null;
   try {
