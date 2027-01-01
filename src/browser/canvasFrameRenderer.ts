@@ -71,6 +71,7 @@ import {
 import { sampleParticleAudioEnergy } from "../shared/particleEngine";
 import { getParticleExportRenderSize } from "../shared/particleRenderer";
 import {
+  computeVisualizerCardVisibilityAlpha,
   createVisualizerFrame,
   fillSilentVisualizerFrame,
   sampleVisualizerFrameAtTime,
@@ -420,6 +421,18 @@ export function createCanvasFrameRenderer(params: {
 
   const drawVisualizerLayer = (clipTimeSec: number) => {
     if (!normalizedViz.enabled || !visualizerTrack || !vizCtx) return;
+    const cardVisAlpha = computeVisualizerCardVisibilityAlpha({
+      timeSec: clipTimeSec,
+      hideDuringTitleCard: normalizedViz.hideDuringTitleCard,
+      hideDuringEndCard: normalizedViz.hideDuringEndCard,
+      titleCardEnabled: normalizedTitleCard.enabled,
+      titleCardBehavior: normalizedTitleCard.behavior,
+      titleCardTiming: titleTiming,
+      endCardEnabled: normalizedEndCard.enabled,
+      endCardTiming: endTiming,
+    });
+    if (cardVisAlpha <= 0.002) return;
+
     const audioRelSec = clipTimeSec - introDeadAirSec;
     if (audioRelSec < -0.001 || audioRelSec > effectiveAudioDur + 0.001) {
       fillSilentVisualizerFrame(vizFrame);
@@ -445,7 +458,7 @@ export function createCanvasFrameRenderer(params: {
     const cx = normalizedViz.x * width;
     const cy = normalizedViz.y * height;
     ctx.save();
-    ctx.globalAlpha = clamp(normalizedViz.opacity, 0, 1);
+    ctx.globalAlpha = clamp(normalizedViz.opacity * cardVisAlpha, 0, 1);
     ctx.drawImage(vizCanvas, cx - vizWidth / 2, cy - vizHeight / 2);
     ctx.restore();
   };

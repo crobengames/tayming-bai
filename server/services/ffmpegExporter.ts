@@ -47,9 +47,11 @@ import {
   type ResolvedExportFadeConfig,
 } from "../../src/shared/exportTiming.js";
 import {
+  computeVisualizerCardVisibilityAlpha,
   createVisualizerFrame,
   fillSilentVisualizerFrame,
   sampleVisualizerFrameAtTime,
+  type VisualizerCardVisibilityTiming,
   type VisualizerTrackData,
 } from "../../src/shared/visualizerEngine.js";
 import {
@@ -63,7 +65,13 @@ import {
   wrapLyricText,
 } from "../../src/shared/lyricLayout.js";
 import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
-import { computeTitleCardLayout, resolveExportDeadAir } from "../../src/shared/titleCard.js";
+import {
+  computeTitleCardLayout,
+  resolveEndCardTiming,
+  resolveExportDeadAir,
+  resolveTitleCardTiming,
+  shiftCuesByDelay,
+} from "../../src/shared/titleCard.js";
 import {
   generateAssSubtitle,
   generateEndCardAss,
@@ -1176,6 +1184,10 @@ function streamVisualizerMaskFrames(params: {
   introDeadAirSec?: number;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;
+  titleCard?: TitleCardConfig;
+  titleCardTiming?: VisualizerCardVisibilityTiming | null;
+  endCard?: EndCardConfig;
+  endCardTiming?: VisualizerCardVisibilityTiming | null;
 }): void {
   const {
     proc,
@@ -1190,6 +1202,10 @@ function streamVisualizerMaskFrames(params: {
     introDeadAirSec = 0,
     trimRange,
     fadeConfig,
+    titleCard,
+    titleCardTiming,
+    endCard,
+    endCardTiming,
   } = params;
   const stdin = proc.stdin;
   if (!stdin) return;
@@ -1199,6 +1215,7 @@ function streamVisualizerMaskFrames(params: {
   const totalFrames = Math.max(1, Math.ceil(safeDuration * fps) + 1);
   const normalizedViz = normalizeVisualizerConfig(visualizer);
   const frameScratch = createVisualizerFrame();
+  const emptyMaskBuf = Buffer.alloc(frameBytes);
 
   let closed = false;
   const markClosed = () => {
@@ -1231,30 +1248,53 @@ function streamVisualizerMaskFrames(params: {
     try {
       for (let f = 0; f < totalFrames; f++) {
         if (closed || job.status !== "running" || stdin.destroyed) break;
-        const audioRelSec = f / fps - introDeadAirSec;
-        const inAudioWindow =
-          audioRelSec >= -0.001 &&
-          (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
-        if (!inAudioWindow) {
-          fillSilentVisualizerFrame(frameScratch);
+        const clipTimeSec = f / fps;
+        const cardVisAlpha = computeVisualizerCardVisibilityAlpha({
+          timeSec: clipTimeSec,
+          hideDuringTitleCard: normalizedViz.hideDuringTitleCard,
+          hideDuringEndCard: normalizedViz.hideDuringEndCard,
+          titleCardEnabled: titleCard?.enabled,
+          titleCardBehavior: titleCard?.behavior,
+          titleCardTiming,
+          endCardEnabled: endCard?.enabled,
+          endCardTiming,
+        });
+
+        let buf: Buffer;
+        if (cardVisAlpha <= 0.002) {
+          buf = emptyMaskBuf;
         } else {
-          const sourceTimeSec = trimRange.startSec + audioRelSec;
-          const { audioGain } = computeFadeGainAtTime({
-            timeSec: sourceTimeSec,
-            trimRange,
-            fade: fadeConfig,
-          });
-          sampleVisualizerFrameAtTime(track, sourceTimeSec, frameScratch, audioGain);
+          const audioRelSec = clipTimeSec - introDeadAirSec;
+          const inAudioWindow =
+            audioRelSec >= -0.001 &&
+            (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
+          if (!inAudioWindow) {
+            fillSilentVisualizerFrame(frameScratch);
+          } else {
+            const sourceTimeSec = trimRange.startSec + audioRelSec;
+            const { audioGain } = computeFadeGainAtTime({
+              timeSec: sourceTimeSec,
+              trimRange,
+              fade: fadeConfig,
+            });
+            sampleVisualizerFrameAtTime(track, sourceTimeSec, frameScratch, audioGain);
+          }
+          buf = Buffer.allocUnsafe(frameBytes);
+          renderVisualizerMask(
+            buf,
+            vw,
+            vh,
+            normalizedViz.style,
+            frameScratch,
+            normalizedViz.detailMode
+          );
+          if (cardVisAlpha < 0.998) {
+            for (let p = 0; p < frameBytes; p++) {
+              const v = buf[p];
+              if (v > 0) buf[p] = Math.round(v * cardVisAlpha);
+            }
+          }
         }
-        const buf = Buffer.allocUnsafe(frameBytes);
-        renderVisualizerMask(
-          buf,
-          vw,
-          vh,
-          normalizedViz.style,
-          frameScratch,
-          normalizedViz.detailMode
-        );
 
         const ok = stdin.write(buf);
         if (!ok) {
@@ -1961,6 +2001,33 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     job.process = proc;
 
     if (hasVisualizer && vizTrack && params.visualizer) {
+      const normalizedVizForHide = normalizeVisualizerConfig(params.visualizer);
+      const outputShiftedCues =
+        introDeadAirSec > 0 ? shiftCuesByDelay(clippedForDeadAir, introDeadAirSec) : clippedForDeadAir;
+      const vizTitleTiming =
+        normalizedVizForHide.hideDuringTitleCard && params.titleCard?.enabled
+          ? resolveTitleCardTiming({
+              config: normalizeTitleCardConfig(params.titleCard),
+              text: normalizeTitleCardText(params.titleCardText),
+              shiftedCues: outputShiftedCues,
+              clipStartSec: 0,
+              clipDurationSec: safeDuration,
+              lyricsEnabled,
+              lyricsStyleY: params.style.y,
+            })
+          : null;
+      const vizEndTiming =
+        normalizedVizForHide.hideDuringEndCard && params.endCard?.enabled
+          ? resolveEndCardTiming({
+              config: normalizeEndCardConfig(params.endCard),
+              text: normalizeTitleCardText(params.endCardText),
+              shiftedCues: outputShiftedCues,
+              clipStartSec: 0,
+              clipDurationSec: safeDuration,
+              lyricsEnabled,
+            })
+          : null;
+
       streamVisualizerMaskFrames({
         proc,
         job,
@@ -1974,6 +2041,10 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         introDeadAirSec,
         trimRange,
         fadeConfig,
+        titleCard: params.titleCard,
+        titleCardTiming: vizTitleTiming,
+        endCard: params.endCard,
+        endCardTiming: vizEndTiming,
       });
     } else if (streamParticlesDirect) {
       streamParticlesRgbaFrames({

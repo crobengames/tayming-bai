@@ -246,6 +246,7 @@ function buildAdvancedBlockPlan(params: {
   boxOpacity: number;
   letterSpacingPx: number;
   lineHeightMult: number;
+  anchorOffsetX?: number;
   centerOffsetY: number;
   scaleFactor: number;
   transitionEffect: CardTransitionEffect | LyricsTransitionEffect;
@@ -285,6 +286,7 @@ function buildAdvancedBlockPlan(params: {
     boxOpacity,
     letterSpacingPx,
     lineHeightMult,
+    anchorOffsetX,
     centerOffsetY,
     scaleFactor,
     transitionEffect,
@@ -490,6 +492,7 @@ function buildAdvancedBlockPlan(params: {
     lineHeight: measured.lineHeight,
     maxLineWidth: measured.maxLineWidth,
     totalHeight: measured.totalHeight,
+    ...(typeof anchorOffsetX === "number" && Math.abs(anchorOffsetX) > 0.01 ? { anchorOffsetX } : {}),
     centerOffsetY,
     scaleFactor,
     opacity,
@@ -687,6 +690,15 @@ function buildAdvancedCardSpriteBundle(params: {
   const layout = computeTitleCardLayout({ text, config, width, height });
   if (layout.blocks.length === 0) return undefined;
 
+  const cardCenterX = config.x * width;
+  const cardBoxW = config.maxWidthPct * width;
+  const cardDefaultAnchorX =
+    config.align === "left"
+      ? cardCenterX - cardBoxW / 2
+      : config.align === "right"
+        ? cardCenterX + cardBoxW / 2
+        : cardCenterX;
+
   const glyphSprites: Record<string, RenderedTextSprite> = {};
   const cutoutSprites: Record<string, RenderedTextSprite> = {};
   const blocks: AdvancedTextBlockPlan[] = [];
@@ -699,7 +711,7 @@ function buildAdvancedCardSpriteBundle(params: {
       blockId: blk.id,
       role: blk.role,
       lines: blk.lines,
-      align: config.align,
+      align: blk.align,
       fontFamily: blk.fontFamily,
       monochromeEmoji: config.monochromeEmoji !== false,
       fontSizePx: blk.fontSizePx,
@@ -717,6 +729,7 @@ function buildAdvancedCardSpriteBundle(params: {
       boxOpacity: config.boxOpacity,
       letterSpacingPx: blk.letterSpacingPx,
       lineHeightMult: blk.lineHeightMult,
+      anchorOffsetX: blk.anchorXPx - cardDefaultAnchorX,
       centerOffsetY: blk.centerOffsetPx,
       scaleFactor: layout.scaleFactor,
       transitionEffect: blk.transitionEffect,

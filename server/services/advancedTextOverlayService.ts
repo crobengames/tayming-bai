@@ -940,12 +940,13 @@ async function renderAdvancedCardMovieInternal(params: {
         2 +
         plan.fontSizePx
     );
+    const blkAnchorX = anchorX + (plan.anchorOffsetX ?? 0);
     const boxLeft =
       plan.align === "left"
-        ? anchorX
+        ? blkAnchorX
         : plan.align === "right"
-          ? anchorX - plan.maxLineWidth
-          : anchorX - plan.maxLineWidth / 2;
+          ? blkAnchorX - plan.maxLineWidth
+          : blkAnchorX - plan.maxLineWidth / 2;
     const cy = baseY + plan.centerOffsetY;
     minX = Math.min(minX, boxLeft - pad);
     maxX = Math.max(maxX, boxLeft + plan.maxLineWidth + pad);
@@ -1017,7 +1018,7 @@ async function renderAdvancedCardMovieInternal(params: {
           plan: resolvedPlan,
           glyphs,
           cutouts,
-          anchorX: anchorX - crop.x,
+          anchorX: anchorX + (plan.anchorOffsetX ?? 0) - crop.x,
           centerY: baseY + plan.centerOffsetY - crop.y,
           startSec: timing.startSec,
           endSec: timing.endSec,
