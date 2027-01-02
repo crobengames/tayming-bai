@@ -5,6 +5,7 @@ import {
   stripMp4Extension,
   VISUALIZER_MAX_HEIGHT_PCT,
   VISUALIZER_MIN_HEIGHT_PCT,
+  type BackgroundClipTransition,
   type BackgroundConfig,
   type CardVisualStyleConfig,
   type ExportConfig,
@@ -33,6 +34,8 @@ import { ACTIVE_LINE_HEIGHT_MULT } from "../../src/shared/lyricLayout.js";
 import { computeTitleCardLayout } from "../../src/shared/titleCard.js";
 import { getRadialRingBounds } from "../../src/shared/visualizerRenderer.js";
 import { buildBackgroundFilterGraph } from "./backgroundFilters.js";
+import type { FilterComplexScriptFlag } from "./binaries.js";
+import type { PreparedBgClipFrame } from "./exportOverlayPrep.js";
 import type { RenderedColorOverlayMovie } from "./colorTextOverlayService.js";
 import type {
   RenderedHeatWarpMaps,
@@ -507,6 +510,153 @@ function appendVideoFadeStage(params: {
   return "[vfaded]";
 }
 
+interface TimelineBgSegment {
+  kind: "image" | "color";
+  inputIdx: number;
+  startSec: number;
+  endSec: number;
+  transitionOut: BackgroundClipTransition;
+  transitionOutMs: number;
+}
+
+/**
+ * Stitches pre-baked WxH background PNG frames into one continuous `[bgseq]` video stream
+ * at exact `fps` and `safeDuration`, supporting hard cuts (`concat`) and contiguous
+ * crossfades (`xfade`) with matched `1/fps` timebases.
+ */
+function appendMultiBgSequenceGraph(params: {
+  filters: string[];
+  inputs: InputRegistry;
+  preparedBgClips: readonly PreparedBgClipFrame[];
+  fallbackColor: string;
+  width: number;
+  height: number;
+  fps: number;
+  safeDuration: number;
+}): string {
+  const { filters, inputs, preparedBgClips, fallbackColor, width, height, fps, safeDuration } =
+    params;
+  const fallbackHex = toFfmpegHexColor(fallbackColor || "#000000");
+
+  // 1. Register inputs & normalize timeline segments covering [0, safeDuration]
+  const segments: TimelineBgSegment[] = [];
+  const sorted = [...preparedBgClips].sort((a, b) => a.startSec - b.startSec);
+
+  for (let i = 0; i < sorted.length; i++) {
+    const clip = sorted[i];
+    const startSec = Math.max(0, Math.min(safeDuration, clip.startSec));
+    const isLast = i === sorted.length - 1;
+    const rawEnd = Math.max(startSec, Math.min(safeDuration, clip.endSec));
+    const endSec = isLast && rawEnd < safeDuration - 0.02 ? safeDuration : rawEnd;
+    if (endSec - startSec < 1 / fps) continue;
+
+    const prevEnd = segments.length > 0 ? segments[segments.length - 1].endSec : 0;
+    if (startSec - prevEnd > 0.06) {
+      segments.push({
+        kind: "color",
+        inputIdx: -1,
+        startSec: prevEnd,
+        endSec: startSec,
+        transitionOut: "cut",
+        transitionOutMs: 0,
+      });
+    }
+
+    const inputIdx = inputs.add(clip.fileName);
+    segments.push({
+      kind: "image",
+      inputIdx,
+      startSec: segments.length > 0 ? Math.max(segments[segments.length - 1].endSec, startSec) : startSec,
+      endSec,
+      transitionOut: clip.transitionOut,
+      transitionOutMs: clip.transitionOutMs,
+    });
+  }
+
+  if (segments.length === 0) {
+    filters.push(
+      `color=c=${fallbackHex}:s=${width}x${height}:r=${fps}:d=${safeDuration.toFixed(3)},format=yuv420p,setsar=1[bgseq]`
+    );
+    return "bgseq";
+  }
+
+  // 2. Compute exact frame-quantized incoming crossfade durations for each segment
+  const inFadeFrames: number[] = new Array(segments.length).fill(0);
+  for (let i = 0; i < segments.length - 1; i++) {
+    const cur = segments[i];
+    const nxt = segments[i + 1];
+    if (
+      cur.transitionOut === "crossfade" &&
+      cur.transitionOutMs > 0 &&
+      Math.abs(nxt.startSec - cur.endSec) <= 0.06
+    ) {
+      const curDur = cur.endSec - cur.startSec;
+      const nxtDur = nxt.endSec - nxt.startSec;
+      const fadeSec = Math.min(cur.transitionOutMs / 1000, curDur * 0.5, nxtDur * 0.5);
+      if (fadeSec >= 0.03) {
+        inFadeFrames[i + 1] = Math.max(1, Math.round(fadeSec * fps));
+      }
+    }
+  }
+
+  // 3. Emit per-segment constant-fps video streams with matched `settb=1/fps`
+  const segFrameCounts: number[] = [];
+  for (let k = 0; k < segments.length; k++) {
+    const seg = segments[k];
+    const baseFrames = Math.max(2, Math.round((seg.endSec - seg.startSec) * fps));
+    const totalFrames = baseFrames + inFadeFrames[k];
+    segFrameCounts.push(totalFrames);
+    const durSec = (totalFrames / fps).toFixed(4);
+
+    if (seg.kind === "image" && seg.inputIdx >= 0) {
+      filters.push(
+        `[${seg.inputIdx}:v]format=yuv420p,setsar=1,loop=loop=-1:size=1:start=0,fps=${fps},settb=1/${fps},trim=duration=${durSec},setpts=PTS-STARTPTS[bgseg${k}]`
+      );
+    } else {
+      filters.push(
+        `color=c=${fallbackHex}:s=${width}x${height}:r=${fps}:d=${durSec},format=yuv420p,setsar=1,settb=1/${fps},setpts=PTS-STARTPTS[bgseg${k}]`
+      );
+    }
+  }
+
+  if (segments.length === 1) {
+    filters.push(
+      `[bgseg0]fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS,format=yuv420p[bgseq]`
+    );
+    return "bgseq";
+  }
+
+  // 4. Chain hard cuts (concat) and crossfades (xfade) sequentially
+  let accLabel = "bgseg0";
+  let accFrames = segFrameCounts[0];
+
+  for (let k = 1; k < segments.length; k++) {
+    const isLast = k === segments.length - 1;
+    const outLabel = isLast ? "bgseq_raw" : `bgst${k}`;
+    const fadeFr = Math.min(inFadeFrames[k], accFrames - 1, segFrameCounts[k] - 1);
+
+    if (fadeFr > 0) {
+      const fadeDur = fadeFr / fps;
+      const offsetSec = Math.max(0, (accFrames - fadeFr) / fps);
+      filters.push(
+        `[${accLabel}][bgseg${k}]xfade=transition=fade:duration=${fadeDur.toFixed(4)}:offset=${offsetSec.toFixed(4)},settb=1/${fps}[${outLabel}]`
+      );
+      accFrames = accFrames + segFrameCounts[k] - fadeFr;
+    } else {
+      filters.push(
+        `[${accLabel}][bgseg${k}]concat=n=2:v=1:a=0,settb=1/${fps}[${outLabel}]`
+      );
+      accFrames = accFrames + segFrameCounts[k];
+    }
+    accLabel = outLabel;
+  }
+
+  filters.push(
+    `[${accLabel}]fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS,format=yuv420p[bgseq]`
+  );
+  return "bgseq";
+}
+
 function buildMetadataArgs(exportConfig: ExportConfig): string[] {
   const metadataArgs: string[] = ["-map_metadata", "-1"];
   const cleanArtist = typeof exportConfig.artist === "string" ? exportConfig.artist.trim() : "";
@@ -531,6 +681,9 @@ export function buildFfmpegArgs(params: {
   backgroundImagePath?: string;
   backgroundImageWidth?: number;
   backgroundImageHeight?: number;
+  preparedBgClips?: readonly PreparedBgClipFrame[];
+  filterComplexScriptFileName?: string;
+  filterComplexScriptFlag?: FilterComplexScriptFlag;
   vignetteMaskFileName?: string;
   particlesOverlayFileName?: string;
   particlesOverlay?: RenderedParticlesOverlay;
@@ -568,6 +721,9 @@ export function buildFfmpegArgs(params: {
     backgroundImagePath,
     backgroundImageWidth,
     backgroundImageHeight,
+    preparedBgClips,
+    filterComplexScriptFileName,
+    filterComplexScriptFlag = "-/filter_complex",
     vignetteMaskFileName,
     particlesOverlayFileName,
     particlesOverlay,
@@ -634,8 +790,15 @@ export function buildFfmpegArgs(params: {
     },
   });
 
+  const usesMultiBgSequence = Boolean(preparedBgClips && preparedBgClips.length > 0);
   const hasBgImage =
-    normalizedBg.mode === "image" && normalizedBg.imageVisible && Boolean(backgroundImagePath);
+    !usesMultiBgSequence &&
+    normalizedBg.mode === "image" &&
+    normalizedBg.imageVisible &&
+    Boolean(backgroundImagePath);
+  const hasAnyVisibleBgImage = usesMultiBgSequence
+    ? Boolean(preparedBgClips?.some((c) => c.hasVisibleImage))
+    : hasBgImage;
   const useVignetteMask =
     hasBgImage &&
     normalizedBg.overlayMode === "vignette" &&
@@ -649,7 +812,7 @@ export function buildFfmpegArgs(params: {
   const particlesRenderW = particlesPipe?.renderW ?? particlesOverlay?.renderW ?? width;
   const particlesRenderH = particlesPipe?.renderH ?? particlesOverlay?.renderH ?? height;
   const useHeatWarp = Boolean(
-    hasBgImage && heatWarpMaps?.xMapFileName && heatWarpMaps?.yMapFileName
+    hasAnyVisibleBgImage && heatWarpMaps?.xMapFileName && heatWarpMaps?.yMapFileName
   );
   const useVizGradient =
     hasVisualizer &&
@@ -700,33 +863,49 @@ export function buildFfmpegArgs(params: {
     return hasEndCard;
   };
   const activeOrderedLayers = orderedLayers.filter(isLayerActive);
-  const logoIsFirstActiveOverlay = !useHeatWarp && activeOrderedLayers[0] === "logo";
-  const isStaticSingleFrame = hasBgImage || (hasLogo && logoIsFirstActiveOverlay);
+  const logoIsFirstActiveOverlay =
+    !usesMultiBgSequence && !useHeatWarp && activeOrderedLayers[0] === "logo";
+  const isStaticSingleFrame =
+    !usesMultiBgSequence && (hasBgImage || (hasLogo && logoIsFirstActiveOverlay));
 
   const filters: string[] = [];
 
-  // 1 & 2. Background layer, transform, image effects, and dim/vignette overlay
-  const bgGraph = buildBackgroundFilterGraph({
-    hasBgImage,
-    bgInputIdx,
-    vignetteMaskInputIdx,
-    width,
-    height,
-    fps,
-    durationSec: safeDuration,
-    background: normalizedBg,
-    imageWidth: backgroundImageWidth,
-    imageHeight: backgroundImageHeight,
-    singleFrame: isStaticSingleFrame,
-  });
-  filters.push(...bgGraph.filters);
-  let currentLabel = bgGraph.outputLabel;
+  // 1 & 2. Background layer (multi-BG stitched sequence OR single static background)
+  let currentLabel: string;
+  if (usesMultiBgSequence && preparedBgClips) {
+    currentLabel = appendMultiBgSequenceGraph({
+      filters,
+      inputs,
+      preparedBgClips,
+      fallbackColor: normalizedBg.color,
+      width,
+      height,
+      fps,
+      safeDuration,
+    });
+  } else {
+    const bgGraph = buildBackgroundFilterGraph({
+      hasBgImage,
+      bgInputIdx,
+      vignetteMaskInputIdx,
+      width,
+      height,
+      fps,
+      durationSec: safeDuration,
+      background: normalizedBg,
+      imageWidth: backgroundImageWidth,
+      imageHeight: backgroundImageHeight,
+      singleFrame: isStaticSingleFrame,
+    });
+    filters.push(...bgGraph.filters);
+    currentLabel = bgGraph.outputLabel;
 
-  if (isStaticSingleFrame && !(hasLogo && logoIsFirstActiveOverlay)) {
-    filters.push(
-      `[${currentLabel}]format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[bgloop]`
-    );
-    currentLabel = "bgloop";
+    if (isStaticSingleFrame && !(hasLogo && logoIsFirstActiveOverlay)) {
+      filters.push(
+        `[${currentLabel}]format=yuv420p,loop=loop=-1:size=1:start=0,fps=${fps},trim=duration=${safeDuration.toFixed(3)},setpts=PTS-STARTPTS[bgloop]`
+      );
+      currentLabel = "bgloop";
+    }
   }
 
   // 2b. Optional Super Heat background heat-haze warp (displace filter using 4s looping maps)
@@ -859,11 +1038,13 @@ export function buildFfmpegArgs(params: {
 
   const filterComplex = filters.join(";");
   const metadataArgs = buildMetadataArgs(exportConfig);
+  const filterGraphArg = filterComplexScriptFileName
+    ? [filterComplexScriptFlag, filterComplexScriptFileName]
+    : ["-filter_complex", filterComplex];
 
   const args = [
     ...inputs.args,
-    "-filter_complex",
-    filterComplex,
+    ...filterGraphArg,
     "-map",
     outputLabel,
     "-map",

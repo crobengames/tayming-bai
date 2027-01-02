@@ -1,11 +1,22 @@
-import type { BackgroundConfig } from "../shared/types";
+import type { BackgroundClip, BackgroundConfig } from "../shared/types";
 import {
   computeBackgroundImageRect,
   computeRotatedBackdropSize,
   computeVignetteAlpha,
   normalizeBackgroundConfig,
 } from "../shared/backgroundConfig";
+import { evaluateBackgroundAtTime } from "../shared/backgroundTimeline";
 import { parseHexRgb } from "../shared/colorUtils";
+
+export type BgImageSource = HTMLImageElement | ImageBitmap | null;
+
+function getBgImageDims(img: BgImageSource): { width: number; height: number } {
+  if (!img) return { width: 0, height: 0 };
+  if ("naturalWidth" in img) {
+    return { width: img.naturalWidth, height: img.naturalHeight };
+  }
+  return { width: img.width, height: img.height };
+}
 
 interface TargetCanvasCache {
   baseCanvas: HTMLCanvasElement;
@@ -13,11 +24,21 @@ interface TargetCanvasCache {
   pixelCanvas: HTMLCanvasElement | null;
   mosaicCanvas: HTMLCanvasElement | null;
   quadScratchCanvas: HTMLCanvasElement | null;
-  lastImg: HTMLImageElement | null;
+  lastImg: BgImageSource;
   baseKey: string;
   effectKey: string;
   effectResultIsBase: boolean;
 }
+
+interface RenderedClipSlot {
+  canvas: HTMLCanvasElement;
+  key: string;
+  lastImg: BgImageSource;
+  lastUsed: number;
+}
+
+const MAX_SEQUENCE_CLIP_CACHE = 3;
+const sequenceSlotMap = new WeakMap<HTMLCanvasElement, Map<string, RenderedClipSlot>>();
 
 const canvasCacheMap = new WeakMap<HTMLCanvasElement, TargetCanvasCache>();
 
@@ -182,12 +203,15 @@ function renderBaseLayer(
   baseCanvas: HTMLCanvasElement,
   width: number,
   height: number,
-  img: HTMLImageElement,
+  img: Exclude<BgImageSource, null>,
   bg: BackgroundConfig
 ): void {
   ensureSizedCanvas(baseCanvas, width, height);
   const ctx = baseCanvas.getContext("2d");
   if (!ctx) return;
+
+  const { width: imgW, height: imgH } = getBgImageDims(img);
+  if (imgW <= 0 || imgH <= 0) return;
 
   // 1. Solid fallback background color
   ctx.fillStyle = bg.color;
@@ -202,8 +226,8 @@ function renderBaseLayer(
     const backdrop = computeRotatedBackdropSize({
       canvasW: width,
       canvasH: height,
-      imageW: img.naturalWidth,
-      imageH: img.naturalHeight,
+      imageW: imgW,
+      imageH: imgH,
       rotationDeg: bg.rotation,
       overscan: 1.08,
     });
@@ -222,8 +246,8 @@ function renderBaseLayer(
   const rect = computeBackgroundImageRect({
     canvasW: width,
     canvasH: height,
-    imageW: img.naturalWidth,
-    imageH: img.naturalHeight,
+    imageW: imgW,
+    imageH: imgH,
     fit: bg.fit,
     scale: bg.scale,
     offsetX: bg.offsetX,
@@ -453,7 +477,7 @@ function drawOverlay(
  */
 export function renderBackgroundToCanvas(
   canvas: HTMLCanvasElement,
-  img: HTMLImageElement | null,
+  img: BgImageSource,
   rawConfig: BackgroundConfig
 ): void {
   const ctx = canvas.getContext("2d");
@@ -463,13 +487,14 @@ export function renderBackgroundToCanvas(
   if (width <= 0 || height <= 0) return;
 
   const bg = normalizeBackgroundConfig(rawConfig);
+  const { width: imgW, height: imgH } = getBgImageDims(img);
 
   if (
     bg.mode !== "image" ||
     !bg.imageVisible ||
     !img ||
-    img.naturalWidth <= 0 ||
-    img.naturalHeight <= 0
+    imgW <= 0 ||
+    imgH <= 0
   ) {
     ctx.fillStyle = bg.color;
     ctx.fillRect(0, 0, width, height);
@@ -478,7 +503,7 @@ export function renderBackgroundToCanvas(
 
   const cache = getOrCreateCache(canvas);
 
-  const baseKey = `${width}x${height}|${img.naturalWidth}x${img.naturalHeight}|${bg.color}|${bg.fit}|${bg.scale}|${bg.offsetX}|${bg.offsetY}|${bg.rotation}`;
+  const baseKey = `${width}x${height}|${imgW}x${imgH}|${bg.color}|${bg.fit}|${bg.scale}|${bg.offsetX}|${bg.offsetY}|${bg.rotation}`;
   const baseDirty = cache.lastImg !== img || cache.baseKey !== baseKey;
   if (baseDirty) {
     renderBaseLayer(cache.baseCanvas, width, height, img, bg);
@@ -498,4 +523,167 @@ export function renderBackgroundToCanvas(
     cache.effectResultIsBase || !cache.effectCanvas ? cache.baseCanvas : cache.effectCanvas;
   ctx.drawImage(activeSource, 0, 0);
   drawOverlay(ctx, width, height, bg);
+}
+
+function buildClipVisualKey(
+  clip: BackgroundClip,
+  width: number,
+  height: number,
+  img: BgImageSource
+): string {
+  const { width: imgW, height: imgH } = getBgImageDims(img);
+  return `${width}x${height}|${clip.mode}|${clip.imageVisible ? 1 : 0}|${clip.imageAssetId ?? ""}|${imgW}x${imgH}|${clip.color}|${clip.fit}|${clip.scale}|${clip.offsetX}|${clip.offsetY}|${clip.rotation}|${clip.effect}|${clip.effectIntensity}|${clip.effectColor}|${clip.effectSecondaryColor}|${clip.hueDegrees}|${clip.mosaicSize}|${clip.mirrorMode}|${clip.tileCount}|${clip.posterizeLevels}|${clip.overlayMode}|${clip.overlayColor}|${clip.overlayOpacity}|${clip.vignetteSoftness}`;
+}
+
+function getOrRenderClipCanvas(
+  hostCanvas: HTMLCanvasElement,
+  clip: BackgroundClip,
+  img: BgImageSource,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  let slots = sequenceSlotMap.get(hostCanvas);
+  if (!slots) {
+    slots = new Map();
+    sequenceSlotMap.set(hostCanvas, slots);
+  }
+
+  const now = performance.now();
+  const key = buildClipVisualKey(clip, width, height, img);
+  const existing = slots.get(clip.id);
+  if (existing) {
+    existing.lastUsed = now;
+    if (existing.key !== key || existing.lastImg !== img) {
+      ensureSizedCanvas(existing.canvas, width, height);
+      renderBackgroundToCanvas(existing.canvas, img, clip);
+      existing.key = key;
+      existing.lastImg = img;
+    }
+    return existing.canvas;
+  }
+
+  // Evict least-recently-used rendered clip canvas when cache exceeds 3 slots
+  if (slots.size >= MAX_SEQUENCE_CLIP_CACHE) {
+    let oldestId: string | null = null;
+    let oldestTime = Infinity;
+    for (const [id, entry] of slots.entries()) {
+      if (entry.lastUsed < oldestTime) {
+        oldestTime = entry.lastUsed;
+        oldestId = id;
+      }
+    }
+    if (oldestId) {
+      const reused = slots.get(oldestId)!;
+      slots.delete(oldestId);
+      ensureSizedCanvas(reused.canvas, width, height);
+      renderBackgroundToCanvas(reused.canvas, img, clip);
+      reused.key = key;
+      reused.lastImg = img;
+      reused.lastUsed = now;
+      slots.set(clip.id, reused);
+      return reused.canvas;
+    }
+  }
+
+  const off = document.createElement("canvas");
+  ensureSizedCanvas(off, width, height);
+  renderBackgroundToCanvas(off, img, clip);
+  slots.set(clip.id, { canvas: off, key, lastImg: img, lastUsed: now });
+  return off;
+}
+
+export interface RenderedBackgroundSequenceState {
+  activeClipId: string | null;
+  secondaryClipId: string | null;
+  isCrossfading: boolean;
+  hasVisibleImage: boolean;
+  /** Compact frame signature to skip redundant static-canvas repaints & track heat-warp revisions. */
+  signature: string;
+}
+
+/**
+ * Renders a multi-background clip sequence at `masterTimeSec` onto `canvas` using a
+ * 3-entry LRU rendered-clip cache. Steady frames and crossfade frames are at most 2 GPU blits (<0.5ms).
+ */
+export function renderBackgroundSequenceToCanvas(params: {
+  canvas: HTMLCanvasElement;
+  clips: readonly BackgroundClip[];
+  masterTimeSec: number;
+  getClipImage: (assetId: string | undefined) => BgImageSource;
+  fallbackColor: string;
+}): RenderedBackgroundSequenceState {
+  const { canvas, clips, masterTimeSec, getClipImage, fallbackColor } = params;
+  const ctx = canvas.getContext("2d");
+  if (!ctx || canvas.width <= 0 || canvas.height <= 0) {
+    return {
+      activeClipId: null,
+      secondaryClipId: null,
+      isCrossfading: false,
+      hasVisibleImage: false,
+      signature: "empty",
+    };
+  }
+
+  const { width, height } = canvas;
+  const evaluated = evaluateBackgroundAtTime(clips, masterTimeSec);
+  if (!evaluated) {
+    ctx.fillStyle = fallbackColor || "#000000";
+    ctx.fillRect(0, 0, width, height);
+    return {
+      activeClipId: null,
+      secondaryClipId: null,
+      isCrossfading: false,
+      hasVisibleImage: false,
+      signature: `gap:${width}x${height}:${fallbackColor}`,
+    };
+  }
+
+  const primaryImg =
+    evaluated.primary.mode === "image" && evaluated.primary.imageVisible
+      ? getClipImage(evaluated.primary.imageAssetId)
+      : null;
+  const primaryDims = getBgImageDims(primaryImg);
+  const primaryHasImg = primaryDims.width > 0 && primaryDims.height > 0;
+
+  if (!evaluated.secondary || evaluated.blendAlpha <= 0.001) {
+    if (clips.length === 1) {
+      // Single-clip fast path uses the direct canvas cache with zero extra offscreen copy
+      renderBackgroundToCanvas(canvas, primaryImg, evaluated.primary);
+    } else {
+      const slotA = getOrRenderClipCanvas(canvas, evaluated.primary, primaryImg, width, height);
+      ctx.drawImage(slotA, 0, 0);
+    }
+    return {
+      activeClipId: evaluated.primary.id,
+      secondaryClipId: null,
+      isCrossfading: false,
+      hasVisibleImage: primaryHasImg,
+      signature: `clip:${evaluated.primary.id}:${buildClipVisualKey(evaluated.primary, width, height, primaryImg)}`,
+    };
+  }
+
+  const secondaryImg =
+    evaluated.secondary.mode === "image" && evaluated.secondary.imageVisible
+      ? getClipImage(evaluated.secondary.imageAssetId)
+      : null;
+  const secondaryDims = getBgImageDims(secondaryImg);
+  const secondaryHasImg = secondaryDims.width > 0 && secondaryDims.height > 0;
+
+  const slotA = getOrRenderClipCanvas(canvas, evaluated.primary, primaryImg, width, height);
+  const slotB = getOrRenderClipCanvas(canvas, evaluated.secondary, secondaryImg, width, height);
+
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.drawImage(slotA, 0, 0);
+  ctx.globalAlpha = Math.max(0, Math.min(1, evaluated.blendAlpha));
+  ctx.drawImage(slotB, 0, 0);
+  ctx.restore();
+
+  return {
+    activeClipId: evaluated.primary.id,
+    secondaryClipId: evaluated.secondary.id,
+    isCrossfading: true,
+    hasVisibleImage: primaryHasImg || secondaryHasImg,
+    signature: `xf:${evaluated.primary.id}>${evaluated.secondary.id}:${Math.round(evaluated.blendAlpha * 1000)}`,
+  };
 }

@@ -1,17 +1,18 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { Router } from "express";
-import type {
-  BackgroundConfig,
-  EndCardConfig,
-  ExportConfig,
-  LogoConfig,
-  LyricCue,
-  LyricsStyleConfig,
-  OverlayLayerId,
-  ParticlesConfig,
-  TitleCardConfig,
-  TitleCardText,
-  VisualizerConfig,
+import {
+  collectViewBgAssetIds,
+  type BackgroundConfig,
+  type EndCardConfig,
+  type ExportConfig,
+  type LogoConfig,
+  type LyricCue,
+  type LyricsStyleConfig,
+  type OverlayLayerId,
+  type ParticlesConfig,
+  type TitleCardConfig,
+  type TitleCardText,
+  type VisualizerConfig,
 } from "../../src/shared/types.js";
 import type { ColorEmojiOverlaySprites } from "../../src/shared/colorEmojiSprites.js";
 import {
@@ -178,6 +179,11 @@ export function createExportRouter(): Router {
       background.mode === "image" && background.imageVisible !== false
         ? getAsset(background.imageAssetId)
         : undefined;
+    const backgroundClipAssets: Record<string, NonNullable<ReturnType<typeof getAsset>>> = {};
+    for (const bgId of collectViewBgAssetIds(background)) {
+      const asset = getAsset(bgId);
+      if (asset) backgroundClipAssets[bgId] = asset;
+    }
     const logoImage = logo.enabled ? getAsset(logo.assetId) : undefined;
 
     const resolvedTarget = resolveExportTargetPath({
@@ -189,6 +195,7 @@ export function createExportRouter(): Router {
     const job = await startExportJob({
       audio,
       backgroundImage,
+      backgroundClipAssets,
       logoImage,
       background,
       particles: isPlainObject(particles) ? particles : undefined,

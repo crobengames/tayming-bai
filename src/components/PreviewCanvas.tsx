@@ -16,6 +16,7 @@ import type {
   VisualizerConfig,
 } from "../shared/types";
 import { isBackgroundImageVisible } from "../shared/backgroundConfig";
+import { resolveBackgroundClips } from "../shared/backgroundTimeline";
 import { getAspectRatioMetrics } from "../shared/positionPresets";
 import { computeZoomedCanvasSize } from "../shared/previewZoom";
 import { applyOffset } from "../shared/subtitles";
@@ -32,11 +33,12 @@ import { shiftCuesByDelay } from "../shared/titleCard";
 import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/titleCard";
 import type { VisualizerTrackData } from "../shared/visualizerEngine";
 import type { FadeConfigPatch, TrimRangePatch } from "../shared/waveform";
-import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
+import { renderBackgroundSequenceToCanvas } from "../utils/backgroundCanvas";
 import {
   drawHeatWarpedBackgroundToCanvas,
   type HeatWarpScratch,
 } from "../utils/particleCanvas";
+import { useBgClipImages } from "../hooks/useBgClipImages";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { useCharBgImageLoader } from "../hooks/useCharBgImageLoader";
 import { usePreviewZoom, type PreviewZoomActions } from "../hooks/usePreviewZoom";
@@ -208,6 +210,7 @@ function LiveDeadAirBadge({
 export const PreviewCanvas = memo(function PreviewCanvas({
   audioAsset,
   bgAsset,
+  bgAssets,
   logoAsset,
   charBgAssets,
   background,
@@ -299,8 +302,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const staticBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const staticBgRevisionRef = useRef(0);
+  const lastStaticBgSignatureRef = useRef("");
   const heatWarpScratchRef = useRef<HeatWarpScratch | null>(null);
-  const [loadedBgImg, setLoadedBgImg] = useState<HTMLImageElement | null>(null);
   const loadedCharBgImages = useCharBgImageLoader(charBgAssets);
   const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
   const [showSafeArea, setShowSafeArea] = useState(true);
@@ -472,58 +475,107 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     return () => ro.disconnect();
   }, [aspectRatio]);
 
-  // Load background image HTMLImageElement whenever bgAsset URL changes
-  useEffect(() => {
-    if (background.mode !== "image" || !bgAsset?.url) {
-      setLoadedBgImg(null);
-      return;
-    }
-    let cancelled = false;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      if (!cancelled) setLoadedBgImg(img);
-    };
-    img.onerror = () => {
-      if (!cancelled) setLoadedBgImg(null);
-    };
-    img.src = bgAsset.url;
-    return () => {
-      cancelled = true;
-    };
-  }, [background.mode, bgAsset?.url]);
+  const effectiveBgDuration =
+    masterBounds?.masterDurationSec && masterBounds.masterDurationSec > 0
+      ? masterBounds.masterDurationSec
+      : duration > 0
+        ? duration + introDeadAirSec + outroDeadAirSec
+        : 30;
 
-  const bgImageVisible = isBackgroundImageVisible(background, Boolean(bgAsset));
-  const isHeatWarpActive = Boolean(
+  const bgClips = useMemo(
+    () => resolveBackgroundClips(background, effectiveBgDuration),
+    [background, effectiveBgDuration]
+  );
+
+  const {
+    getClipImage: getBgClipImage,
+    prewarmForTime: prewarmBgClipsForTime,
+    imageVersion: bgImageVersion,
+  } = useBgClipImages({
+    bgAsset,
+    bgAssets,
+    clips: bgClips,
+    playbackStore,
+  });
+
+  const hasAnyBgClipAsset = useMemo(
+    () =>
+      Boolean(bgAsset) ||
+      bgClips.some(
+        (c) =>
+          c.mode === "image" &&
+          c.imageVisible &&
+          Boolean(c.imageAssetId && (bgAssets?.[c.imageAssetId] || bgAsset?.id === c.imageAssetId))
+      ),
+    [bgAsset, bgAssets, bgClips]
+  );
+
+  const bgImageVisible =
+    isBackgroundImageVisible(background, Boolean(bgAsset)) ||
+    bgClips.some(
+      (c) =>
+        c.mode === "image" &&
+        c.imageVisible &&
+        Boolean(c.imageAssetId && (bgAssets?.[c.imageAssetId] || bgAsset?.id === c.imageAssetId))
+    );
+
+  const isHeatWarpEnabled = Boolean(
     particles.enabled &&
       particles.effect === "super-heat" &&
       particles.bgHeatWarp &&
-      bgImageVisible &&
-      loadedBgImg
+      bgImageVisible
   );
 
-  // Coalesce rapid background slider / zoom redraws onto animation frames at zoom-scaled DPR
-  useEffect(() => {
-    const canvas = bgCanvasRef.current;
-    if (!canvas) return;
-    let rafId = requestAnimationFrame(() => {
-      rafId = 0;
+  const isMultiBgActive =
+    bgClips.length > 1 || (bgClips.length === 1 && bgClips[0].startSec > 0.005);
+
+  const bgRenderParamsRef = useRef({
+    bgClips,
+    fallbackColor: background.color || "#000000",
+    stageSize,
+    zoom,
+    isHeatWarpEnabled,
+    seed: particles.seed,
+    heatStrength: particles.bgHeatWarpStrength,
+    getBgClipImage,
+    prewarmBgClipsForTime,
+  });
+  bgRenderParamsRef.current = {
+    bgClips,
+    fallbackColor: background.color || "#000000",
+    stageSize,
+    zoom,
+    isHeatWarpEnabled,
+    seed: particles.seed,
+    heatStrength: particles.bgHeatWarpStrength,
+    getBgClipImage,
+    prewarmBgClipsForTime,
+  };
+
+  const paintBackgroundAtTime = useCallback(
+    (masterTimeSec: number, warpClockSec: number, forceRepaint = false) => {
+      const canvas = bgCanvasRef.current;
+      if (!canvas) return;
+      const p = bgRenderParamsRef.current;
+      p.prewarmBgClipsForTime(masterTimeSec);
+
       const { width: w, height: h } = computeZoomedCanvasSize({
-        cssWidth: stageSize.width,
-        cssHeight: stageSize.height,
+        cssWidth: p.stageSize.width,
+        cssHeight: p.stageSize.height,
         devicePixelRatio: window.devicePixelRatio || 1,
-        zoom,
+        zoom: p.zoom,
         minWidth: 64,
         minHeight: 64,
         maxWidth: 2560,
         maxHeight: 2560,
       });
-      if (canvas.width !== w || canvas.height !== h) {
+      const sizeChanged = canvas.width !== w || canvas.height !== h;
+      if (sizeChanged) {
         canvas.width = w;
         canvas.height = h;
       }
 
-      if (isHeatWarpActive) {
+      if (p.isHeatWarpEnabled) {
         let staticCanvas = staticBgCanvasRef.current;
         if (!staticCanvas) {
           staticCanvas = document.createElement("canvas");
@@ -533,70 +585,88 @@ export const PreviewCanvas = memo(function PreviewCanvas({
           staticCanvas.width = w;
           staticCanvas.height = h;
         }
-        renderBackgroundToCanvas(staticCanvas, loadedBgImg, background);
-        staticBgRevisionRef.current += 1;
+        const seqState = renderBackgroundSequenceToCanvas({
+          canvas: staticCanvas,
+          clips: p.bgClips,
+          masterTimeSec,
+          getClipImage: p.getBgClipImage,
+          fallbackColor: p.fallbackColor,
+        });
+        if (
+          forceRepaint ||
+          sizeChanged ||
+          seqState.isCrossfading ||
+          seqState.signature !== lastStaticBgSignatureRef.current
+        ) {
+          lastStaticBgSignatureRef.current = seqState.signature;
+          staticBgRevisionRef.current += 1;
+        }
         const ctx = canvas.getContext("2d");
-        if (ctx) {
+        if (!ctx) return;
+        if (seqState.hasVisibleImage) {
           heatWarpScratchRef.current = drawHeatWarpedBackgroundToCanvas({
             targetCtx: ctx,
             sourceCanvas: staticCanvas,
             sourceRevision: staticBgRevisionRef.current,
             targetWidth: w,
             targetHeight: h,
-            timeSec: playbackStore.getTime(),
-            seed: particles.seed,
-            strength: particles.bgHeatWarpStrength,
+            timeSec: warpClockSec,
+            seed: p.seed,
+            strength: p.heatStrength,
             scratch: heatWarpScratchRef.current,
             maxWorkLongEdge: 720,
           });
+        } else {
+          ctx.drawImage(staticCanvas, 0, 0);
         }
-      } else {
-        renderBackgroundToCanvas(canvas, loadedBgImg, background);
+        return;
       }
+
+      const seqState = renderBackgroundSequenceToCanvas({
+        canvas,
+        clips: p.bgClips,
+        masterTimeSec,
+        getClipImage: p.getBgClipImage,
+        fallbackColor: p.fallbackColor,
+      });
+      lastStaticBgSignatureRef.current = seqState.signature;
+    },
+    []
+  );
+
+  // Coalesce rapid background slider / zoom / image-decode redraws onto animation frames
+  useEffect(() => {
+    let rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      const t = playbackStore.getTime();
+      paintBackgroundAtTime(t, t, true);
     });
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [
-    loadedBgImg,
-    background,
+    bgClips,
+    bgImageVersion,
+    background.color,
     stageSize,
     zoom,
-    isHeatWarpActive,
+    isHeatWarpEnabled,
     particles.seed,
     particles.bgHeatWarpStrength,
     playbackStore,
+    paintBackgroundAtTime,
   ]);
 
-  // Animate optional Super Heat background heat-haze warp in sync with playbackStore (zero overhead when off)
+  // Imperatively subscribe bgCanvasRef to playbackStore when multi-BG or Super Heat warp is active (0 React re-renders)
   useEffect(() => {
-    if (!isHeatWarpActive) return;
-
-    const paintWarped = (timeSec: number) => {
-      const canvas = bgCanvasRef.current;
-      const staticCanvas = staticBgCanvasRef.current;
-      if (!canvas || !staticCanvas || staticCanvas.width <= 0 || staticCanvas.height <= 0) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      heatWarpScratchRef.current = drawHeatWarpedBackgroundToCanvas({
-        targetCtx: ctx,
-        sourceCanvas: staticCanvas,
-        sourceRevision: staticBgRevisionRef.current,
-        targetWidth: canvas.width,
-        targetHeight: canvas.height,
-        timeSec,
-        seed: particles.seed,
-        strength: particles.bgHeatWarpStrength,
-        scratch: heatWarpScratchRef.current,
-        maxWorkLongEdge: 720,
-      });
-    };
+    if (!isMultiBgActive && !isHeatWarpEnabled) return;
 
     const unsub = playbackStore.subscribe(() => {
-      paintWarped(playbackStore.getTime());
+      const t = playbackStore.getTime();
+      paintBackgroundAtTime(t, t, false);
     });
 
-    if (isPlaying || !previewParticlesMotion) {
+    if (!isHeatWarpEnabled || isPlaying || !previewParticlesMotion) {
       return unsub;
     }
 
@@ -607,7 +677,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
       const dt = Math.min(0.1, Math.max(0, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
       idleOffsetSec += dt;
-      paintWarped(playbackStore.getTime() + idleOffsetSec);
+      const baseT = playbackStore.getTime();
+      paintBackgroundAtTime(baseT, baseT + idleOffsetSec, false);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
@@ -616,12 +687,12 @@ export const PreviewCanvas = memo(function PreviewCanvas({
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [
-    isHeatWarpActive,
-    particles.seed,
-    particles.bgHeatWarpStrength,
+    isMultiBgActive,
+    isHeatWarpEnabled,
     playbackStore,
     isPlaying,
     previewParticlesMotion,
+    paintBackgroundAtTime,
   ]);
 
   const exportTrimRange = useMemo(
@@ -774,7 +845,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
               </button>
             )}
             <LayerVisibilityBar
-              hasBgAsset={Boolean(bgAsset)}
+              hasBgAsset={hasAnyBgClipAsset}
               hasLogoAsset={Boolean(logoAsset)}
               isBgImageVisible={bgImageVisible}
               isParticlesVisible={isParticlesVisible}

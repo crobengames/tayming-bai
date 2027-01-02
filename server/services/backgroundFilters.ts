@@ -59,8 +59,10 @@ function buildEffectFilters(
   outLabel: string,
   bg: BackgroundConfig,
   width: number,
-  height: number
+  height: number,
+  padPrefix = ""
 ): string[] {
+  const p = padPrefix;
   const s = Math.max(0, Math.min(1, bg.effectIntensity));
   const shortEdgeScale = Math.min(width, height) / 1080;
 
@@ -111,9 +113,9 @@ function buildEffectFilters(
         return [`[${inLabel}]${lumaToDuo},format=yuv420p[${outLabel}]`];
       }
       return [
-        `[${inLabel}]format=rgb24,split[dtorig][dtsrc]`,
-        `[dtsrc]${lumaToDuo}[dtmapped]`,
-        `[dtorig][dtmapped]blend=all_mode=normal:all_opacity=${s.toFixed(3)},format=yuv420p[${outLabel}]`,
+        `[${inLabel}]format=rgb24,split[${p}dtorig][${p}dtsrc]`,
+        `[${p}dtsrc]${lumaToDuo}[${p}dtmapped]`,
+        `[${p}dtorig][${p}dtmapped]blend=all_mode=normal:all_opacity=${s.toFixed(3)},format=yuv420p[${outLabel}]`,
       ];
     }
 
@@ -156,22 +158,22 @@ function buildEffectFilters(
       if (bg.mirrorMode === "split-lr") {
         const halfW = Math.max(2, Math.floor(width / 2));
         return [
-          `[${inLabel}]split[mir1][mir2]`,
-          `[mir1]crop=${halfW}:${height}:0:0[mirl]`,
-          `[mir2]crop=${halfW}:${height}:0:0,hflip[mirr]`,
-          `[mirl][mirr]hstack,scale=${width}:${height}[${outLabel}]`,
+          `[${inLabel}]split[${p}mir1][${p}mir2]`,
+          `[${p}mir1]crop=${halfW}:${height}:0:0[${p}mirl]`,
+          `[${p}mir2]crop=${halfW}:${height}:0:0,hflip[${p}mirr]`,
+          `[${p}mirl][${p}mirr]hstack,scale=${width}:${height}[${outLabel}]`,
         ];
       }
       if (bg.mirrorMode === "quad") {
         const halfW = Math.max(2, Math.floor(width / 2));
         const halfH = Math.max(2, Math.floor(height / 2));
         return [
-          `[${inLabel}]split[q1][q2]`,
-          `[q1]crop=${halfW}:${halfH}:0:0[qtl]`,
-          `[q2]crop=${halfW}:${halfH}:0:0,hflip[qtr]`,
-          `[qtl][qtr]hstack,split[qt][qb0]`,
-          `[qb0]vflip[qb]`,
-          `[qt][qb]vstack,scale=${width}:${height}[${outLabel}]`,
+          `[${inLabel}]split[${p}q1][${p}q2]`,
+          `[${p}q1]crop=${halfW}:${halfH}:0:0[${p}qtl]`,
+          `[${p}q2]crop=${halfW}:${halfH}:0:0,hflip[${p}qtr]`,
+          `[${p}qtl][${p}qtr]hstack,split[${p}qt][${p}qb0]`,
+          `[${p}qb0]vflip[${p}qb]`,
+          `[${p}qt][${p}qb]vstack,scale=${width}:${height}[${outLabel}]`,
         ];
       }
       return [`[${inLabel}]hflip[${outLabel}]`];
@@ -181,8 +183,8 @@ function buildEffectFilters(
       const n = Math.max(2, Math.min(6, Math.round(bg.tileCount)));
       const tileW = Math.max(2, Math.ceil(width / n));
       const tileH = Math.max(2, Math.ceil(height / n));
-      const rowLabels = Array.from({ length: n }, (_, i) => `tcol${i}`);
-      const stackLabels = Array.from({ length: n }, (_, i) => `trow${i}`);
+      const rowLabels = Array.from({ length: n }, (_, i) => `${p}tcol${i}`);
+      const stackLabels = Array.from({ length: n }, (_, i) => `${p}trow${i}`);
       return [
         `[${inLabel}]scale=${tileW}:${tileH},split=${n}${rowLabels.map((l) => `[${l}]`).join("")}`,
         `${rowLabels.map((l) => `[${l}]`).join("")}hstack=inputs=${n},split=${n}${stackLabels.map((l) => `[${l}]`).join("")}`,
@@ -240,6 +242,8 @@ interface BackgroundFilterGraphParams {
   imageHeight?: number;
   /** When true, generates a single static frame to be looped once downstream (much faster). */
   singleFrame?: boolean;
+  /** Optional prefix applied to every internal filter pad label (for collision-free multi-BG graphs). */
+  padPrefix?: string;
 }
 
 interface BackgroundFilterGraphResult {
@@ -265,8 +269,10 @@ export function buildBackgroundFilterGraph(
     imageWidth,
     imageHeight,
     singleFrame = false,
+    padPrefix = "",
   } = params;
 
+  const p = padPrefix;
   const bg = normalizeBackgroundConfig(params.background);
   const safeDuration = Math.max(0.5, durationSec).toFixed(3);
   const colorRate = singleFrame ? 1 : fps;
@@ -274,7 +280,7 @@ export function buildBackgroundFilterGraph(
   const trimSuffix = singleFrame ? "" : `,trim=duration=${safeDuration}`;
   const bgHex = toFfmpegHexColor(bg.color);
   const filters: string[] = [];
-  let currentLabel = "bg";
+  let currentLabel = `${p}bg`;
 
   const hasRotation = Math.abs(bg.rotation) > 0.001;
   const hasTransform =
@@ -286,25 +292,25 @@ export function buildBackgroundFilterGraph(
   // 1. Base background + fit + optional scale/reposition/rotation transform
   if (!hasBgImage) {
     filters.push(
-      `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=yuv420p[bg]`
+      `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=yuv420p[${p}bg]`
     );
   } else if (!hasTransform) {
     if (bg.fit === "contain") {
       filters.push(
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-          `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgHex},setsar=1${trimSuffix},format=yuv420p[bg]`
+          `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgHex},setsar=1${trimSuffix},format=yuv420p[${p}bg]`
       );
     } else if (bg.fit === "blur-fill") {
       filters.push(
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-          `crop=${width}:${height},gblur=sigma=28,setsar=1[bgblur]`,
-        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,setsar=1[bgfg]`,
-        `[bgblur][bgfg]overlay=(W-w)/2:(H-h)/2${trimSuffix},format=yuv420p[bg]`
+          `crop=${width}:${height},gblur=sigma=28,setsar=1[${p}bgblur]`,
+        `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,setsar=1[${p}bgfg]`,
+        `[${p}bgblur][${p}bgfg]overlay=(W-w)/2:(H-h)/2${trimSuffix},format=yuv420p[${p}bg]`
       );
     } else {
       filters.push(
         `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-          `crop=${width}:${height},setsar=1${trimSuffix},format=yuv420p[bg]`
+          `crop=${width}:${height},setsar=1${trimSuffix},format=yuv420p[${p}bg]`
       );
     }
   } else {
@@ -323,25 +329,25 @@ export function buildBackgroundFilterGraph(
             overscan: 1.08,
           });
           filters.push(
-            `[${bgInputIdx}:v]scale=${backdrop.drawW}:${backdrop.drawH},rotate=${radStr}:ow=${width}:oh=${height}:c=${bgHex},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
+            `[${bgInputIdx}:v]scale=${backdrop.drawW}:${backdrop.drawH},rotate=${radStr}:ow=${width}:oh=${height}:c=${bgHex},gblur=sigma=28,setsar=1${trimSuffix}[${p}bgbase]`
           );
         } else {
           const rad = (bg.rotation * Math.PI) / 180;
           const reqW = Math.ceil((width * Math.abs(Math.cos(rad)) + height * Math.abs(Math.sin(rad))) * 1.08);
           const reqH = Math.ceil((width * Math.abs(Math.sin(rad)) + height * Math.abs(Math.cos(rad))) * 1.08);
           filters.push(
-            `[${bgInputIdx}:v]scale=${reqW}:${reqH}:force_original_aspect_ratio=increase,rotate=${radStr}:ow=${width}:oh=${height}:c=${bgHex},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
+            `[${bgInputIdx}:v]scale=${reqW}:${reqH}:force_original_aspect_ratio=increase,rotate=${radStr}:ow=${width}:oh=${height}:c=${bgHex},gblur=sigma=28,setsar=1${trimSuffix}[${p}bgbase]`
           );
         }
       } else {
         filters.push(
           `[${bgInputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-            `crop=${width}:${height},gblur=sigma=28,setsar=1${trimSuffix}[bgbase]`
+            `crop=${width}:${height},gblur=sigma=28,setsar=1${trimSuffix}[${p}bgbase]`
         );
       }
     } else {
       filters.push(
-        `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},setsar=1[bgbase]`
+        `color=c=${bgHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},setsar=1[${p}bgbase]`
       );
     }
 
@@ -360,13 +366,13 @@ export function buildBackgroundFilterGraph(
         const cx = Math.round(rect.drawX + rect.drawW / 2);
         const cy = Math.round(rect.drawY + rect.drawH / 2);
         filters.push(
-          `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},format=rgba,rotate=${radStr}:ow=rotw(${radStr}):oh=roth(${radStr}):c=none,setsar=1[bgfg]`,
-          `[bgbase][bgfg]overlay=x='${cx}-w/2':y='${cy}-h/2':shortest=1${trimSuffix},format=yuv420p[bg]`
+          `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},format=rgba,rotate=${radStr}:ow=rotw(${radStr}):oh=roth(${radStr}):c=none,setsar=1[${p}bgfg]`,
+          `[${p}bgbase][${p}bgfg]overlay=x='${cx}-w/2':y='${cy}-h/2':shortest=1${trimSuffix},format=yuv420p[${p}bg]`
         );
       } else {
         filters.push(
-          `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},setsar=1[bgfg]`,
-          `[bgbase][bgfg]overlay=x=${rect.drawX}:y=${rect.drawY}:shortest=1${trimSuffix},format=yuv420p[bg]`
+          `[${bgInputIdx}:v]scale=${rect.drawW}:${rect.drawH},setsar=1[${p}bgfg]`,
+          `[${p}bgbase][${p}bgfg]overlay=x=${rect.drawX}:y=${rect.drawY}:shortest=1${trimSuffix},format=yuv420p[${p}bg]`
         );
       }
     } else {
@@ -378,18 +384,18 @@ export function buildBackgroundFilterGraph(
         ? `,format=rgba,rotate=${radStr}:ow=rotw(${radStr}):oh=roth(${radStr}):c=none`
         : "";
       filters.push(
-        `[${bgInputIdx}:v]scale='max(2,trunc(iw*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))':'max(2,trunc(ih*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))'${rotateSuffix},setsar=1[bgfg]`,
-        `[bgbase][bgfg]overlay=x='(W-w)/2+(${dx})':y='(H-h)/2+(${dy})':shortest=1${trimSuffix},format=yuv420p[bg]`
+        `[${bgInputIdx}:v]scale='max(2,trunc(iw*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))':'max(2,trunc(ih*${ratioFn}(${width}/iw,${height}/ih)*${scaleExpr}))'${rotateSuffix},setsar=1[${p}bgfg]`,
+        `[${p}bgbase][${p}bgfg]overlay=x='(W-w)/2+(${dx})':y='(H-h)/2+(${dy})':shortest=1${trimSuffix},format=yuv420p[${p}bg]`
       );
     }
   }
 
   // 2. Image effects (only when in image mode)
   if (hasBgImage && bg.effect !== "original") {
-    const effectSteps = buildEffectFilters(currentLabel, "bgefx", bg, width, height);
+    const effectSteps = buildEffectFilters(currentLabel, `${p}bgefx`, bg, width, height, p);
     if (effectSteps.length > 0) {
       filters.push(...effectSteps);
-      currentLabel = "bgefx";
+      currentLabel = `${p}bgefx`;
     }
   }
 
@@ -399,11 +405,11 @@ export function buildBackgroundFilterGraph(
     const dim = Math.max(0, Math.min(0.95, bg.overlayOpacity)).toFixed(3);
     const overlayHex = toFfmpegHexColor(bg.overlayColor);
     filters.push(
-      `[${currentLabel}]format=rgba[dimbase]`,
-      `color=c=${overlayHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=rgba,colorchannelmixer=aa=${dim}[dimfill]`,
-      `[dimbase][dimfill]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]`
+      `[${currentLabel}]format=rgba[${p}dimbase]`,
+      `color=c=${overlayHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=rgba,colorchannelmixer=aa=${dim}[${p}dimfill]`,
+      `[${p}dimbase][${p}dimfill]overlay=0:0:shortest=1,format=yuv420p[${p}bgoverlay]`
     );
-    currentLabel = "bgoverlay";
+    currentLabel = `${p}bgoverlay`;
   } else if (
     hasBgImage &&
     bg.overlayMode === "vignette" &&
@@ -412,12 +418,12 @@ export function buildBackgroundFilterGraph(
   ) {
     const overlayHex = toFfmpegHexColor(bg.overlayColor);
     filters.push(
-      `color=c=${overlayHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=rgba[vigfill]`,
-      `[${vignetteMaskInputIdx}:v]${singleFrame ? "" : `trim=duration=${safeDuration},`}format=gray[vigmask]`,
-      `[vigfill][vigmask]alphamerge[vig]`,
-      `[${currentLabel}][vig]overlay=0:0:shortest=1,format=yuv420p[bgoverlay]`
+      `color=c=${overlayHex}:s=${width}x${height}:r=${colorRate}:d=${colorDur},format=rgba[${p}vigfill]`,
+      `[${vignetteMaskInputIdx}:v]${singleFrame ? "" : `trim=duration=${safeDuration},`}format=gray[${p}vigmask]`,
+      `[${p}vigfill][${p}vigmask]alphamerge[${p}vig]`,
+      `[${currentLabel}][${p}vig]overlay=0:0:shortest=1,format=yuv420p[${p}bgoverlay]`
     );
-    currentLabel = "bgoverlay";
+    currentLabel = `${p}bgoverlay`;
   }
 
   return { filters, outputLabel: currentLabel };

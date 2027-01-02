@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   normalizeEndCardConfig,
@@ -10,6 +10,7 @@ import {
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
+  resolveBackgroundClips,
   type BackgroundConfig,
   type EndCardConfig,
   type ExportConfig,
@@ -49,7 +50,7 @@ import {
   type VisualizerTrackData,
 } from "../../src/shared/visualizerEngine.js";
 import { renderVisualizerMask } from "../../src/shared/visualizerRenderer.js";
-import { getFfmpegPath, getTmpJobsDir } from "./binaries.js";
+import { getFfmpegPath, getFilterComplexScriptFlag, getTmpJobsDir } from "./binaries.js";
 import { prepareExportOverlays } from "./exportOverlayPrep.js";
 import {
   buildFfmpegArgs,
@@ -84,6 +85,7 @@ const JOB_RETENTION_MS = 30 * 60_000; // 30 minutes after completion/error/cance
 interface ExportJobParams {
   audio: StoredAsset;
   backgroundImage?: StoredAsset;
+  backgroundClipAssets?: Readonly<Record<string, StoredAsset>>;
   logoImage?: StoredAsset;
   background: BackgroundConfig;
   particles?: ParticlesConfig;
@@ -474,14 +476,29 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   const hasParticles = normalizedParticles.enabled;
   const hasVisualizer = Boolean(params.visualizer?.enabled);
   const streamParticlesDirect = hasParticles && !hasVisualizer;
-  const hasBgImageVisible =
-    normalizedBg.mode === "image" && normalizedBg.imageVisible && Boolean(params.backgroundImage);
+  const resolvedBgClips = resolveBackgroundClips(normalizedBg, safeDuration);
+  const hasMultiBgSequence =
+    resolvedBgClips.length > 1 ||
+    (resolvedBgClips.length === 1 && resolvedBgClips[0].startSec > 0.01);
+  const hasBgImageVisible = hasMultiBgSequence
+    ? resolvedBgClips.some(
+        (c) =>
+          c.mode === "image" &&
+          c.imageVisible !== false &&
+          Boolean(
+            c.imageAssetId &&
+              (params.backgroundClipAssets?.[c.imageAssetId] ||
+                params.backgroundImage?.id === c.imageAssetId)
+          )
+      )
+    : normalizedBg.mode === "image" && normalizedBg.imageVisible && Boolean(params.backgroundImage);
   const needsHeatWarp =
     hasParticles &&
     normalizedParticles.effect === "super-heat" &&
     normalizedParticles.bgHeatWarp &&
     hasBgImageVisible;
   const hasSlowPreRender =
+    hasMultiBgSequence ||
     Boolean(params.colorEmojiSprites?.advancedLyrics) ||
     Boolean(params.colorEmojiSprites?.advancedTitleCard) ||
     Boolean(params.colorEmojiSprites?.advancedEndCard) ||
@@ -527,6 +544,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         jobDir,
         audio: params.audio,
         backgroundImage: params.backgroundImage,
+        backgroundClipAssets: params.backgroundClipAssets,
         normalizedBg,
         normalizedParticles,
         style: params.style,
@@ -638,11 +656,16 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         emitJobProgress(job);
       }
 
-      const { args } = buildFfmpegArgs({
+      const ffmpegBin = getFfmpegPath();
+      const filterScriptFileName = "filter_complex.txt";
+      const { args, filterComplex } = buildFfmpegArgs({
         audioPath: params.audio.filePath,
         backgroundImagePath: params.backgroundImage?.filePath,
         backgroundImageWidth: params.backgroundImage?.width,
         backgroundImageHeight: params.backgroundImage?.height,
+        preparedBgClips: prep.preparedBgClips,
+        filterComplexScriptFileName: filterScriptFileName,
+        filterComplexScriptFlag: getFilterComplexScriptFlag(ffmpegBin),
         vignetteMaskFileName: prep.vignetteMaskFileName,
         particlesOverlay,
         particlesPipe: streamParticlesDirect
@@ -676,7 +699,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
         outroDeadAirSec,
       });
 
-      const ffmpegBin = getFfmpegPath();
+      await writeFile(path.join(jobDir, filterScriptFileName), filterComplex, "utf8");
+
       const usesStdinPipe = hasVisualizer || streamParticlesDirect;
       const proc = usesStdinPipe
         ? spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "pipe", "pipe"] })

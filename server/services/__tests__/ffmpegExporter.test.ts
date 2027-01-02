@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_BACKGROUND_CONFIG,
@@ -18,7 +19,8 @@ import {
   computeVignetteAlpha,
 } from "../../../src/shared/backgroundConfig.js";
 import { parseHexRgb } from "../../../src/shared/colorUtils.js";
-import { generateVignettePgmBuffer } from "../backgroundFilters.js";
+import { buildBackgroundFilterGraph, generateVignettePgmBuffer } from "../backgroundFilters.js";
+import { getFfmpegPath, isBinaryAvailable } from "../binaries.js";
 import {
   buildFfmpegArgs,
   generateGradientPpmBuffer,
@@ -28,6 +30,7 @@ import {
   getVisualizerPixelSize,
   resolveExportTargetPath,
   saveExportFileAtomically,
+  startExportJob,
 } from "../ffmpegExporter.js";
 
 describe("buildFfmpegArgs", () => {
@@ -1049,4 +1052,217 @@ describe("generateGradientPpmBuffer", () => {
     expect(res.args).toContain("[aout]");
     expect(res.args).not.toContain("0:a:0");
   });
+
+  it("isolates pad labels via padPrefix and builds multi-BG xfade/concat graphs with -filter_complex_script and heat warp", () => {
+    const prefixed = buildBackgroundFilterGraph({
+      hasBgImage: true,
+      bgInputIdx: 0,
+      vignetteMaskInputIdx: -1,
+      width: 1280,
+      height: 720,
+      fps: 1,
+      durationSec: 1,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image",
+        effect: "duotone",
+        effectIntensity: 0.6,
+        overlayMode: "dim",
+        overlayOpacity: 0.4,
+      },
+      singleFrame: true,
+      padPrefix: "c2_",
+    });
+    expect(prefixed.outputLabel).toBe("c2_bgoverlay");
+    expect(prefixed.filters.join(";")).toContain("[c2_dtorig][c2_dtsrc]");
+    expect(prefixed.filters.join(";")).toContain("[c2_dimbase][c2_dimfill]");
+
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      preparedBgClips: [
+        {
+          fileName: "bg_clip_0.png",
+          startSec: 0,
+          endSec: 10,
+          transitionOut: "crossfade",
+          transitionOutMs: 1000,
+          hasVisibleImage: true,
+        },
+        {
+          fileName: "bg_clip_1.png",
+          startSec: 10,
+          endSec: 20,
+          transitionOut: "cut",
+          transitionOutMs: 500,
+          hasVisibleImage: true,
+        },
+        {
+          fileName: "bg_clip_2.png",
+          startSec: 20,
+          endSec: 30,
+          transitionOut: "cut",
+          transitionOutMs: 500,
+          hasVisibleImage: false,
+        },
+      ],
+      filterComplexScriptFileName: "filter_complex.txt",
+      heatWarpMaps: {
+        xMapFileName: "heat_xmap.mov",
+        yMapFileName: "heat_ymap.mov",
+        mapW: 160,
+        mapH: 90,
+      },
+      assFileName: "subtitles.ass",
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: DEFAULT_BACKGROUND_CONFIG,
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    expect(res.args).toContain("-/filter_complex");
+    expect(res.args).toContain("filter_complex.txt");
+    expect(res.args).not.toContain("-filter_complex");
+    expect(res.args).toContain("bg_clip_0.png");
+    expect(res.args).toContain("bg_clip_1.png");
+    expect(res.args).toContain("bg_clip_2.png");
+    expect(res.filterComplex).toContain(
+      "[bgseg0][bgseg1]xfade=transition=fade:duration=1.0000:offset=9.0000,settb=1/30[bgst1]"
+    );
+    expect(res.filterComplex).toContain(
+      "[bgst1][bgseg2]concat=n=2:v=1:a=0,settb=1/30[bgseq_raw]"
+    );
+    expect(res.filterComplex).toContain("[bgseq]format=gbrp[bgprewarp]");
+    expect(res.filterComplex).toContain("displace=edge=smear,format=yuv420p[bgwarped]");
+    expect(res.filterComplex).toContain("[bgwarped]ass=subtitles.ass[vout]");
+  });
+
+  it("exports a real 2-clip multi-background crossfade MP4 end-to-end with FFmpeg", async () => {
+    if (!isBinaryAvailable(getFfmpegPath())) return;
+
+    const fixtureDir = path.resolve(process.cwd(), "server", "tmp", "test-multi-bg-export");
+    rmSync(fixtureDir, { recursive: true, force: true });
+    mkdirSync(fixtureDir, { recursive: true });
+
+    try {
+      const audioPath = path.join(fixtureDir, "tone.wav");
+      const genAudio = spawnSync(
+        getFfmpegPath(),
+        [
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:duration=2.0",
+          "-ar",
+          "44100",
+          "-ac",
+          "2",
+          audioPath,
+        ],
+        { stdio: "ignore" }
+      );
+      expect(genAudio.status).toBe(0);
+
+      const img1Path = path.join(fixtureDir, "bg1.ppm");
+      const img2Path = path.join(fixtureDir, "bg2.ppm");
+      writeFileSync(img1Path, generateGradientPpmBuffer(64, 36, ["#3771c8", "#1a3a6a"], "horizontal"));
+      writeFileSync(img2Path, generateGradientPpmBuffer(64, 36, ["#ff6600", "#00aa00"], "vertical"));
+
+      const destMp4 = path.join(fixtureDir, "multi_bg_out.mp4");
+      const job = await startExportJob({
+        audio: {
+          id: "aud_test_mbg",
+          kind: "audio",
+          originalName: "tone.wav",
+          mimeType: "audio/wav",
+          sizeBytes: statSync(audioPath).size,
+          filePath: audioPath,
+          durationSec: 2.0,
+        },
+        backgroundClipAssets: {
+          bg_1: {
+            id: "bg_1",
+            kind: "image",
+            originalName: "bg1.ppm",
+            mimeType: "image/x-portable-pixmap",
+            sizeBytes: statSync(img1Path).size,
+            filePath: img1Path,
+            width: 64,
+            height: 36,
+          },
+          bg_2: {
+            id: "bg_2",
+            kind: "image",
+            originalName: "bg2.ppm",
+            mimeType: "image/x-portable-pixmap",
+            sizeBytes: statSync(img2Path).size,
+            filePath: img2Path,
+            width: 64,
+            height: 36,
+          },
+        },
+        background: {
+          ...DEFAULT_BACKGROUND_CONFIG,
+          mode: "image",
+          imageAssetId: "bg_1",
+          clips: [
+            {
+              ...DEFAULT_BACKGROUND_CONFIG,
+              id: "clip_0",
+              mode: "image",
+              imageAssetId: "bg_1",
+              startSec: 0,
+              endSec: 1.25,
+              transitionOut: "crossfade",
+              transitionOutMs: 400,
+              overlayMode: "dim",
+              overlayOpacity: 0.2,
+            },
+            {
+              ...DEFAULT_BACKGROUND_CONFIG,
+              id: "clip_1",
+              mode: "image",
+              imageAssetId: "bg_2",
+              startSec: 1.25,
+              endSec: 2.5,
+              transitionOut: "cut",
+              transitionOutMs: 500,
+              effect: "sepia",
+              effectIntensity: 0.5,
+            },
+          ],
+        },
+        logo: DEFAULT_LOGO_CONFIG,
+        style: DEFAULT_LYRICS_STYLE,
+        visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+        exportConfig: {
+          ...DEFAULT_EXPORT_CONFIG,
+          resolution: "720p",
+          aspectRatio: "16:9",
+          audioStartSec: 0.5,
+          outputName: "multi_bg_out",
+        },
+        cues: [{ id: "c1", startSec: 0.2, endSec: 1.5, text: "Multi-BG Crossfade!" }],
+        destinationPath: destMp4,
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        const doneCheck = () => {
+          if (job.status === "done") resolve();
+          else if (job.status === "error" || job.status === "cancelled") {
+            reject(new Error(job.error || job.message));
+          }
+        };
+        job.emitter.on("progress", doneCheck);
+        doneCheck();
+      });
+
+      expect(existsSync(destMp4)).toBe(true);
+      expect(statSync(destMp4).size).toBeGreaterThan(5000);
+    } finally {
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  }, 20000);
 });

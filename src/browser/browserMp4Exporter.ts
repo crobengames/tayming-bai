@@ -6,6 +6,7 @@ import {
   Output,
 } from "mediabunny";
 import {
+  collectViewBgAssetIds,
   collectViewCharBgAssetIds,
   getCurrentYearString,
   needsTextAudioEnergy,
@@ -248,6 +249,10 @@ async function runBrowserMp4Export(
       getBrowserMediaRecord(payload.background.imageAssetId),
       getBrowserMediaRecord(payload.logo.assetId),
     ]);
+    const bgClipIds = collectViewBgAssetIds(payload.background);
+    const bgClipRecs = await Promise.all(
+      bgClipIds.map(async (id) => ({ id, rec: await getBrowserMediaRecord(id) }))
+    );
     const charBgIds = collectViewCharBgAssetIds({
       style: payload.style,
       titleCard: payload.titleCard,
@@ -256,11 +261,19 @@ async function runBrowserMp4Export(
     const charBgRecs = await Promise.all(
       charBgIds.map(async (id) => ({ id, rec: await getBrowserMediaRecord(id) }))
     );
-    const [bgImage, logoImage, ...loadedCharBgs] = await Promise.all([
+    const [bgImage, logoImage, loadedBgClips, loadedCharBgs] = await Promise.all([
       loadHtmlImage(bgRec?.asset.url),
       loadHtmlImage(logoRec?.asset.url),
-      ...charBgRecs.map((entry) => loadHtmlImage(entry.rec?.asset.url)),
+      Promise.all(bgClipRecs.map((entry) => loadHtmlImage(entry.rec?.asset.url))),
+      Promise.all(charBgRecs.map((entry) => loadHtmlImage(entry.rec?.asset.url))),
     ]);
+    const bgImages: Record<string, HTMLImageElement | null> = {};
+    if (payload.background.imageAssetId && bgImage) {
+      bgImages[payload.background.imageAssetId] = bgImage;
+    }
+    bgClipRecs.forEach((entry, idx) => {
+      bgImages[entry.id] = loadedBgClips[idx] ?? null;
+    });
     const charBgImages: Record<string, HTMLImageElement | null> = {};
     charBgRecs.forEach((entry, idx) => {
       charBgImages[entry.id] = loadedCharBgs[idx] ?? null;
@@ -326,6 +339,7 @@ async function runBrowserMp4Export(
       fadeConfig,
       background: payload.background,
       bgImage,
+      bgImages,
       particles: payload.particles,
       logo: payload.logo,
       logoImage,

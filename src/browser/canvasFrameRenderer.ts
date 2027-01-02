@@ -14,6 +14,7 @@ import {
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
+  resolveBackgroundClips,
   type BackgroundConfig,
   type CardVisualStyleConfig,
   type EndCardConfig,
@@ -80,7 +81,11 @@ import {
   type VisualizerFrame,
   type VisualizerTrackData,
 } from "../shared/visualizerEngine";
-import { renderBackgroundToCanvas } from "../utils/backgroundCanvas";
+import {
+  renderBackgroundSequenceToCanvas,
+  renderBackgroundToCanvas,
+  type BgImageSource,
+} from "../utils/backgroundCanvas";
 import {
   drawHeatWarpedBackgroundToCanvas,
   drawParticlesToCanvas,
@@ -129,6 +134,7 @@ export function createCanvasFrameRenderer(params: {
   fadeConfig: ResolvedExportFadeConfig;
   background: BackgroundConfig;
   bgImage: HTMLImageElement | null;
+  bgImages?: Readonly<Record<string, BgImageSource | undefined>>;
   particles?: ParticlesConfig;
   logo: LogoConfig;
   logoImage: HTMLImageElement | null;
@@ -154,6 +160,7 @@ export function createCanvasFrameRenderer(params: {
     trimRange,
     fadeConfig,
     bgImage,
+    bgImages,
     logoImage,
     visualizerTrack,
     clippedCues,
@@ -193,16 +200,37 @@ export function createCanvasFrameRenderer(params: {
   const normalizedEndText = normalizeTitleCardText(params.endCardText);
   const orderedLayers = normalizeLayerOrder(params.layerOrder);
 
-  // 1. Pre-render static background once into an offscreen canvas
+  // 1. Resolve background sequence & prepare offscreen canvas (pre-rendered for single-BG, streaming LRU for multi-BG)
+  const bgClips = resolveBackgroundClips(normalizedBg, clipDurationSec);
+  const usesMultiBg =
+    bgClips.length > 1 || (bgClips.length === 1 && bgClips[0].startSec > 0.005);
+
+  const getClipImage = (assetId: string | undefined): BgImageSource => {
+    if (!assetId) return null;
+    const fromMap = bgImages?.[assetId];
+    if (fromMap) return fromMap;
+    if (normalizedBg.imageAssetId === assetId) return bgImage;
+    return null;
+  };
+
   const bgCanvas = document.createElement("canvas");
   bgCanvas.width = width;
   bgCanvas.height = height;
-  renderBackgroundToCanvas(bgCanvas, bgImage, normalizedBg);
+  let lastBgSignature = "";
+  let bgRevision = 1;
 
-  const hasBgImageVisible = isBackgroundImageVisible(
-    normalizedBg,
-    Boolean(bgImage && bgImage.naturalWidth > 0)
-  );
+  if (!usesMultiBg) {
+    renderBackgroundToCanvas(bgCanvas, bgImage, normalizedBg);
+  }
+
+  const hasBgImageVisible = usesMultiBg
+    ? bgClips.some(
+        (c) =>
+          c.mode === "image" &&
+          c.imageVisible !== false &&
+          Boolean(getClipImage(c.imageAssetId))
+      )
+    : isBackgroundImageVisible(normalizedBg, Boolean(bgImage && bgImage.naturalWidth > 0));
   const useHeatWarp =
     normalizedParticles.enabled &&
     normalizedParticles.effect === "super-heat" &&
@@ -935,11 +963,28 @@ export function createCanvasFrameRenderer(params: {
 
   const renderFrame = (clipTimeSec: number) => {
     ctx.clearRect(0, 0, width, height);
-    if (useHeatWarp) {
+
+    let frameHasVisibleBgImage = hasBgImageVisible;
+    if (usesMultiBg) {
+      const seqState = renderBackgroundSequenceToCanvas({
+        canvas: bgCanvas,
+        clips: bgClips,
+        masterTimeSec: clipTimeSec,
+        getClipImage,
+        fallbackColor: normalizedBg.color,
+      });
+      frameHasVisibleBgImage = seqState.hasVisibleImage;
+      if (seqState.isCrossfading || seqState.signature !== lastBgSignature) {
+        lastBgSignature = seqState.signature;
+        bgRevision += 1;
+      }
+    }
+
+    if (useHeatWarp && frameHasVisibleBgImage) {
       heatWarpScratch = drawHeatWarpedBackgroundToCanvas({
         targetCtx: ctx,
         sourceCanvas: bgCanvas,
-        sourceRevision: 1,
+        sourceRevision: bgRevision,
         targetWidth: width,
         targetHeight: height,
         timeSec: trimRange.startSec + clipTimeSec,

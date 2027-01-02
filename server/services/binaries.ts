@@ -1,4 +1,48 @@
+import { spawnSync } from "node:child_process";
 import path from "node:path";
+
+export type FilterComplexScriptFlag = "-/filter_complex" | "-filter_complex_script";
+
+const binaryAvailableCache = new Map<string, boolean>();
+const filterComplexFlagCache = new Map<string, FilterComplexScriptFlag>();
+
+/** Checks whether a CLI binary (e.g. ffmpeg/ffprobe) is executable (cached per path). */
+export function isBinaryAvailable(binPath: string): boolean {
+  const cached = binaryAvailableCache.get(binPath);
+  if (cached !== undefined) return cached;
+  const res = spawnSync(binPath, ["-version"], { stdio: "ignore" });
+  const ok = !res.error && res.status === 0;
+  binaryAvailableCache.set(binPath, ok);
+  return ok;
+}
+
+/**
+ * Returns the FFmpeg flag to read a complex filtergraph from a file:
+ * - FFmpeg 7.0+ (including 8.x/9.x, which removed `-filter_complex_script`): `-/filter_complex`
+ * - Legacy FFmpeg 4.x–6.x: `-filter_complex_script`
+ */
+export function getFilterComplexScriptFlag(ffmpegBin = getFfmpegPath()): FilterComplexScriptFlag {
+  const cached = filterComplexFlagCache.get(ffmpegBin);
+  if (cached) return cached;
+
+  let flag: FilterComplexScriptFlag = "-/filter_complex";
+  try {
+    const res = spawnSync(ffmpegBin, ["-version"], { encoding: "utf8" });
+    const firstLine = (res.stdout || "").split(/\r?\n/)[0] || "";
+    const match = firstLine.match(/ffmpeg version\s+n?(\d+)\./i);
+    if (match) {
+      const major = Number.parseInt(match[1], 10);
+      if (Number.isFinite(major) && major > 0 && major < 7) {
+        flag = "-filter_complex_script";
+      }
+    }
+  } catch {
+    // Default to modern -/filter_complex
+  }
+
+  filterComplexFlagCache.set(ffmpegBin, flag);
+  return flag;
+}
 
 /**
  * Resolves the FFmpeg executable path.

@@ -1,4 +1,4 @@
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -8,6 +8,9 @@ import {
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
+  resolveBackgroundClips,
+  type BackgroundClip,
+  type BackgroundClipTransition,
   type BackgroundConfig,
   type EndCardConfig,
   type ExportConfig,
@@ -34,8 +37,11 @@ import {
   generateEndCardAss,
   generateTitleCardAss,
 } from "./assGenerator.js";
-import { generateVignettePgmBuffer } from "./backgroundFilters.js";
-import { getFontsDir } from "./binaries.js";
+import {
+  buildBackgroundFilterGraph,
+  generateVignettePgmBuffer,
+} from "./backgroundFilters.js";
+import { getFfmpegPath, getFilterComplexScriptFlag, getFontsDir } from "./binaries.js";
 import {
   renderEndCardColorOverlayMovie,
   renderLyricsColorOverlayMovie,
@@ -63,6 +69,15 @@ export interface PreparedCardOverlayAssets {
   colorOverlay?: RenderedColorOverlayMovie;
 }
 
+export interface PreparedBgClipFrame {
+  fileName: string;
+  startSec: number;
+  endSec: number;
+  transitionOut: BackgroundClipTransition;
+  transitionOutMs: number;
+  hasVisibleImage: boolean;
+}
+
 export interface PreparedExportOverlays {
   vizTrack: VisualizerTrackData | null;
   assFileName?: string;
@@ -74,6 +89,114 @@ export interface PreparedExportOverlays {
   endCard: PreparedCardOverlayAssets;
   fontsDirName?: string;
   vignetteMaskFileName?: string;
+  preparedBgClips?: PreparedBgClipFrame[];
+}
+
+async function bakeSingleBgClipPng(params: {
+  jobDir: string;
+  clipIndex: number;
+  clip: BackgroundClip;
+  clipAsset?: StoredAsset;
+  width: number;
+  height: number;
+  isCancelled: () => boolean;
+  onProcess: (proc: ChildProcess) => void;
+}): Promise<PreparedBgClipFrame> {
+  const { jobDir, clipIndex, clip, clipAsset, width, height, isCancelled, onProcess } = params;
+  const outFileName = `bg_clip_${clipIndex}.png`;
+  const hasClipImg = Boolean(clip.mode === "image" && clip.imageVisible !== false && clipAsset);
+  let vigFileName: string | undefined;
+
+  if (hasClipImg && clip.overlayMode === "vignette" && clip.overlayOpacity > 0) {
+    vigFileName = `bg_clip_vig_${clipIndex}.pgm`;
+    const vigBuf = generateVignettePgmBuffer(
+      width,
+      height,
+      clip.overlayOpacity,
+      clip.vignetteSoftness
+    );
+    await writeFile(path.join(jobDir, vigFileName), vigBuf);
+  }
+
+  if (isCancelled()) throw new Error("Export cancelled.");
+
+  const args: string[] = ["-y"];
+  let bgInputIdx = -1;
+  let vigInputIdx = -1;
+  let nextIdx = 0;
+  if (hasClipImg && clipAsset) {
+    bgInputIdx = nextIdx++;
+    args.push("-i", clipAsset.filePath);
+  }
+  if (vigFileName) {
+    vigInputIdx = nextIdx++;
+    args.push("-i", vigFileName);
+  }
+
+  const graph = buildBackgroundFilterGraph({
+    hasBgImage: hasClipImg,
+    bgInputIdx,
+    vignetteMaskInputIdx: vigInputIdx,
+    width,
+    height,
+    fps: 1,
+    durationSec: 1,
+    background: clip,
+    imageWidth: clipAsset?.width,
+    imageHeight: clipAsset?.height,
+    singleFrame: true,
+    padPrefix: `c${clipIndex}_`,
+  });
+
+  const filterScriptName = `bg_clip_${clipIndex}.filter.txt`;
+  await writeFile(path.join(jobDir, filterScriptName), graph.filters.join(";"), "utf8");
+
+  const ffmpegBin = getFfmpegPath();
+  args.push(
+    getFilterComplexScriptFlag(ffmpegBin),
+    filterScriptName,
+    "-map",
+    `[${graph.outputLabel}]`,
+    "-frames:v",
+    "1",
+    "-update",
+    "1",
+    outFileName
+  );
+
+  await new Promise<void>((resolve, reject) => {
+    const proc = spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["ignore", "ignore", "pipe"] });
+    onProcess(proc);
+    let stderrTail = "";
+    proc.stderr.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk.toString()).slice(-1200);
+    });
+    proc.once("error", reject);
+    proc.once("close", (code) => {
+      if (isCancelled()) {
+        reject(new Error("Export cancelled."));
+        return;
+      }
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(
+          new Error(
+            `Failed to pre-render background clip #${clipIndex + 1} (exit ${code}): ${stderrTail.trim()}`
+          )
+        );
+      }
+    });
+  });
+
+  return {
+    fileName: outFileName,
+    startSec: clip.startSec,
+    endSec: clip.endSec,
+    transitionOut: clip.transitionOut,
+    transitionOutMs: clip.transitionOutMs,
+    hasVisibleImage: hasClipImg,
+  };
 }
 
 function prepareCardOverlay(params: {
@@ -299,6 +422,7 @@ export async function prepareExportOverlays(params: {
   jobDir: string;
   audio: StoredAsset;
   backgroundImage?: StoredAsset;
+  backgroundClipAssets?: Readonly<Record<string, StoredAsset>>;
   normalizedBg: BackgroundConfig;
   normalizedParticles: ParticlesConfig;
   style: LyricsStyleConfig;
@@ -325,6 +449,7 @@ export async function prepareExportOverlays(params: {
     jobDir,
     audio,
     backgroundImage,
+    backgroundClipAssets,
     normalizedBg,
     normalizedParticles,
     style,
@@ -602,8 +727,52 @@ export async function prepareExportOverlays(params: {
     }
   }
 
+  const resolvedBgClips = resolveBackgroundClips(normalizedBg, progressDurationSec);
+  const usesMultiBgSequence =
+    resolvedBgClips.length > 1 ||
+    (resolvedBgClips.length === 1 && resolvedBgClips[0].startSec > 0.01);
+
+  let preparedBgClips: PreparedBgClipFrame[] | undefined;
+  if (usesMultiBgSequence) {
+    const baked: PreparedBgClipFrame[] = new Array(resolvedBgClips.length);
+    const BATCH_SIZE = 4;
+    pendingWrites.push(
+      (async () => {
+        for (let start = 0; start < resolvedBgClips.length; start += BATCH_SIZE) {
+          if (isCancelled()) throw new Error("Export cancelled.");
+          const slice = resolvedBgClips.slice(start, start + BATCH_SIZE);
+          const results = await Promise.all(
+            slice.map((clip, offset) => {
+              const clipIdx = start + offset;
+              const assetId = clip.imageAssetId;
+              const clipAsset = assetId
+                ? backgroundClipAssets?.[assetId] ??
+                  (backgroundImage?.id === assetId ? backgroundImage : undefined)
+                : undefined;
+              return bakeSingleBgClipPng({
+                jobDir,
+                clipIndex: clipIdx,
+                clip,
+                clipAsset,
+                width,
+                height,
+                isCancelled,
+                onProcess,
+              });
+            })
+          );
+          results.forEach((res, offset) => {
+            baked[start + offset] = res;
+          });
+        }
+        preparedBgClips = baked;
+      })()
+    );
+  }
+
   let vignetteMaskFileName: string | undefined;
   if (
+    !usesMultiBgSequence &&
     normalizedBg.mode === "image" &&
     normalizedBg.imageVisible &&
     Boolean(backgroundImage) &&
@@ -634,5 +803,6 @@ export async function prepareExportOverlays(params: {
     endCard: preparedEndCard,
     fontsDirName,
     vignetteMaskFileName,
+    preparedBgClips,
   };
 }
