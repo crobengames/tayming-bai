@@ -11,8 +11,7 @@ import {
   type TitleCardText,
   type TitleCardTransition,
 } from "../../src/shared/types.js";
-import { applyOffset, sanitizeCues } from "../../src/shared/subtitles.js";
-import { clipCuesToRange } from "../../src/shared/exportTiming.js";
+import { resolveClipCues } from "../../src/shared/exportTiming.js";
 import {
   computeMaxCharsPerLine,
   computeNextCenterOffsetUnits,
@@ -34,7 +33,6 @@ import {
   computeTitleCardLayout,
   resolveEndCardTiming,
   resolveTitleCardTiming,
-  shiftCuesByDelay,
   TITLE_CARD_SLIDE_OFFSET_MULT,
   TITLE_CARD_ZOOM_MIN_SCALE,
   type ResolvedCardTimingBase,
@@ -263,26 +261,11 @@ interface AssOptions {
  * optional Start/End clip trimming, and dual-pass gradient compositing.
  */
 export function generateAssSubtitle(opts: AssOptions): string {
-  const { style, width, height, offsetMs, maxDurationSec } = opts;
+  const { style, width, height } = opts;
   const renderPass: AssRenderPass = opts.renderPass ?? "full";
   const isGradientBase = renderPass === "gradient-base";
   const isGradientMask = renderPass === "gradient-mask";
-  const fullShifted = applyOffset(sanitizeCues(opts.cues, maxDurationSec), offsetMs, maxDurationSec);
-  const hasTrim =
-    typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
-  const clippedCues = hasTrim
-    ? clipCuesToRange(
-        fullShifted,
-        opts.trimStartSec ?? 0,
-        opts.trimEndSec ??
-          maxDurationSec ??
-          fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
-      )
-    : fullShifted;
-  const cues =
-    opts.introDeadAirSec && opts.introDeadAirSec > 0
-      ? shiftCuesByDelay(clippedCues, opts.introDeadAirSec)
-      : clippedCues;
+  const cues = resolveClipCues(opts);
 
   const scaleFactor = Math.min(width, height) / 1080;
   const activeFontSize = Math.max(16, Math.round(style.fontSizePx * scaleFactor));
@@ -726,35 +709,6 @@ function buildTitleCardEventsForBlock(params: {
   ];
 }
 
-function resolveClipCuesForCard(opts: {
-  cues: LyricCue[];
-  offsetMs: number;
-  maxDurationSec?: number;
-  trimStartSec?: number;
-  trimEndSec?: number;
-  introDeadAirSec?: number;
-}): LyricCue[] {
-  const fullShifted = applyOffset(
-    sanitizeCues(opts.cues, opts.maxDurationSec),
-    opts.offsetMs,
-    opts.maxDurationSec
-  );
-  const hasTrim =
-    typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
-  const clipped = hasTrim
-    ? clipCuesToRange(
-        fullShifted,
-        opts.trimStartSec ?? 0,
-        opts.trimEndSec ??
-          opts.maxDurationSec ??
-          fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
-      )
-    : fullShifted;
-  return opts.introDeadAirSec && opts.introDeadAirSec > 0
-    ? shiftCuesByDelay(clipped, opts.introDeadAirSec)
-    : clipped;
-}
-
 function renderCardAssDocument(params: {
   commentLabel: string;
   config: CardVisualStyleConfig & { transitionEffect: TitleCardTransition };
@@ -913,7 +867,7 @@ function renderCardAssDocument(params: {
  * Returns null when the Title Card should not render (disabled, empty, or skipped).
  */
 export function generateTitleCardAss(opts: TitleCardAssOptions): string | null {
-  const clipCues = resolveClipCuesForCard(opts);
+  const clipCues = resolveClipCues(opts);
   const timing = resolveTitleCardTiming({
     config: opts.config,
     text: opts.text,
@@ -941,7 +895,7 @@ export function generateTitleCardAss(opts: TitleCardAssOptions): string | null {
  * Returns null when the End Card should not render (disabled, empty, or skipped).
  */
 export function generateEndCardAss(opts: EndCardAssOptions): string | null {
-  const clipCues = resolveClipCuesForCard(opts);
+  const clipCues = resolveClipCues(opts);
   const timing = resolveEndCardTiming({
     config: opts.config,
     text: opts.text,

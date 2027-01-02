@@ -1,4 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer } from "../../server.js";
@@ -59,6 +61,10 @@ describe("server binary & portable path resolution", () => {
   });
 
   it("falls back automatically to an ephemeral port when preferredPort is already occupied", async () => {
+    // Isolate tmp dir so startup sweep never interferes with parallel integration tests
+    const isolatedTmp = await mkdtemp(path.join(os.tmpdir(), "tayming-binaries-test-"));
+    process.env.TAYMING_TMP_DIR = isolatedTmp;
+
     // Occupy a random port on 127.0.0.1 first
     const blocker = net.createServer();
     const busyPort = await new Promise<number>((resolve, reject) => {
@@ -87,6 +93,7 @@ describe("server binary & portable path resolution", () => {
     } finally {
       await running.close();
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      await rm(isolatedTmp, { recursive: true, force: true }).catch(() => {});
     }
   });
 });

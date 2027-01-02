@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  resolveClipCues,
   resolveExportTrimRange,
   resolvePlayStartDecision,
   resolveRestartTargetSec,
@@ -172,6 +173,27 @@ describe("context-aware playback and restart boundaries", () => {
       expect(
         shouldBindTrimEndOnSeek({ targetSec: 60, trimRange: trimmed, isPlaying: true })
       ).toBe(true);
+    });
+  });
+
+  describe("resolveClipCues", () => {
+    it("applies offset, clips to trim window, and shifts by intro dead air", () => {
+      const result = resolveClipCues({
+        cues: [
+          { id: "a", startSec: 1, endSec: 4, text: "Before" },
+          { id: "b", startSec: 10, endSec: 14, text: "Inside" },
+          { id: "c", startSec: 25, endSec: 28, text: "After" },
+        ],
+        offsetMs: 500,
+        maxDurationSec: 30,
+        trimStartSec: 10,
+        trimEndSec: 20,
+        introDeadAirSec: 2,
+      });
+      expect(result).toHaveLength(1);
+      expect(result[0].id).toBe("b");
+      expect(result[0].startSec).toBeCloseTo(2.5, 2);
+      expect(result[0].endSec).toBeCloseTo(6.5, 2);
     });
   });
 });

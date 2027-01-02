@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import type { ParticlesConfig } from "../../src/shared/types.js";
 import { normalizeParticlesConfig } from "../../src/shared/types.js";
 import {
@@ -18,7 +18,7 @@ import {
   renderParticlesToRgba,
 } from "../../src/shared/particleRenderer.js";
 import type { VisualizerTrackData } from "../../src/shared/visualizerEngine.js";
-import { getFfmpegPath } from "./binaries.js";
+import { createDrainWaiter, endStdinSafely, spawnRawPipeEncoder } from "./ffmpegRawPipe.js";
 
 export interface RenderedParticlesOverlay {
   fileName: string;
@@ -34,98 +34,95 @@ export interface RenderedHeatWarpMaps {
   mapH: number;
 }
 
-function createDrainWaiter(stdin: NodeJS.WritableStream, isClosed: () => boolean): () => Promise<void> {
-  return () =>
-    new Promise<void>((resolve) => {
-      if (isClosed() || ("destroyed" in stdin && Boolean((stdin as { destroyed?: boolean }).destroyed))) {
-        resolve();
-        return;
-      }
-      const cleanup = () => {
-        stdin.off("drain", onDone);
-        stdin.off("close", onDone);
-        stdin.off("error", onDone);
-      };
-      const onDone = () => {
-        cleanup();
-        resolve();
-      };
-      stdin.once("drain", onDone);
-      stdin.once("close", onDone);
-      stdin.once("error", onDone);
-    });
-}
-
-function spawnRawPipeEncoder(params: {
-  jobDir: string;
-  fileName: string;
-  width: number;
-  height: number;
-  fps: number;
-  inputPixFmt: "rgba" | "gray";
-  outputPixFmt: "argb" | "gray";
-  onProcess?: (proc: ChildProcess) => void;
-}): {
-  proc: ChildProcess;
-  done: Promise<void>;
+async function pumpParticleFramesToStdin(params: {
+  stdin: NodeJS.WritableStream;
   isClosed: () => boolean;
   waitForDrain: () => Promise<void>;
-} {
-  const { jobDir, fileName, width, height, fps, inputPixFmt, outputPixFmt, onProcess } = params;
-  const ffmpegBin = getFfmpegPath();
-  const args = [
-    "-y",
-    "-f",
-    "rawvideo",
-    "-pix_fmt",
-    inputPixFmt,
-    "-s",
-    `${width}x${height}`,
-    "-r",
-    String(fps),
-    "-i",
-    "pipe:0",
-    "-c:v",
-    "qtrle",
-    "-pix_fmt",
-    outputPixFmt,
-    fileName,
-  ];
+  normalized: ParticlesConfig;
+  renderW: number;
+  renderH: number;
+  fps: number;
+  durationSec: number;
+  audioClipDurationSec?: number;
+  introDeadAirSec: number;
+  trimRange: ExportTrimRange;
+  fadeConfig: ResolvedExportFadeConfig;
+  visualizerTrack: VisualizerTrackData | null;
+  isCancelled: () => boolean;
+  onProgress?: (fraction: number) => void;
+}): Promise<boolean> {
+  const {
+    stdin,
+    isClosed,
+    waitForDrain,
+    normalized,
+    renderW,
+    renderH,
+    fps,
+    durationSec,
+    audioClipDurationSec,
+    introDeadAirSec,
+    trimRange,
+    fadeConfig,
+    visualizerTrack,
+    isCancelled,
+    onProgress,
+  } = params;
 
-  const proc = spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "ignore", "pipe"] });
-  onProcess?.(proc);
+  const totalFrames = Math.max(1, Math.ceil(durationSec * fps) + 1);
+  const frameBytes = renderW * renderH * 4;
+  // Double-buffer RGBA frames so stdin.write never aliases a mutated buffer while queued
+  const buffers = [Buffer.allocUnsafe(frameBytes), Buffer.allocUnsafe(frameBytes)];
+  const scratch = createParticleRenderScratch();
+  const s = stdin as NodeJS.WritableStream & { destroyed?: boolean };
 
-  let stderrTail = "";
-  proc.stderr?.on("data", (chunk) => {
-    stderrTail = (stderrTail + chunk.toString()).slice(-1500);
-  });
+  let aborted = false;
+  let lastReportedPct = -1;
+  try {
+    for (let f = 0; f < totalFrames; f++) {
+      if (isCancelled() || isClosed() || s.destroyed) {
+        aborted = isCancelled();
+        break;
+      }
 
-  let closed = false;
-  const stdin = proc.stdin;
-  if (stdin) {
-    stdin.on("error", () => {
-      closed = true;
-    });
-    stdin.on("close", () => {
-      closed = true;
-    });
-  } else {
-    closed = true;
+      const simTimeSec = trimRange.startSec + f / fps;
+      const audioRelSec = f / fps - introDeadAirSec;
+      const inAudioWindow =
+        audioRelSec >= -0.001 &&
+        (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
+      let audioEnergy = 0;
+      if (inAudioWindow && visualizerTrack && normalized.audioReactivity > 0.001) {
+        const sourceAudioTimeSec = trimRange.startSec + audioRelSec;
+        const { audioGain } = computeFadeGainAtTime({
+          timeSec: sourceAudioTimeSec,
+          trimRange,
+          fade: fadeConfig,
+        });
+        audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceAudioTimeSec, audioGain);
+      }
+
+      const buf = buffers[f & 1];
+      renderParticlesToRgba(buf, renderW, renderH, normalized, simTimeSec, audioEnergy, scratch);
+
+      const ok = stdin.write(buf);
+      if (!ok) {
+        await waitForDrain();
+      } else if ((f & 7) === 7) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+
+      if (onProgress) {
+        const pct = Math.floor(((f + 1) / totalFrames) * 100);
+        if (pct !== lastReportedPct) {
+          lastReportedPct = pct;
+          onProgress((f + 1) / totalFrames);
+        }
+      }
+    }
+  } finally {
+    endStdinSafely(stdin);
   }
-
-  const done = new Promise<void>((resolve, reject) => {
-    proc.on("error", (err) => reject(err));
-    proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(stderrTail.trim() || `FFmpeg overlay encode failed (${code}).`));
-    });
-  });
-
-  const waitForDrain = stdin
-    ? createDrainWaiter(stdin, () => closed)
-    : () => Promise.resolve();
-
-  return { proc, done, isClosed: () => closed, waitForDrain };
+  return aborted;
 }
 
 /**
@@ -146,27 +143,8 @@ export function streamParticlesRgbaFrames(params: {
   visualizerTrack: VisualizerTrackData | null;
   isCancelled: () => boolean;
 }): void {
-  const {
-    proc,
-    renderW,
-    renderH,
-    fps,
-    durationSec,
-    audioClipDurationSec,
-    introDeadAirSec = 0,
-    trimRange,
-    fadeConfig,
-    visualizerTrack,
-    isCancelled,
-  } = params;
-  const stdin = proc.stdin;
+  const stdin = params.proc.stdin;
   if (!stdin) return;
-
-  const normalized = normalizeParticlesConfig(params.particles);
-  const totalFrames = Math.max(1, Math.ceil(durationSec * fps) + 1);
-  const frameBytes = renderW * renderH * 4;
-  const buffers = [Buffer.allocUnsafe(frameBytes), Buffer.allocUnsafe(frameBytes)];
-  const scratch = createParticleRenderScratch();
 
   let closed = false;
   const markClosed = () => {
@@ -177,57 +155,24 @@ export function streamParticlesRgbaFrames(params: {
 
   const waitForDrain = createDrainWaiter(stdin, () => closed);
 
-  void (async () => {
-    try {
-      for (let f = 0; f < totalFrames; f++) {
-        if (closed || isCancelled() || stdin.destroyed) break;
-
-        const simTimeSec = trimRange.startSec + f / fps;
-        const audioRelSec = f / fps - introDeadAirSec;
-        const inAudioWindow =
-          audioRelSec >= -0.001 &&
-          (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
-        let audioEnergy = 0;
-        if (inAudioWindow && visualizerTrack && normalized.audioReactivity > 0.001) {
-          const sourceAudioTimeSec = trimRange.startSec + audioRelSec;
-          const { audioGain } = computeFadeGainAtTime({
-            timeSec: sourceAudioTimeSec,
-            trimRange,
-            fade: fadeConfig,
-          });
-          audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceAudioTimeSec, audioGain);
-        }
-
-        const buf = buffers[f & 1];
-        renderParticlesToRgba(
-          buf,
-          renderW,
-          renderH,
-          normalized,
-          simTimeSec,
-          audioEnergy,
-          scratch
-        );
-
-        const ok = stdin.write(buf);
-        if (!ok) {
-          await waitForDrain();
-        } else if ((f & 7) === 7) {
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-      }
-    } catch {
-      // Ignore broken-pipe / cancellation errors
-    } finally {
-      if (!stdin.destroyed && !stdin.writableEnded) {
-        try {
-          stdin.end();
-        } catch {
-          // Ignore pipe end errors on closing pipe
-        }
-      }
-    }
-  })();
+  void pumpParticleFramesToStdin({
+    stdin,
+    isClosed: () => closed,
+    waitForDrain,
+    normalized: normalizeParticlesConfig(params.particles),
+    renderW: params.renderW,
+    renderH: params.renderH,
+    fps: params.fps,
+    durationSec: params.durationSec,
+    audioClipDurationSec: params.audioClipDurationSec,
+    introDeadAirSec: params.introDeadAirSec ?? 0,
+    trimRange: params.trimRange,
+    fadeConfig: params.fadeConfig,
+    visualizerTrack: params.visualizerTrack,
+    isCancelled: params.isCancelled,
+  }).catch(() => {
+    // Ignore broken-pipe / cancellation errors
+  });
 }
 
 /**
@@ -252,22 +197,7 @@ export async function renderParticlesOverlayMovie(params: {
   onProcess?: (proc: ChildProcess) => void;
   onProgress?: (fraction: number) => void;
 }): Promise<RenderedParticlesOverlay> {
-  const {
-    jobDir,
-    fileName,
-    width,
-    height,
-    fps,
-    durationSec,
-    audioClipDurationSec,
-    introDeadAirSec = 0,
-    trimRange,
-    fadeConfig,
-    visualizerTrack,
-    isCancelled,
-    onProcess,
-    onProgress,
-  } = params;
+  const { jobDir, fileName, width, height, fps, isCancelled, onProcess, onProgress } = params;
 
   const normalized = normalizeParticlesConfig(params.particles);
   const { renderW, renderH, isScaled } = getParticleExportRenderSize(
@@ -275,11 +205,6 @@ export async function renderParticlesOverlayMovie(params: {
     height,
     normalized.effect
   );
-  const totalFrames = Math.max(1, Math.ceil(durationSec * fps) + 1);
-  const frameBytes = renderW * renderH * 4;
-  // Double-buffer RGBA frames so stdin.write never aliases a mutated buffer while queued
-  const buffers = [Buffer.allocUnsafe(frameBytes), Buffer.allocUnsafe(frameBytes)];
-  const scratch = createParticleRenderScratch();
 
   const { proc, done, isClosed, waitForDrain } = spawnRawPipeEncoder({
     jobDir,
@@ -297,64 +222,23 @@ export async function renderParticlesOverlayMovie(params: {
     throw new Error("Failed to open FFmpeg stdin for particle overlay.");
   }
 
-  let aborted = false;
-  try {
-    let lastReportedPct = -1;
-    for (let f = 0; f < totalFrames; f++) {
-      if (isCancelled() || isClosed() || stdin.destroyed) {
-        aborted = isCancelled();
-        break;
-      }
-
-      const simTimeSec = trimRange.startSec + f / fps;
-      const audioRelSec = f / fps - introDeadAirSec;
-      const inAudioWindow =
-        audioRelSec >= -0.001 &&
-        (audioClipDurationSec === undefined || audioRelSec <= audioClipDurationSec + 0.001);
-      let audioEnergy = 0;
-      if (inAudioWindow && visualizerTrack && normalized.audioReactivity > 0.001) {
-        const sourceAudioTimeSec = trimRange.startSec + audioRelSec;
-        const { audioGain } = computeFadeGainAtTime({
-          timeSec: sourceAudioTimeSec,
-          trimRange,
-          fade: fadeConfig,
-        });
-        audioEnergy = sampleParticleAudioEnergy(visualizerTrack, sourceAudioTimeSec, audioGain);
-      }
-
-      const buf = buffers[f & 1];
-      renderParticlesToRgba(
-        buf,
-        renderW,
-        renderH,
-        normalized,
-        simTimeSec,
-        audioEnergy,
-        scratch
-      );
-
-      const ok = stdin.write(buf);
-      if (!ok) {
-        await waitForDrain();
-      } else if ((f & 7) === 7) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-
-      const pct = Math.floor(((f + 1) / totalFrames) * 100);
-      if (pct !== lastReportedPct) {
-        lastReportedPct = pct;
-        onProgress?.((f + 1) / totalFrames);
-      }
-    }
-  } finally {
-    if (!stdin.destroyed && !stdin.writableEnded) {
-      try {
-        stdin.end();
-      } catch {
-        // Ignore pipe end errors on cancel/close
-      }
-    }
-  }
+  const aborted = await pumpParticleFramesToStdin({
+    stdin,
+    isClosed,
+    waitForDrain,
+    normalized,
+    renderW,
+    renderH,
+    fps,
+    durationSec: params.durationSec,
+    audioClipDurationSec: params.audioClipDurationSec,
+    introDeadAirSec: params.introDeadAirSec ?? 0,
+    trimRange: params.trimRange,
+    fadeConfig: params.fadeConfig,
+    visualizerTrack: params.visualizerTrack,
+    isCancelled,
+    onProgress,
+  });
 
   if (aborted || isCancelled()) {
     try {
@@ -372,7 +256,7 @@ export async function renderParticlesOverlayMovie(params: {
 
 /**
  * Renders a compact, seamlessly 4-second looping grayscale X/Y displacement map movie pair
- * for Super Heat's optional Background Heat Warp (`displace=edge=clamp` filter).
+ * for Super Heat's optional Background Heat Warp (`displace=edge=smear` filter).
  */
 export async function renderHeatWarpMapMovies(params: {
   jobDir: string;
@@ -384,6 +268,7 @@ export async function renderHeatWarpMapMovies(params: {
   seed: number;
   strength: number;
   isCancelled: () => boolean;
+  onProcess?: (proc: ChildProcess) => void;
 }): Promise<RenderedHeatWarpMaps> {
   const {
     jobDir,
@@ -395,6 +280,7 @@ export async function renderHeatWarpMapMovies(params: {
     seed,
     strength,
     isCancelled,
+    onProcess,
   } = params;
 
   const { mapW, mapH } = getHeatWarpMapDimensions(videoWidth, videoHeight);
@@ -411,6 +297,7 @@ export async function renderHeatWarpMapMovies(params: {
     fps,
     inputPixFmt: "gray",
     outputPixFmt: "gray",
+    onProcess,
   });
   const encY = spawnRawPipeEncoder({
     jobDir,
@@ -420,6 +307,7 @@ export async function renderHeatWarpMapMovies(params: {
     fps,
     inputPixFmt: "gray",
     outputPixFmt: "gray",
+    onProcess,
   });
 
   const stdinX = encX.proc.stdin;
@@ -460,15 +348,8 @@ export async function renderHeatWarpMapMovies(params: {
       }
     }
   } finally {
-    for (const st of [stdinX, stdinY]) {
-      if (!st.destroyed && !st.writableEnded) {
-        try {
-          st.end();
-        } catch {
-          // Ignore close errors
-        }
-      }
-    }
+    endStdinSafely(stdinX);
+    endStdinSafely(stdinY);
   }
 
   if (aborted || isCancelled()) {

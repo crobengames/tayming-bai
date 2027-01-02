@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { inflateSync } from "node:zlib";
 import {
   normalizeEndCardConfig,
@@ -21,7 +21,7 @@ import {
   type SpriteLineRect,
 } from "../../src/shared/colorEmojiSprites.js";
 import { resolveCueFontFamily } from "../../src/shared/fonts.js";
-import { clipCuesToRange } from "../../src/shared/exportTiming.js";
+import { resolveClipCues } from "../../src/shared/exportTiming.js";
 import {
   computeMaxCharsPerLine,
   computeNextCenterOffsetUnits,
@@ -40,16 +40,15 @@ import {
   evaluateKaraokeCueAtTime,
   evaluateVideokeTracksAtTime,
 } from "../../src/shared/karaoke.js";
-import { applyOffset, findActiveCueIndex, sanitizeCues } from "../../src/shared/subtitles.js";
+import { findActiveCueIndex } from "../../src/shared/subtitles.js";
 import {
   computeTitleCardLayout,
   evaluateTitleCardAtTime,
   resolveEndCardTiming,
   resolveTitleCardTiming,
-  shiftCuesByDelay,
   type ResolvedCardTimingBase,
 } from "../../src/shared/titleCard.js";
-import { getFfmpegPath } from "./binaries.js";
+import { endStdinSafely, spawnRawPipeEncoder } from "./ffmpegRawPipe.js";
 
 export interface DecodedRgbaSprite {
   width: number;
@@ -406,7 +405,7 @@ export function clampCropRect(
 
 /**
  * Streams rendered RGBA frame buffers directly into FFmpeg qtrle ARGB movie encoding
- * with automatic frame deduplication via caller-supplied signature keys.
+ * using a zero-allocation 2-buffer ping-pong pool and pre-render signature deduplication.
  */
 export async function encodeRgbaBufferMovie(params: {
   jobDir: string;
@@ -415,124 +414,112 @@ export async function encodeRgbaBufferMovie(params: {
   cropH: number;
   fps: number;
   totalFrames: number;
+  getFrameSignature?: (frameIndex: number) => string | null;
   renderFrame: (
     frameIndex: number,
     reuseBuf: Buffer
   ) => { signature: string; isEmpty: boolean; buffer?: Buffer };
+  isCancelled?: () => boolean;
+  onProcess?: (proc: ChildProcess) => void;
 }): Promise<void> {
-  const { jobDir, fileName, cropW, cropH, fps, totalFrames, renderFrame } = params;
-  const ffmpegBin = getFfmpegPath();
-
-  const args = [
-    "-y",
-    "-f",
-    "rawvideo",
-    "-pix_fmt",
-    "rgba",
-    "-s",
-    `${cropW}x${cropH}`,
-    "-r",
-    String(fps),
-    "-i",
-    "pipe:0",
-    "-c:v",
-    "qtrle",
-    "-pix_fmt",
-    "argb",
+  const {
+    jobDir,
     fileName,
-  ];
+    cropW,
+    cropH,
+    fps,
+    totalFrames,
+    getFrameSignature,
+    renderFrame,
+    isCancelled,
+    onProcess,
+  } = params;
 
-  await new Promise<void>((resolve, reject) => {
-    const proc = spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "ignore", "pipe"] });
-    let stderrTail = "";
-    proc.stderr?.on("data", (chunk) => {
-      stderrTail = (stderrTail + chunk.toString()).slice(-1500);
-    });
+  const { proc, done, isClosed, waitForDrain } = spawnRawPipeEncoder({
+    jobDir,
+    fileName,
+    width: cropW,
+    height: cropH,
+    fps,
+    inputPixFmt: "rgba",
+    outputPixFmt: "argb",
+    errorLabel: "Text overlay encode",
+    onProcess,
+  });
 
-    let stdinClosed = false;
-    const stdin = proc.stdin;
-    if (!stdin) {
-      reject(new Error("Failed to open FFmpeg stdin for text overlay."));
-      return;
-    }
-    stdin.on("error", () => {
-      stdinClosed = true;
-    });
-    stdin.on("close", () => {
-      stdinClosed = true;
-    });
+  const stdin = proc.stdin;
+  if (!stdin) {
+    throw new Error("Failed to open FFmpeg stdin for text overlay.");
+  }
 
-    const waitForDrain = (): Promise<void> =>
-      new Promise((res) => {
-        if (stdinClosed || stdin.destroyed) {
-          res();
-          return;
+  const frameBytes = cropW * cropH * 4;
+  const emptyFrame = Buffer.alloc(frameBytes);
+  const buffers = [Buffer.alloc(frameBytes), Buffer.alloc(frameBytes)];
+  let activeBufIdx = 0;
+  let cachedSig = "";
+  let cachedBuf: Buffer = emptyFrame;
+  let aborted = false;
+
+  try {
+    for (let f = 0; f < totalFrames; f++) {
+      if (isCancelled?.() || isClosed() || stdin.destroyed) {
+        aborted = Boolean(isCancelled?.());
+        break;
+      }
+
+      let outBuf: Buffer;
+      const preSig = getFrameSignature ? getFrameSignature(f) : null;
+      if (preSig === "") {
+        outBuf = emptyFrame;
+        cachedSig = "";
+        cachedBuf = emptyFrame;
+      } else if (preSig !== null && preSig === cachedSig && cachedSig !== "") {
+        outBuf = cachedBuf;
+      } else {
+        if (frameBytes < 32768 && stdin.writableLength > 0) {
+          await waitForDrain();
         }
-        const cleanup = () => {
-          stdin.off("drain", onDone);
-          stdin.off("close", onDone);
-          stdin.off("error", onDone);
-        };
-        const onDone = () => {
-          cleanup();
-          res();
-        };
-        stdin.once("drain", onDone);
-        stdin.once("close", onDone);
-        stdin.once("error", onDone);
-      });
-
-    proc.on("error", (err) => reject(err));
-    proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(stderrTail.trim() || `Text overlay encode failed (${code}).`));
-    });
-
-    void (async () => {
-      const frameBytes = cropW * cropH * 4;
-      const emptyFrame = Buffer.alloc(frameBytes);
-      let workBuf = Buffer.alloc(frameBytes);
-      let cachedSig = "";
-      let cachedBuf: Buffer = emptyFrame;
-
-      try {
-        for (let f = 0; f < totalFrames; f++) {
-          if (stdinClosed || stdin.destroyed) break;
-          const res = renderFrame(f, workBuf);
-          let outBuf: Buffer;
-          if (res.isEmpty) {
-            outBuf = emptyFrame;
-            cachedSig = "";
-            cachedBuf = emptyFrame;
-          } else if (res.signature && res.signature === cachedSig) {
-            outBuf = cachedBuf;
-          } else {
-            outBuf = res.buffer ?? workBuf;
-            cachedSig = res.signature;
-            cachedBuf = Buffer.from(outBuf);
-            workBuf = Buffer.alloc(frameBytes);
+        const nextIdx = activeBufIdx ^ 1;
+        const workBuf = buffers[nextIdx];
+        const res = renderFrame(f, workBuf);
+        if (res.isEmpty) {
+          outBuf = emptyFrame;
+          cachedSig = "";
+          cachedBuf = emptyFrame;
+        } else if (res.signature && res.signature === cachedSig) {
+          outBuf = cachedBuf;
+        } else {
+          outBuf = res.buffer ?? workBuf;
+          if (outBuf === workBuf) {
+            activeBufIdx = nextIdx;
           }
-
-          const ok = stdin.write(outBuf);
-          if (!ok) {
-            await waitForDrain();
-          } else if ((f & 15) === 15) {
-            await new Promise<void>((r) => setImmediate(r));
-          }
-        }
-      } catch {
-        // Close listener handles error reporting
-      } finally {
-        if (!stdin.destroyed && !stdin.writableEnded) {
-          try {
-            stdin.end();
-          } catch {
-            // Ignore
-          }
+          cachedSig = res.signature;
+          cachedBuf = outBuf;
         }
       }
-    })();
-  });
+
+      const ok = stdin.write(outBuf);
+      if (!ok) {
+        await waitForDrain();
+      } else if ((f & 15) === 15) {
+        await new Promise<void>((r) => setImmediate(r));
+      }
+    }
+  } finally {
+    endStdinSafely(stdin);
+  }
+
+  if (aborted || isCancelled?.()) {
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      // Ignore kill errors
+    }
+    await done.catch(() => {});
+    throw new Error("Export cancelled.");
+  }
+
+  await done;
 }
 
 interface DrawItem {
@@ -553,143 +540,67 @@ async function encodeRgbaOverlayMovie(params: {
   fps: number;
   totalFrames: number;
   getFrameItems: (frameIndex: number) => DrawItem[];
+  isCancelled?: () => boolean;
+  onProcess?: (proc: ChildProcess) => void;
 }): Promise<void> {
-  const { jobDir, fileName, cropW, cropH, fps, totalFrames, getFrameItems } = params;
-  const ffmpegBin = getFfmpegPath();
+  const { jobDir, fileName, cropW, cropH, fps, totalFrames, getFrameItems, isCancelled, onProcess } =
+    params;
 
-  const args = [
-    "-y",
-    "-f",
-    "rawvideo",
-    "-pix_fmt",
-    "rgba",
-    "-s",
-    `${cropW}x${cropH}`,
-    "-r",
-    String(fps),
-    "-i",
-    "pipe:0",
-    "-c:v",
-    "qtrle",
-    "-pix_fmt",
-    "argb",
+  let lastFrameIndex = -1;
+  let lastItems: DrawItem[] = [];
+  let lastSig = "";
+
+  const computeForFrame = (frameIndex: number) => {
+    if (frameIndex === lastFrameIndex) return;
+    lastFrameIndex = frameIndex;
+    lastItems = getFrameItems(frameIndex);
+    lastSig =
+      lastItems.length === 0
+        ? ""
+        : lastItems
+            .map(
+              (it) =>
+                `${it.key}:${Math.round(it.anchorX * 2)}:${Math.round(it.centerY * 2)}:${Math.round(it.scale * 500)}:${Math.round(it.opacity * 255)}:${it.srcClipRect ? `${it.srcClipRect.x},${it.srcClipRect.y},${it.srcClipRect.width},${it.srcClipRect.height}` : ""}`
+            )
+            .join("|");
+  };
+
+  await encodeRgbaBufferMovie({
+    jobDir,
     fileName,
-  ];
-
-  await new Promise<void>((resolve, reject) => {
-    const proc = spawn(ffmpegBin, args, { cwd: jobDir, stdio: ["pipe", "ignore", "pipe"] });
-    let stderrTail = "";
-    proc.stderr?.on("data", (chunk) => {
-      stderrTail = (stderrTail + chunk.toString()).slice(-1500);
-    });
-
-    let stdinClosed = false;
-    const stdin = proc.stdin;
-    if (!stdin) {
-      reject(new Error("Failed to open FFmpeg stdin for color emoji overlay."));
-      return;
-    }
-    stdin.on("error", () => {
-      stdinClosed = true;
-    });
-    stdin.on("close", () => {
-      stdinClosed = true;
-    });
-
-    const waitForDrain = (): Promise<void> =>
-      new Promise((res) => {
-        if (stdinClosed || stdin.destroyed) {
-          res();
-          return;
-        }
-        const cleanup = () => {
-          stdin.off("drain", onDone);
-          stdin.off("close", onDone);
-          stdin.off("error", onDone);
-        };
-        const onDone = () => {
-          cleanup();
-          res();
-        };
-        stdin.once("drain", onDone);
-        stdin.once("close", onDone);
-        stdin.once("error", onDone);
-      });
-
-    proc.on("error", (err) => reject(err));
-    proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(stderrTail.trim() || `Color emoji overlay encode failed (${code}).`));
-    });
-
-    void (async () => {
-      const frameBytes = cropW * cropH * 4;
-      const emptyFrame = Buffer.alloc(frameBytes);
-      let cachedSignature = "";
-      let cachedBuf: Buffer = emptyFrame;
-
-      try {
-        for (let f = 0; f < totalFrames; f++) {
-          if (stdinClosed || stdin.destroyed) break;
-          const items = getFrameItems(f);
-
-          let outBuf: Buffer;
-          if (items.length === 0) {
-            outBuf = emptyFrame;
-            cachedSignature = "";
-            cachedBuf = emptyFrame;
-          } else {
-            const sig = items
-              .map(
-                (it) =>
-                  `${it.key}:${Math.round(it.anchorX * 2)}:${Math.round(it.centerY * 2)}:${Math.round(it.scale * 500)}:${Math.round(it.opacity * 255)}:${it.srcClipRect ? `${it.srcClipRect.x},${it.srcClipRect.y},${it.srcClipRect.width},${it.srcClipRect.height}` : ""}`
-              )
-              .join("|");
-
-            if (sig === cachedSignature) {
-              outBuf = cachedBuf;
-            } else {
-              const nextBuf = Buffer.alloc(frameBytes);
-              for (const it of items) {
-                blitRgbaSprite({
-                  dst: nextBuf,
-                  dstWidth: cropW,
-                  dstHeight: cropH,
-                  cropX: 0,
-                  cropY: 0,
-                  sprite: it.sprite,
-                  anchorX: it.anchorX,
-                  centerY: it.centerY,
-                  scale: it.scale,
-                  opacity: it.opacity,
-                  srcClipRect: it.srcClipRect,
-                });
-              }
-              cachedSignature = sig;
-              cachedBuf = nextBuf;
-              outBuf = nextBuf;
-            }
-          }
-
-          const ok = stdin.write(outBuf);
-          if (!ok) {
-            await waitForDrain();
-          } else if ((f & 15) === 15) {
-            await new Promise<void>((r) => setImmediate(r));
-          }
-        }
-      } catch {
-        // Process close listener will report errors
-      } finally {
-        if (!stdin.destroyed && !stdin.writableEnded) {
-          try {
-            stdin.end();
-          } catch {
-            // Ignore
-          }
-        }
+    cropW,
+    cropH,
+    fps,
+    totalFrames,
+    isCancelled,
+    onProcess,
+    getFrameSignature: (frameIndex) => {
+      computeForFrame(frameIndex);
+      return lastSig;
+    },
+    renderFrame: (frameIndex, reuseBuf) => {
+      computeForFrame(frameIndex);
+      if (lastItems.length === 0) {
+        return { signature: "", isEmpty: true };
       }
-    })();
+      reuseBuf.fill(0);
+      for (const it of lastItems) {
+        blitRgbaSprite({
+          dst: reuseBuf,
+          dstWidth: cropW,
+          dstHeight: cropH,
+          cropX: 0,
+          cropY: 0,
+          sprite: it.sprite,
+          anchorX: it.anchorX,
+          centerY: it.centerY,
+          scale: it.scale,
+          opacity: it.opacity,
+          srcClipRect: it.srcClipRect,
+        });
+      }
+      return { signature: lastSig, isEmpty: false, buffer: reuseBuf };
+    },
   });
 }
 
@@ -708,32 +619,15 @@ export async function renderLyricsColorOverlayMovie(params: {
   trimStartSec?: number;
   trimEndSec?: number;
   introDeadAirSec?: number;
+  isCancelled?: () => boolean;
+  onProcess?: (proc: ChildProcess) => void;
 }): Promise<RenderedColorOverlayMovie | null> {
-  const { jobDir, fileName, sprites, width, height, fps, offsetMs, clipDurationSec, maxDurationSec } =
+  const { jobDir, fileName, sprites, width, height, fps, clipDurationSec, isCancelled, onProcess } =
     params;
   const normalizedStyle = normalizeLyricsStyleConfig(params.style);
   if (!normalizedStyle.enabled) return null;
 
-  const fullShifted = applyOffset(
-    sanitizeCues(params.cues, maxDurationSec),
-    offsetMs,
-    maxDurationSec
-  );
-  const hasTrim =
-    typeof params.trimStartSec === "number" || typeof params.trimEndSec === "number";
-  const rawClipped = hasTrim
-    ? clipCuesToRange(
-        fullShifted,
-        params.trimStartSec ?? 0,
-        params.trimEndSec ??
-          maxDurationSec ??
-          fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
-      )
-    : fullShifted;
-  const clippedCues =
-    params.introDeadAirSec && params.introDeadAirSec > 0
-      ? shiftCuesByDelay(rawClipped, params.introDeadAirSec)
-      : rawClipped;
+  const clippedCues = resolveClipCues(params);
 
   if (clippedCues.length === 0) return null;
 
@@ -943,6 +837,8 @@ export async function renderLyricsColorOverlayMovie(params: {
     cropH: crop.height,
     fps,
     totalFrames,
+    isCancelled,
+    onProcess,
     getFrameItems: (frameIndex) => {
       const t = frameIndex / fps;
       const items: DrawItem[] = [];
@@ -1097,8 +993,22 @@ async function renderCardColorOverlayMovie(params: {
   width: number;
   height: number;
   fps: number;
+  isCancelled?: () => boolean;
+  onProcess?: (proc: ChildProcess) => void;
 }): Promise<RenderedColorOverlayMovie | null> {
-  const { jobDir, fileName, config, text, timing, sprites, width, height, fps } = params;
+  const {
+    jobDir,
+    fileName,
+    config,
+    text,
+    timing,
+    sprites,
+    width,
+    height,
+    fps,
+    isCancelled,
+    onProcess,
+  } = params;
   if (!config.enabled || !timing.shouldRender) return null;
 
   const titleSprite = decodeSprite(sprites.title);
@@ -1151,6 +1061,8 @@ async function renderCardColorOverlayMovie(params: {
     cropH: crop.height,
     fps,
     totalFrames,
+    isCancelled,
+    onProcess,
     getFrameItems: (frameIndex) => {
       const t = Math.min(timing.endSec, timing.startSec + frameIndex / fps);
       const ev = evaluateTitleCardAtTime({
@@ -1198,35 +1110,6 @@ async function renderCardColorOverlayMovie(params: {
   };
 }
 
-function resolveClipCues(opts: {
-  cues: LyricCue[];
-  offsetMs: number;
-  maxDurationSec?: number;
-  trimStartSec?: number;
-  trimEndSec?: number;
-  introDeadAirSec?: number;
-}): LyricCue[] {
-  const fullShifted = applyOffset(
-    sanitizeCues(opts.cues, opts.maxDurationSec),
-    opts.offsetMs,
-    opts.maxDurationSec
-  );
-  const hasTrim =
-    typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
-  const clipped = hasTrim
-    ? clipCuesToRange(
-        fullShifted,
-        opts.trimStartSec ?? 0,
-        opts.trimEndSec ??
-          opts.maxDurationSec ??
-          fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
-      )
-    : fullShifted;
-  return opts.introDeadAirSec && opts.introDeadAirSec > 0
-    ? shiftCuesByDelay(clipped, opts.introDeadAirSec)
-    : clipped;
-}
-
 export async function renderTitleCardColorOverlayMovie(params: {
   jobDir: string;
   fileName: string;
@@ -1244,6 +1127,8 @@ export async function renderTitleCardColorOverlayMovie(params: {
   trimStartSec?: number;
   trimEndSec?: number;
   introDeadAirSec?: number;
+  isCancelled?: () => boolean;
+  onProcess?: (proc: ChildProcess) => void;
 }): Promise<RenderedColorOverlayMovie | null> {
   const normalizedConfig = normalizeTitleCardConfig(params.config);
   const normalizedText = normalizeTitleCardText(params.text);
@@ -1267,6 +1152,8 @@ export async function renderTitleCardColorOverlayMovie(params: {
     width: params.width,
     height: params.height,
     fps: params.fps,
+    isCancelled: params.isCancelled,
+    onProcess: params.onProcess,
   });
 }
 
@@ -1287,6 +1174,8 @@ export async function renderEndCardColorOverlayMovie(params: {
   trimStartSec?: number;
   trimEndSec?: number;
   introDeadAirSec?: number;
+  isCancelled?: () => boolean;
+  onProcess?: (proc: ChildProcess) => void;
 }): Promise<RenderedColorOverlayMovie | null> {
   const normalizedConfig = normalizeEndCardConfig(params.config);
   const normalizedText = normalizeTitleCardText(params.text);
@@ -1310,5 +1199,7 @@ export async function renderEndCardColorOverlayMovie(params: {
     width: params.width,
     height: params.height,
     fps: params.fps,
+    isCancelled: params.isCancelled,
+    onProcess: params.onProcess,
   });
 }

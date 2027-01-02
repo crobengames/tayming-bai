@@ -7,6 +7,8 @@ import {
   type VideoResolution,
 } from "./types.js";
 import { round3 } from "./colorUtils.js";
+import { applyOffset, sanitizeCues } from "./subtitles.js";
+import { shiftCuesByDelay } from "./titleCard.js";
 
 /**
  * Returns exact pixel output dimensions for the chosen resolution and aspect ratio.
@@ -361,4 +363,38 @@ export function clipCuesToRange(
       };
     })
     .filter((cue): cue is LyricCue => cue !== null);
+}
+
+/**
+ * Unified cue preparation pipeline for export & overlay renderers:
+ * sanitizes, applies global timing offset, clips to optional [trimStartSec, trimEndSec],
+ * and shifts forward by optional introDeadAirSec.
+ */
+export function resolveClipCues(opts: {
+  cues: LyricCue[];
+  offsetMs: number;
+  maxDurationSec?: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  introDeadAirSec?: number;
+}): LyricCue[] {
+  const fullShifted = applyOffset(
+    sanitizeCues(opts.cues, opts.maxDurationSec),
+    opts.offsetMs,
+    opts.maxDurationSec
+  );
+  const hasTrim =
+    typeof opts.trimStartSec === "number" || typeof opts.trimEndSec === "number";
+  const clipped = hasTrim
+    ? clipCuesToRange(
+        fullShifted,
+        opts.trimStartSec ?? 0,
+        opts.trimEndSec ??
+          opts.maxDurationSec ??
+          fullShifted.reduce((max, c) => Math.max(max, c.endSec), 0)
+      )
+    : fullShifted;
+  return opts.introDeadAirSec && opts.introDeadAirSec > 0
+    ? shiftCuesByDelay(clipped, opts.introDeadAirSec)
+    : clipped;
 }
