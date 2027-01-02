@@ -80,7 +80,7 @@ export const StudioHeader = memo(function StudioHeader({
         <div className="hidden leading-tight sm:block">
           <h1 className="text-sm font-bold tracking-tight text-white">Tayming Bai</h1>
           <p className="hidden text-[10px] text-neutral-400 lg:block">
-            Lyric &amp; Subtitle Video Studio
+            Synced Lyrics Studio
           </p>
         </div>
         <AspectViewSwitcher

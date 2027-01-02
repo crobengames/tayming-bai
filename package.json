@@ -1,7 +1,7 @@
 {
   "name": "tayming-bai",
   "version": "1.0.0",
-  "description": "Local open-source lyric & subtitle video studio powered by Gemini API and FFmpeg",
+  "description": "Local open-source synced lyrics studio powered by Gemini API and FFmpeg",
   "author": "Croben",
   "private": true,
   "type": "module",

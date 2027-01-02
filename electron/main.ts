@@ -155,7 +155,7 @@ async function createMainWindow(): Promise<void> {
     height: 900,
     minWidth: 1024,
     minHeight: 680,
-    title: "Tayming Bai — Lyric & Subtitle Video Studio",
+    title: "Tayming Bai — Synced Lyrics Studio",
     backgroundColor: "#161616",
     icon: resolveWindowIcon(),
     autoHideMenuBar: true,

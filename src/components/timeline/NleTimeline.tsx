@@ -54,6 +54,12 @@ import {
   DEFAULT_TIMELINE_TRACK_LOCKS,
   type TimelineTrackLocks,
 } from "../../hooks/useProjectDraft";
+import {
+  TIMELINE_TRACK_BOUNDS,
+  computeTrackResizeUpdate,
+  useTimelineTrackHeights,
+  type ResizableTimelineTrackId,
+} from "../../hooks/useTimelineTrackHeights";
 import { hasDraggedFiles, pickDroppedFiles } from "../../utils/fileDrop";
 import { WaveformCanvas } from "../WaveformCanvas";
 import type { StyleSubTab } from "../StylePanel";
@@ -173,6 +179,8 @@ export const NleTimeline = memo(function NleTimeline({
   onInspectLayer,
   onOpenLyricsTab,
 }: NleTimelineProps) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const bgLaneRef = useRef<HTMLDivElement>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
   const dropDepthRef = useRef(0);
@@ -180,6 +188,94 @@ export const NleTimeline = memo(function NleTimeline({
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   const [fileDropTimeSec, setFileDropTimeSec] = useState<number | null>(null);
+
+  const {
+    heights: trackHeights,
+    setHeights: setTrackHeights,
+    resizingTrack,
+    setResizingTrack,
+    resetTrackHeight,
+  } = useTimelineTrackHeights();
+  const trackHeightsRef = useRef(trackHeights);
+  trackHeightsRef.current = trackHeights;
+
+  const startTrackResize = useCallback(
+    (track: ResizableTimelineTrackId, e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+
+      const startY = e.clientY;
+      const startHeights = { ...trackHeightsRef.current };
+      const startBgRenderedHeight =
+        bgLaneRef.current?.getBoundingClientRect().height ?? startHeights.background;
+      const scrollClientH = scrollContainerRef.current?.clientHeight ?? 0;
+      const availableBgFlexHeight = Math.max(
+        TIMELINE_TRACK_BOUNDS.background.min,
+        scrollClientH > 0
+          ? scrollClientH - 20 - startHeights.cards - startHeights.lyrics - startHeights.audio
+          : startBgRenderedHeight
+      );
+
+      setResizingTrack(track);
+
+      const onMove = (ev: PointerEvent) => {
+        const deltaY = ev.clientY - startY;
+        setTrackHeights(
+          computeTrackResizeUpdate({
+            track,
+            deltaY,
+            startHeights,
+            startBgRenderedHeight,
+            availableBgFlexHeight,
+          })
+        );
+      };
+
+      const onUp = () => {
+        setResizingTrack(null);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [setResizingTrack, setTrackHeights]
+  );
+
+  const renderTrackResizeHandle = (track: ResizableTimelineTrackId, label: string) => {
+    const active = resizingTrack === track;
+    const isBottomEdge = track === "audio";
+    return (
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={`Resize ${label} track height`}
+        onPointerDown={(e) => startTrackResize(track, e)}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          resetTrackHeight(track);
+        }}
+        title={`Drag to resize ${label} track (double-click to reset)`}
+        className={`group/trk-resize absolute right-0 left-0 z-[15] cursor-row-resize ${
+          isBottomEdge ? "bottom-0 h-[5px]" : "-bottom-[3px] h-[6px]"
+        }`}
+      >
+        <div
+          className={`pointer-events-none absolute right-0 left-0 h-[2px] transition-colors ${
+            isBottomEdge ? "bottom-0" : "top-1/2 -translate-y-1/2"
+          } ${
+            active
+              ? "bg-[#FF6600]"
+              : "bg-transparent group-hover/trk-resize:bg-[#3771C8]/90"
+          }`}
+        />
+      </div>
+    );
+  };
 
   const activeCueIdx = useActiveCueIndex(playbackStore, masterShiftedCues as LyricCue[]);
   const activeCueId = activeCueIdx !== -1 ? masterShiftedCues[activeCueIdx]?.id ?? null : null;
@@ -1125,131 +1221,152 @@ export const NleTimeline = memo(function NleTimeline({
       )}
 
       {/* Main Grid: Fixed Track Header Rail (Left) + Zoomable Master Tracks Viewport (Right) */}
-      <div className="flex min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-        {/* Left Track Header Rail */}
-        <div
-          className="flex shrink-0 flex-col border-r border-white/[0.08] bg-[#1a1a1a] text-[10px]"
-          style={{ width: `${HEADER_RAIL_WIDTH_PX}px` }}
-        >
-          {/* Ruler corner */}
-          <div className="flex h-[20px] shrink-0 items-center justify-between border-b border-white/[0.08] px-2 font-mono text-[9px] uppercase tracking-wider text-neutral-500">
-            <span>Master</span>
-          </div>
-
-          {/* Track 1 Header: Cards */}
-          <div className="flex h-[26px] shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400">
-            <button
-              type="button"
-              onClick={() => onInspectLayer?.("titleCard")}
-              className="flex min-w-0 items-center gap-1 hover:text-white"
-              title="Title & End Cards track (click to inspect)"
-            >
-              <Film className="h-3 w-3 shrink-0 text-[#3771C8]" />
-              <span className="truncate font-medium">Cards</span>
-            </button>
-            {renderTrackLockButton("cards", "Cards")}
-          </div>
-
-          {/* Track 2 Header: Lyrics */}
-          <div className="flex h-[28px] shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400">
-            <button
-              type="button"
-              onClick={() => onInspectLayer?.("lyrics")}
-              className="flex min-w-0 items-center gap-1 hover:text-white"
-              title="Lyrics cue blocks (click to inspect style)"
-            >
-              <ListMusic className="h-3 w-3 shrink-0 text-[#FF6600]" />
-              <span className="truncate font-medium">Lyrics</span>
-            </button>
-            <div className="flex shrink-0 items-center gap-0.5">
-              {cues.length > 0 && (
-                <span className="font-mono text-[9px] text-neutral-500">{cues.length}</span>
-              )}
-              {renderTrackLockButton("lyrics", "Lyrics", "Gemini & Cue Editor edits still update")}
+      <div
+        ref={scrollContainerRef}
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+      >
+        <div className="flex min-h-full w-full">
+          {/* Left Track Header Rail */}
+          <div
+            className="flex shrink-0 flex-col border-r border-white/[0.08] bg-[#1a1a1a] text-[10px]"
+            style={{ width: `${HEADER_RAIL_WIDTH_PX}px` }}
+          >
+            {/* Ruler corner */}
+            <div className="flex h-[20px] shrink-0 items-center justify-between border-b border-white/[0.08] px-2 font-mono text-[9px] uppercase tracking-wider text-neutral-500">
+              <span>Master</span>
             </div>
-          </div>
 
-          {/* Track 3 Header: BG */}
-          <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400">
-            <button
-              type="button"
-              onClick={() => onInspectLayer?.("background")}
-              className="flex min-w-0 items-center gap-1 hover:text-white"
-              title="Multi-Background track (click to inspect)"
-            >
-              <Layers className="h-3 w-3 shrink-0 text-sky-400" />
-              <span className="truncate font-medium">BG</span>
-            </button>
-            <div className="flex shrink-0 items-center gap-0.5">
-              {onSplitBgAtPlayhead && (
-                <button
-                  type="button"
-                  disabled={!canSplitAtPlayhead || trackLocks.background}
-                  onClick={onSplitBgAtPlayhead}
-                  className="rounded p-0.5 text-neutral-400 hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-                  title={
-                    trackLocks.background
-                      ? "Unlock BG track to split"
-                      : canSplitAtPlayhead
-                        ? "Split background clip at playhead"
-                        : "Move playhead inside a background clip (not at 0:00 or edge) to split"
-                  }
-                  aria-label="Split background clip at playhead"
-                >
-                  <Scissors className="h-3 w-3" />
-                </button>
-              )}
-              {renderTrackLockButton("background", "BG")}
-            </div>
-          </div>
-
-          {/* Track 4 Header: Audio */}
-          <div className="flex min-h-[50px] flex-1 items-center justify-between px-1.5 text-neutral-400">
+            {/* Track 1 Header: Cards */}
             <div
-              className="flex min-w-0 items-center gap-1"
-              title="Audio track (drag body to move, edges to trim)"
+              style={{ height: `${trackHeights.cards}px` }}
+              className="relative flex shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400"
             >
-              <Music className="h-3 w-3 shrink-0 text-[#00AA00]" />
-              <span className="truncate font-medium">Audio</span>
+              <button
+                type="button"
+                onClick={() => onInspectLayer?.("titleCard")}
+                className="flex min-w-0 items-center gap-1 hover:text-white"
+                title="Title & End Cards track (click to inspect)"
+              >
+                <Film className="h-3 w-3 shrink-0 text-[#3771C8]" />
+                <span className="truncate font-medium">Cards</span>
+              </button>
+              {renderTrackLockButton("cards", "Cards")}
+              {renderTrackResizeHandle("cards", "Cards")}
             </div>
-            {renderTrackLockButton("audio", "Audio")}
-          </div>
-        </div>
 
-        {/* Right Zoomable Tracks Viewport */}
-        <div
-          ref={lanesRef}
-          className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#141414]"
-        >
-          {/* Master Time Ruler */}
-          <div
-            onPointerDown={handleScrubPointerDown}
-            className="relative h-[20px] shrink-0 cursor-ew-resize border-b border-white/[0.08] bg-[#191919]"
-            title="Click or drag ruler to scrub Master Time (including silent intro/outro)"
-          >
-            {rulerTicks.map((sec) => {
-              const pct = timeToPct(sec);
-              if (pct < -2 || pct > 102) return null;
-              return (
-                <div
-                  key={sec}
-                  className="pointer-events-none absolute top-0 bottom-0 flex flex-col justify-end"
-                  style={{ left: `${pct}%` }}
-                >
-                  <span className="pl-1 font-mono text-[9px] leading-none text-neutral-500">
-                    {formatRulerLabel(sec)}
-                  </span>
-                  <div className="mt-0.5 h-1.5 w-px bg-white/[0.18]" />
-                </div>
-              );
-            })}
+            {/* Track 2 Header: Lyrics */}
+            <div
+              style={{ height: `${trackHeights.lyrics}px` }}
+              className="relative flex shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400"
+            >
+              <button
+                type="button"
+                onClick={() => onInspectLayer?.("lyrics")}
+                className="flex min-w-0 items-center gap-1 hover:text-white"
+                title="Lyrics cue blocks (click to inspect style)"
+              >
+                <ListMusic className="h-3 w-3 shrink-0 text-[#FF6600]" />
+                <span className="truncate font-medium">Lyrics</span>
+              </button>
+              <div className="flex shrink-0 items-center gap-0.5">
+                {cues.length > 0 && (
+                  <span className="font-mono text-[9px] text-neutral-500">{cues.length}</span>
+                )}
+                {renderTrackLockButton("lyrics", "Lyrics", "Gemini & Cue Editor edits still update")}
+              </div>
+              {renderTrackResizeHandle("lyrics", "Lyrics")}
+            </div>
+
+            {/* Track 3 Header: BG (flex-1 absorbs bottom-dock stretch; resizable) */}
+            <div
+              style={{ minHeight: `${trackHeights.background}px` }}
+              className="relative flex flex-1 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400"
+            >
+              <button
+                type="button"
+                onClick={() => onInspectLayer?.("background")}
+                className="flex min-w-0 items-center gap-1 hover:text-white"
+                title="Multi-Background track (click to inspect)"
+              >
+                <Layers className="h-3 w-3 shrink-0 text-sky-400" />
+                <span className="truncate font-medium">BG</span>
+              </button>
+              <div className="flex shrink-0 items-center gap-0.5">
+                {onSplitBgAtPlayhead && (
+                  <button
+                    type="button"
+                    disabled={!canSplitAtPlayhead || trackLocks.background}
+                    onClick={onSplitBgAtPlayhead}
+                    className="rounded p-0.5 text-neutral-400 hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                    title={
+                      trackLocks.background
+                        ? "Unlock BG track to split"
+                        : canSplitAtPlayhead
+                          ? "Split background clip at playhead"
+                          : "Move playhead inside a background clip (not at 0:00 or edge) to split"
+                    }
+                    aria-label="Split background clip at playhead"
+                  >
+                    <Scissors className="h-3 w-3" />
+                  </button>
+                )}
+                {renderTrackLockButton("background", "BG")}
+              </div>
+              {renderTrackResizeHandle("background", "BG")}
+            </div>
+
+            {/* Track 4 Header: Audio (matches Lyrics default height; resizable) */}
+            <div
+              style={{ height: `${trackHeights.audio}px` }}
+              className="relative flex shrink-0 items-center justify-between px-1.5 text-neutral-400"
+            >
+              <div
+                className="flex min-w-0 items-center gap-1"
+                title="Audio track (drag body to move, edges to trim)"
+              >
+                <Music className="h-3 w-3 shrink-0 text-[#00AA00]" />
+                <span className="truncate font-medium">Audio</span>
+              </div>
+              {renderTrackLockButton("audio", "Audio")}
+              {renderTrackResizeHandle("audio", "Audio")}
+            </div>
           </div>
 
-          {/* Track 1: Cards (Title + End) */}
+          {/* Right Zoomable Tracks Viewport */}
           <div
-            onPointerDown={handleScrubPointerDown}
-            className="relative h-[26px] shrink-0 border-b border-white/[0.06] bg-[#161616]"
+            ref={lanesRef}
+            className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#141414]"
           >
+            {/* Master Time Ruler */}
+            <div
+              onPointerDown={handleScrubPointerDown}
+              className="relative h-[20px] shrink-0 cursor-ew-resize border-b border-white/[0.08] bg-[#191919]"
+              title="Click or drag ruler to scrub Master Time (including silent intro/outro)"
+            >
+              {rulerTicks.map((sec) => {
+                const pct = timeToPct(sec);
+                if (pct < -2 || pct > 102) return null;
+                return (
+                  <div
+                    key={sec}
+                    className="pointer-events-none absolute top-0 bottom-0 flex flex-col justify-end"
+                    style={{ left: `${pct}%` }}
+                  >
+                    <span className="pl-1 font-mono text-[9px] leading-none text-neutral-500">
+                      {formatRulerLabel(sec)}
+                    </span>
+                    <div className="mt-0.5 h-1.5 w-px bg-white/[0.18]" />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Track 1: Cards (Title + End) */}
+            <div
+              onPointerDown={handleScrubPointerDown}
+              style={{ height: `${trackHeights.cards}px` }}
+              className="relative shrink-0 border-b border-white/[0.06] bg-[#161616]"
+            >
             {titleCard.enabled && titleCardTiming.shouldRender && (() => {
               const left = timeToPct(titleCardTiming.startSec);
               const right = timeToPct(titleCardTiming.endSec);
@@ -1345,12 +1462,14 @@ export const NleTimeline = memo(function NleTimeline({
                 Enable Title or End Card in Style to place clips here
               </div>
             )}
+            {renderTrackResizeHandle("cards", "Cards")}
           </div>
 
           {/* Track 2: Lyrics Cue Blocks */}
           <div
             onPointerDown={handleScrubPointerDown}
-            className={`relative h-[28px] shrink-0 border-b border-white/[0.06] bg-[#151515] ${
+            style={{ height: `${trackHeights.lyrics}px` }}
+            className={`relative shrink-0 border-b border-white/[0.06] bg-[#151515] ${
               !lyricsVisible ? "opacity-45" : ""
             }`}
           >
@@ -1411,12 +1530,15 @@ export const NleTimeline = memo(function NleTimeline({
                 No lyric cues timed yet
               </div>
             )}
+            {renderTrackResizeHandle("lyrics", "Lyrics")}
           </div>
 
-          {/* Track 3: Multi-Background Clips */}
+          {/* Track 3: Multi-Background Clips (flex-1 absorbs bottom-dock stretch) */}
           <div
+            ref={bgLaneRef}
             onPointerDown={handleScrubPointerDown}
-            className={`relative h-[40px] shrink-0 border-b border-white/[0.06] bg-[#131313] transition-colors ${
+            style={{ minHeight: `${trackHeights.background}px` }}
+            className={`relative flex-1 border-b border-white/[0.06] bg-[#131313] transition-colors ${
               fileDropTimeSec !== null
                 ? trackLocks.background
                   ? "bg-red-950/35 ring-1 ring-inset ring-red-500/80"
@@ -1569,18 +1691,20 @@ export const NleTimeline = memo(function NleTimeline({
                 </div>
               </>
             )}
+            {renderTrackResizeHandle("background", "BG")}
           </div>
 
-          {/* Track 4: Audio Clip (Movable + Edge-Trimmable + Waveform + Fades) */}
+          {/* Track 4: Audio Clip (Movable + Edge-Trimmable + Waveform + Fades; matches Lyrics height by default) */}
           <div
             onPointerDown={handleScrubPointerDown}
-            className="relative min-h-[50px] flex-1 bg-[#121212]"
+            style={{ height: `${trackHeights.audio}px` }}
+            className="relative shrink-0 bg-[#121212]"
           >
             {/* Subtle silent intro/outro dead-air shading */}
             {audioAsset && masterBounds.audioStartSec > 0.02 && (
               <div
                 style={{ left: `${timeToPct(0)}%`, width: `${Math.max(0, audioLeftPct - timeToPct(0))}%` }}
-                className="pointer-events-none absolute top-1 bottom-1 flex items-center justify-center overflow-hidden rounded-l border border-dashed border-[#3771C8]/35 bg-[#3771C8]/[0.06] text-[9px] text-blue-300/60"
+                className="pointer-events-none absolute top-[3px] bottom-[3px] flex items-center justify-center overflow-hidden rounded-l border border-dashed border-[#3771C8]/35 bg-[#3771C8]/[0.06] text-[9px] text-blue-300/60"
               >
                 <span className="truncate px-1">Intro +{masterBounds.audioStartSec.toFixed(1)}s</span>
               </div>
@@ -1593,7 +1717,7 @@ export const NleTimeline = memo(function NleTimeline({
                   left: `${audioLeftPct}%`,
                   width: `${Math.max(0.8, audioWidthPct)}%`,
                 }}
-                className={`group absolute top-1 bottom-1 flex overflow-hidden rounded border border-[#3771C8]/75 bg-[#1b2433] shadow-inner ${
+                className={`group absolute top-[3px] bottom-[3px] flex overflow-hidden rounded border border-[#3771C8]/75 bg-[#1b2433] shadow-inner ${
                   trackLocks.audio ? "cursor-default" : "cursor-grab active:cursor-grabbing"
                 }`}
                 title={
@@ -1659,7 +1783,11 @@ export const NleTimeline = memo(function NleTimeline({
                 )}
 
                 {/* Clip Header Pill */}
-                <div className="pointer-events-none relative z-[2] flex w-full items-start justify-between px-2 pt-0.5 text-[9px]">
+                <div
+                  className={`pointer-events-none relative z-[2] flex h-full w-full justify-between px-1.5 text-[9px] ${
+                    trackHeights.audio >= 42 ? "items-start pt-0.5" : "items-center"
+                  }`}
+                >
                   <span className="max-w-[70%] truncate rounded bg-black/55 px-1 py-px font-medium text-neutral-200">
                     {audioAsset.originalName}
                   </span>
@@ -1693,7 +1821,9 @@ export const NleTimeline = memo(function NleTimeline({
                   <div
                     onPointerDown={(e) => startAudioDrag("fade-in", e)}
                     style={{ left: `${fadeInPctOfClip}%` }}
-                    className="absolute top-0.5 z-20 h-2.5 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100"
+                    className={`absolute top-0.5 z-20 -translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100 ${
+                      trackHeights.audio >= 40 ? "h-2.5 w-2.5" : "h-2 w-2"
+                    }`}
                     title="Drag horizontally to set Fade In duration"
                   />
                 )}
@@ -1703,16 +1833,19 @@ export const NleTimeline = memo(function NleTimeline({
                   <div
                     onPointerDown={(e) => startAudioDrag("fade-out", e)}
                     style={{ right: `${fadeOutPctOfClip}%` }}
-                    className="absolute top-0.5 z-20 h-2.5 w-2.5 translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100"
+                    className={`absolute top-0.5 z-20 translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100 ${
+                      trackHeights.audio >= 40 ? "h-2.5 w-2.5" : "h-2 w-2"
+                    }`}
                     title="Drag horizontally to set Fade Out duration"
                   />
                 )}
               </div>
             ) : (
-              <div className="pointer-events-none flex h-full items-center justify-center text-[11px] text-neutral-500">
+              <div className="pointer-events-none flex h-full items-center px-2 text-[9px] text-neutral-500">
                 Upload an audio track on the left to populate the waveform timeline
               </div>
             )}
+            {renderTrackResizeHandle("audio", "Audio")}
           </div>
 
           {/* Magnetic Snap Guide Line */}
@@ -1734,6 +1867,7 @@ export const NleTimeline = memo(function NleTimeline({
             <div className="-ml-[5px] h-0 w-0 border-x-[5px] border-t-[7px] border-x-transparent border-t-[#FF6600]" />
             <div className="h-full w-[1.5px] -translate-x-[0.5px] bg-[#FF6600] shadow-[0_0_6px_rgba(255,102,0,0.75)]" />
           </div>
+        </div>
         </div>
       </div>
 

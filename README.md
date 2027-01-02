@@ -1,6 +1,6 @@
 # Tayming Bai
 
-A free, open-source (MIT) lyric & subtitle video studio for turning audio tracks into cleanly timed, styled MP4 videos — available both **instantly in your web browser** and as a **zero-setup Portable Desktop App**.
+A free, open-source (MIT) synced lyrics studio for turning audio tracks into cleanly timed, styled MP4 videos — available both **instantly in your web browser** and as a **zero-setup Portable Desktop App**.
 
 ---
 
