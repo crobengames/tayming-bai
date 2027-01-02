@@ -143,8 +143,26 @@ export const TimelineToolbar = memo(function TimelineToolbar({
   onToggleCollapseTimeline,
 }: TimelineToolbarProps) {
   const [openPopover, setOpenPopover] = useState<ActivePopover>(null);
+  const [toolbarWidth, setToolbarWidth] = useState(720);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const bgFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Adapt control labels cleanly to container width so buttons never collide or bleed
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.round(el.clientWidth);
+      if (w > 0) setToolbarWidth((prev) => (prev === w ? prev : w));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const isCompact = toolbarWidth < 600;
+  const isTight = toolbarWidth < 460;
 
   // Close open popover on outside pointerdown or Escape
   useEffect(() => {
@@ -200,7 +218,9 @@ export const TimelineToolbar = memo(function TimelineToolbar({
   return (
     <div
       ref={toolbarRef}
-      className="relative flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1c1c1c] px-2.5 text-[11px] select-none"
+      className={`relative flex h-[34px] min-w-0 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#1c1c1c] text-[11px] select-none ${
+        isCompact ? "gap-1 px-1.5" : "gap-2 px-2.5"
+      }`}
     >
       <input
         ref={bgFileInputRef}
@@ -261,13 +281,21 @@ export const TimelineToolbar = memo(function TimelineToolbar({
         <LiveMasterTimecode playbackStore={playbackStore} masterDurationSec={masterDurationSec} />
 
         {/* Compact Mute + Volume Popover */}
-        <div className="relative flex items-center">
+        <div className="relative flex shrink-0 items-center">
           <button
             type="button"
-            onClick={onToggleMute}
-            className="flex h-6 w-6 items-center justify-center rounded-l border border-white/[0.1] bg-[#252525] text-neutral-300 hover:text-white"
-            title={isMuted || volume === 0 ? "Unmute" : "Mute"}
-            aria-label="Toggle Mute"
+            onClick={isTight ? () => togglePopover("volume") : onToggleMute}
+            className={`flex h-6 w-6 items-center justify-center border border-white/[0.1] bg-[#252525] text-neutral-300 hover:text-white ${
+              isTight ? "rounded" : "rounded-l"
+            }`}
+            title={
+              isTight
+                ? `Volume ${Math.round((isMuted ? 0 : volume) * 100)}% (click to adjust)`
+                : isMuted || volume === 0
+                  ? "Unmute"
+                  : "Mute"
+            }
+            aria-label={isTight ? "Adjust Volume" : "Toggle Mute"}
           >
             {isMuted || volume === 0 ? (
               <VolumeX className="h-3.5 w-3.5 text-neutral-500" />
@@ -275,19 +303,21 @@ export const TimelineToolbar = memo(function TimelineToolbar({
               <Volume2 className="h-3.5 w-3.5" />
             )}
           </button>
-          <button
-            type="button"
-            onClick={() => togglePopover("volume")}
-            className={`flex h-6 items-center rounded-r border border-l-0 px-1 font-mono text-[10px] transition ${
-              openPopover === "volume"
-                ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                : "border-white/[0.1] bg-[#222222] text-neutral-400 hover:text-neutral-200"
-            }`}
-            title="Adjust Volume"
-            aria-label="Volume Slider"
-          >
-            {Math.round((isMuted ? 0 : volume) * 100)}%
-          </button>
+          {!isTight && (
+            <button
+              type="button"
+              onClick={() => togglePopover("volume")}
+              className={`flex h-6 items-center rounded-r border border-l-0 px-1 font-mono text-[10px] transition ${
+                openPopover === "volume"
+                  ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                  : "border-white/[0.1] bg-[#222222] text-neutral-400 hover:text-neutral-200"
+              }`}
+              title="Adjust Volume"
+              aria-label="Volume Slider"
+            >
+              {Math.round((isMuted ? 0 : volume) * 100)}%
+            </button>
+          )}
 
           {openPopover === "volume" && (
             <div className="absolute bottom-full left-0 z-40 mb-1.5 flex w-40 items-center gap-2 rounded-md border border-[#434343] bg-[#202020] px-2.5 py-2 shadow-xl">
@@ -322,12 +352,13 @@ export const TimelineToolbar = memo(function TimelineToolbar({
       </div>
 
       {/* CENTER: Snap, Fade Popover, Offset Popover, + BG */}
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 shrink-0 items-center gap-1">
         {onToggleTimelineSnap && (
           <button
             type="button"
             onClick={onToggleTimelineSnap}
             aria-pressed={timelineSnapEnabled}
+            aria-label="Toggle Magnetic Snapping"
             className={`flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition ${
               timelineSnapEnabled
                 ? "border-[#FF6600]/65 bg-[#FF6600]/15 text-amber-200"
@@ -339,8 +370,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 : "Magnetic Snapping OFF (hold Shift while dragging to temporarily snap)"
             }
           >
-            <Magnet className="h-3 w-3" />
-            <span>Snap</span>
+            <Magnet className="h-3 w-3 shrink-0" />
+            {!isCompact && <span>Snap</span>}
           </button>
         )}
 
@@ -351,6 +382,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
               type="button"
               disabled={!hasAudio}
               onClick={() => togglePopover("fade")}
+              aria-label="Fade In and Out"
               className={`flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition disabled:opacity-40 ${
                 openPopover === "fade" || hasAnyFade
                   ? "border-[#FF6600]/65 bg-[#FF6600]/15 text-amber-200"
@@ -358,8 +390,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
               }`}
               title="Audio / Video Fade In & Fade Out"
             >
-              <SlidersHorizontal className="h-3 w-3" />
-              <span className="font-mono">{fadeLabel}</span>
+              <SlidersHorizontal className="h-3 w-3 shrink-0" />
+              {(!isCompact || hasAnyFade) && <span className="font-mono">{fadeLabel}</span>}
             </button>
 
             {openPopover === "fade" && (
@@ -394,24 +426,25 @@ export const TimelineToolbar = memo(function TimelineToolbar({
         )}
 
         {/* Lyric Offset Compact Pill + Popover */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => togglePopover("offset")}
-            className={`flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition ${
-              offsetMs !== 0 || openPopover === "offset"
-                ? "border-[#FF6600]/70 bg-[#FF6600]/18 text-amber-200"
-                : "border-white/[0.1] bg-[#252525] text-neutral-300 hover:border-white/[0.2] hover:text-white"
-            }`}
-            title="Global Lyric Timing Offset (ms)"
-          >
-            <span>Offset</span>
-            {offsetMs !== 0 && (
-              <span className="font-mono text-[#FF6600]">
-                {offsetMs > 0 ? `+${offsetMs}` : offsetMs}ms
-              </span>
-            )}
-          </button>
+        {!isTight && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => togglePopover("offset")}
+              className={`flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition ${
+                offsetMs !== 0 || openPopover === "offset"
+                  ? "border-[#FF6600]/70 bg-[#FF6600]/18 text-amber-200"
+                  : "border-white/[0.1] bg-[#252525] text-neutral-300 hover:border-white/[0.2] hover:text-white"
+              }`}
+              title="Global Lyric Timing Offset (ms)"
+            >
+              <span>{isCompact ? "Off" : "Offset"}</span>
+              {offsetMs !== 0 && (
+                <span className="font-mono text-[#FF6600]">
+                  {offsetMs > 0 ? `+${offsetMs}` : offsetMs}ms
+                </span>
+              )}
+            </button>
 
           {openPopover === "offset" && (
             <div className="absolute bottom-full left-1/2 z-40 mb-1.5 w-60 -translate-x-1/2 space-y-2 rounded-md border border-[#434343] bg-[#202020] p-2.5 shadow-xl">
@@ -483,7 +516,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
               </div>
             </div>
           )}
-        </div>
+          </div>
+        )}
 
         {/* + BG Quick Add Button + Menu */}
         {(onQuickAddBgImage || onQuickAddBgColor) && (
@@ -537,7 +571,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
       </div>
 
       {/* RIGHT: Timeline Zoom + Collapse/Expand Toggle */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
         <div className="flex items-center overflow-hidden rounded border border-white/[0.1] bg-[#222222]">
           <button
             type="button"
@@ -549,9 +583,11 @@ export const TimelineToolbar = memo(function TimelineToolbar({
           >
             <ZoomOut className="h-3 w-3" />
           </button>
-          <span className="min-w-[34px] text-center font-mono text-[10px] text-neutral-300">
-            {zoom.toFixed(zoom < 2 && zoom !== 1 ? 1 : 0)}×
-          </span>
+          {!isTight && (
+            <span className="min-w-[30px] text-center font-mono text-[10px] text-neutral-300">
+              {zoom.toFixed(zoom < 2 && zoom !== 1 ? 1 : 0)}×
+            </span>
+          )}
           <button
             type="button"
             disabled={zoom >= WAVEFORM_MAX_ZOOM - 1e-4}

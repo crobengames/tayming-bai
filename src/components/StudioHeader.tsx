@@ -70,16 +70,18 @@ export const StudioHeader = memo(function StudioHeader({
   onHeaderExport,
 }: StudioHeaderProps) {
   return (
-    <header className="flex h-13 shrink-0 items-center justify-between border-b border-[#434343] bg-[#202020] px-4">
-      <div className="flex items-center gap-2.5">
+    <header className="flex h-13 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[#434343] bg-[#202020] px-3 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
         <img
           src={`${import.meta.env.BASE_URL}logo.webp`}
           alt="Tayming Bai"
-          className="h-8 w-8 rounded-md object-contain"
+          className="h-8 w-8 shrink-0 rounded-md object-contain"
         />
-        <div className="leading-tight">
+        <div className="hidden leading-tight sm:block">
           <h1 className="text-sm font-bold tracking-tight text-white">Tayming Bai</h1>
-          <p className="text-[10px] text-neutral-400">Lyric &amp; Subtitle Video Studio</p>
+          <p className="hidden text-[10px] text-neutral-400 lg:block">
+            Lyric &amp; Subtitle Video Studio
+          </p>
         </div>
         <AspectViewSwitcher
           resolution={resolution}
@@ -92,22 +94,24 @@ export const StudioHeader = memo(function StudioHeader({
         />
 
         {activeProjectName && (
-          <span className="flex items-center gap-1.5 rounded border border-[#434343] bg-[#181818] px-2 py-0.5 text-[11px] text-neutral-200">
-            <span className="max-w-[150px] truncate font-medium">{activeProjectName}</span>
+          <span className="hidden items-center gap-1.5 rounded border border-[#434343] bg-[#181818] px-2 py-0.5 text-[11px] text-neutral-200 md:flex">
+            <span className="max-w-[120px] truncate font-medium xl:max-w-[150px]">
+              {activeProjectName}
+            </span>
             {isDirty && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[#FF6600]" title="Unsaved changes" />
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#FF6600]" title="Unsaved changes" />
             )}
           </span>
         )}
 
         {saveSuccessNotice && (
-          <span className="rounded bg-[#00AA00]/20 px-2 py-0.5 text-[11px] font-medium text-[#00AA00]">
+          <span className="hidden truncate rounded bg-[#00AA00]/20 px-2 py-0.5 text-[11px] font-medium text-[#00AA00] md:inline">
             {saveSuccessNotice}
           </span>
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <div className="flex overflow-hidden rounded-md border border-[#434343] bg-[#2b2b2b]">
           <button
             type="button"
@@ -134,39 +138,43 @@ export const StudioHeader = memo(function StudioHeader({
         <button
           type="button"
           onClick={onOpenPresets}
-          className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2.5 py-1.5 text-xs text-neutral-200 hover:border-[#FF6600] hover:text-white"
+          className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2 py-1.5 text-xs text-neutral-200 hover:border-[#FF6600] hover:text-white lg:px-2.5"
           title="Manage & apply studio presets"
+          aria-label="Presets"
         >
           <Bookmark className="h-3.5 w-3.5 text-[#FF6600]" />
-          <span>Presets</span>
+          <span className="hidden lg:inline">Presets</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenProjects}
-          className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2.5 py-1.5 text-xs text-neutral-200 hover:border-[#3771C8] hover:text-white"
+          className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2 py-1.5 text-xs text-neutral-200 hover:border-[#3771C8] hover:text-white lg:px-2.5"
+          title="Open or manage projects"
+          aria-label="Projects"
         >
           <FolderOpen className="h-3.5 w-3.5" />
-          <span>Projects</span>
+          <span className="hidden lg:inline">Projects</span>
         </button>
 
         <button
           type="button"
           disabled={isSavingProject}
           onClick={onQuickSave}
-          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+          className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition lg:px-2.5 ${
             isDirty
               ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
               : "border-[#434343] bg-[#2b2b2b] text-neutral-200 hover:border-[#3771C8] hover:text-white"
           }`}
           title="Save project (Ctrl+S)"
+          aria-label="Save project"
         >
           {isSavingProject ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}
-          <span>Save</span>
+          <span className="hidden lg:inline">Save</span>
         </button>
 
         {isStaticWebMode() && !isDesktopApp() && (
@@ -185,10 +193,12 @@ export const StudioHeader = memo(function StudioHeader({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2.5 py-1.5 text-xs text-neutral-200 hover:border-[#3771C8] hover:text-white"
+          className="flex items-center gap-1.5 rounded-md border border-[#434343] bg-[#2b2b2b] px-2 py-1.5 text-xs text-neutral-200 hover:border-[#3771C8] hover:text-white lg:px-2.5"
+          title="Studio settings & Gemini API key"
+          aria-label="Settings"
         >
           <Settings className="h-3.5 w-3.5" />
-          <span>Settings</span>
+          <span className="hidden lg:inline">Settings</span>
           {!hasApiKey && <span className="h-1.5 w-1.5 rounded-full bg-[#FF6600]" />}
         </button>
 
@@ -203,7 +213,7 @@ export const StudioHeader = memo(function StudioHeader({
                 ? `Export ${multiExportCount} MP4 videos`
                 : "Export MP4 video"
           }
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-45 ${
+          className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-45 sm:px-3 ${
             isExportRunning
               ? "bg-[#FF6600] hover:bg-[#e55b00]"
               : "bg-[#00AA00] hover:bg-[#009200]"
@@ -213,13 +223,13 @@ export const StudioHeader = memo(function StudioHeader({
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span className="tabular-nums">
-                Exporting {Math.max(0, Math.min(100, Math.round(exportProgress)))}%
+                {Math.max(0, Math.min(100, Math.round(exportProgress)))}%
               </span>
             </>
           ) : (
             <>
               <Film className="h-3.5 w-3.5" />
-              <span>
+              <span className="hidden sm:inline">
                 {multiExportEnabled && multiExportCount > 1
                   ? `Export ${multiExportCount} MP4s`
                   : "Export MP4"}

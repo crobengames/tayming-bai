@@ -37,6 +37,7 @@ import {
   useClientSettings,
   useDebouncedDraftSave,
   useTimelineSnapPreference,
+  useTimelineTrackLocks,
 } from "./hooks/useProjectDraft";
 import { useEditorHistory, type CommitOptions } from "./hooks/useEditorHistory";
 import { useAudioPlayback } from "./hooks/useAudioPlayback";
@@ -107,10 +108,15 @@ export default function App() {
   const [previewParticlesMotion, setPreviewParticlesMotion] = useState(false);
   const [previewTextMotion, setPreviewTextMotion] = useState(false);
   const [selectedBgClipId, setSelectedBgClipId] = useState<string | null>(null);
+  const [selectedTitleBlockId, setSelectedTitleBlockId] = useState<string>("title");
+  const [selectedEndBlockId, setSelectedEndBlockId] = useState<string>("title");
+  const [titleCardPinPreview, setTitleCardPinPreview] = useState(true);
+  const [endCardPinPreview, setEndCardPinPreview] = useState(true);
 
   const [isLengthLocked, setIsLengthLocked] = useState(false);
   const [lockedLengthSec, setLockedLengthSec] = useState(DEFAULT_CUSTOM_EXPORT_LENGTH_SEC);
   const { timelineSnapEnabled, toggleTimelineSnap } = useTimelineSnapPreference();
+  const { trackLocks, toggleTrackLock } = useTimelineTrackLocks();
   const sidebarLayout = useSidebarLayout();
 
   const [isHydratingMedia, setIsHydratingMedia] = useState(
@@ -728,6 +734,7 @@ export default function App() {
   ]);
 
   const handleSplitBgAtPlayhead = useCallback(() => {
+    if (trackLocks.background) return;
     const createdId = editorActions.handleSplitBgClipAtTime(
       playback.playbackStore.getTime(),
       effectiveBgDurationSec
@@ -735,7 +742,33 @@ export default function App() {
     if (createdId) {
       setSelectedBgClipId(createdId);
     }
-  }, [editorActions.handleSplitBgClipAtTime, playback.playbackStore, effectiveBgDurationSec]);
+  }, [
+    editorActions.handleSplitBgClipAtTime,
+    playback.playbackStore,
+    effectiveBgDurationSec,
+    trackLocks.background,
+  ]);
+
+  const handleSetBgClipDurationMaster = useCallback(
+    (clipId: string, durationSec: number) => {
+      editorActions.handleSetBgClipDuration(clipId, durationSec, effectiveBgDurationSec);
+    },
+    [editorActions.handleSetBgClipDuration, effectiveBgDurationSec]
+  );
+
+  const handleDropBgImageClipsAtTime = useCallback(
+    (files: File[], dropTimeSec: number) => {
+      void uploads
+        .handleDropBgImageClips(files, dropTimeSec, effectiveBgDurationSec)
+        .then((addedId) => {
+          if (addedId) {
+            setSelectedBgClipId(addedId);
+            setStyleSubTab("background");
+          }
+        });
+    },
+    [uploads.handleDropBgImageClips, effectiveBgDurationSec]
+  );
 
   const handleDeleteBgClipMaster = useCallback(
     (clipId: string) => {
@@ -810,6 +843,56 @@ export default function App() {
     [endCard, endCardText, masterShiftedCues, masterBounds.masterDurationSec, style.enabled]
   );
 
+  // Re-enable paused auto-pin preview whenever the user enters the Title or End Card tab
+  useEffect(() => {
+    if (styleSubTab === "titleCard") setTitleCardPinPreview(true);
+    if (styleSubTab === "endCard") setEndCardPinPreview(true);
+  }, [styleSubTab]);
+
+  const isTitleCardTabActive =
+    rightTab === "style" && sidebarLayout.rightOpen && styleSubTab === "titleCard";
+  const isEndCardTabActive =
+    rightTab === "style" && sidebarLayout.rightOpen && styleSubTab === "endCard";
+
+  const forcePinTitleCard = Boolean(
+    !playback.isPlaying && isTitleCardTabActive && titleCard.enabled && titleCardPinPreview
+  );
+  const forcePinEndCard = Boolean(
+    !playback.isPlaying && isEndCardTabActive && endCard.enabled && endCardPinPreview
+  );
+
+  const handleJumpToTitleCard = useCallback(() => {
+    playback.handleSeek(titleCardTiming.startSec);
+  }, [playback.handleSeek, titleCardTiming.startSec]);
+
+  const handleJumpToEndCard = useCallback(() => {
+    playback.handleSeek(endCardTiming.startSec);
+  }, [playback.handleSeek, endCardTiming.startSec]);
+
+  const handleToggleTitlePinPreview = useCallback(() => {
+    setTitleCardPinPreview((v) => !v);
+  }, []);
+
+  const handleToggleEndPinPreview = useCallback(() => {
+    setEndCardPinPreview((v) => !v);
+  }, []);
+
+  const handleHideActivePinnedCard = useCallback(() => {
+    if (isTitleCardTabActive) setTitleCardPinPreview(false);
+    else if (isEndCardTabActive) setEndCardPinPreview(false);
+  }, [isEndCardTabActive, isTitleCardTabActive]);
+
+  const handleJumpToActivePinnedCard = useCallback(() => {
+    if (isTitleCardTabActive) playback.handleSeek(titleCardTiming.startSec);
+    else if (isEndCardTabActive) playback.handleSeek(endCardTiming.startSec);
+  }, [
+    endCardTiming.startSec,
+    isEndCardTabActive,
+    isTitleCardTabActive,
+    playback.handleSeek,
+    titleCardTiming.startSec,
+  ]);
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#161616] text-neutral-100">
       {/* Hidden Audio Engine */}
@@ -880,13 +963,26 @@ export default function App() {
         </div>
       )}
 
-      {/* Main 3-Pane Collapsible & Drag-Resizable Studio */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* Main 3-Pane Collapsible, Responsive Auto-Hide Overlay & Drag-Resizable Studio */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Click-outside backdrop to auto-hide narrow-viewport overlay drawers */}
+        {sidebarLayout.hasOpenOverlay && (
+          <div
+            onPointerDown={sidebarLayout.closeOverlays}
+            aria-hidden="true"
+            className="absolute inset-0 z-30 bg-black/45 backdrop-blur-[1px]"
+          />
+        )}
+
         {/* Left: Collapsible & Resizable Content Sidebar (Inputs | Lyrics) */}
         {sidebarLayout.leftOpen && (
           <>
             <aside
-              className="flex h-full min-h-0 shrink-0 flex-col bg-[#1d1d1d]"
+              className={
+                sidebarLayout.leftIsOverlay
+                  ? "absolute top-0 bottom-0 left-0 z-40 flex h-full min-h-0 flex-col border-r border-white/[0.12] bg-[#1d1d1d] shadow-2xl"
+                  : "flex h-full min-h-0 shrink-0 flex-col bg-[#1d1d1d]"
+              }
               style={{ width: `${sidebarLayout.leftWidth}px` }}
             >
               <div className="flex h-9 shrink-0 items-center border-b border-white/[0.08] bg-[#191919] text-xs font-medium">
@@ -981,16 +1077,18 @@ export default function App() {
               </div>
             </aside>
 
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize Content sidebar"
-              data-resizing={sidebarLayout.resizingSide === "left"}
-              onPointerDown={sidebarLayout.handleLeftSplitterPointerDown}
-              onDoubleClick={sidebarLayout.resetLeftWidth}
-              title="Drag to resize Content sidebar (double-click to reset)"
-              className="sidebar-splitter"
-            />
+            {!sidebarLayout.leftIsOverlay && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Content sidebar"
+                data-resizing={sidebarLayout.resizingSide === "left"}
+                onPointerDown={sidebarLayout.handleLeftSplitterPointerDown}
+                onDoubleClick={sidebarLayout.resetLeftWidth}
+                title="Drag to resize Content sidebar (double-click to reset)"
+                className="sidebar-splitter"
+              />
+            )}
           </>
         )}
 
@@ -1040,7 +1138,10 @@ export default function App() {
           volume={playback.volume}
           isMuted={playback.isMuted}
           timelineSnapEnabled={timelineSnapEnabled}
+          trackLocks={trackLocks}
           selectedBgClipId={activeSelectedBgClipId}
+          forcePinTitleCard={forcePinTitleCard}
+          forcePinEndCard={forcePinEndCard}
           onTogglePlay={playback.handleTogglePlay}
           onToggleLoop={playback.handleToggleLoop}
           onRestart={playback.handleRestart}
@@ -1055,8 +1156,15 @@ export default function App() {
           onQuickAddBgImage={handleAddBgImageClipAtPlayhead}
           onQuickAddBgColor={handleAddBgColorClipAtPlayhead}
           onSplitBgAtPlayhead={handleSplitBgAtPlayhead}
+          onDropBgImages={handleDropBgImageClipsAtTime}
+          onDropError={setToastError}
+          onToggleTrackLock={toggleTrackLock}
           onChangeTitleCard={cardActions.handleChangeTitleCard}
           onChangeEndCard={cardActions.handleChangeEndCard}
+          onSelectTitleCardBlock={setSelectedTitleBlockId}
+          onSelectEndCardBlock={setSelectedEndBlockId}
+          onHidePinnedCard={handleHideActivePinnedCard}
+          onJumpToPinnedCard={handleJumpToActivePinnedCard}
           onToggleTimelineSnap={toggleTimelineSnap}
           onOpenLyricsTab={handleOpenLyricsSidebar}
           onChangeVolume={playback.handleChangeVolume}
@@ -1094,19 +1202,25 @@ export default function App() {
         {/* Right: Collapsible & Resizable Tabbed Inspector */}
         {sidebarLayout.rightOpen && (
           <>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize Inspector sidebar"
-              data-resizing={sidebarLayout.resizingSide === "right"}
-              onPointerDown={sidebarLayout.handleRightSplitterPointerDown}
-              onDoubleClick={sidebarLayout.resetRightWidth}
-              title="Drag to resize Inspector sidebar (double-click to reset)"
-              className="sidebar-splitter"
-            />
+            {!sidebarLayout.rightIsOverlay && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Inspector sidebar"
+                data-resizing={sidebarLayout.resizingSide === "right"}
+                onPointerDown={sidebarLayout.handleRightSplitterPointerDown}
+                onDoubleClick={sidebarLayout.resetRightWidth}
+                title="Drag to resize Inspector sidebar (double-click to reset)"
+                className="sidebar-splitter"
+              />
+            )}
 
             <aside
-              className="flex h-full min-h-0 shrink-0 flex-col bg-[#1d1d1d]"
+              className={
+                sidebarLayout.rightIsOverlay
+                  ? "absolute top-0 right-0 bottom-0 z-40 flex h-full min-h-0 flex-col border-l border-white/[0.12] bg-[#1d1d1d] shadow-2xl"
+                  : "flex h-full min-h-0 shrink-0 flex-col bg-[#1d1d1d]"
+              }
               style={{ width: `${sidebarLayout.rightWidth}px` }}
             >
               <div className="flex h-9 shrink-0 items-center border-b border-white/[0.08] bg-[#191919] text-xs font-medium">
@@ -1149,6 +1263,8 @@ export default function App() {
                     background={background}
                     bgClips={resolvedBgClips}
                     selectedBgClipId={activeSelectedBgClipId}
+                    isBgTrackLocked={trackLocks.background}
+                    playbackStore={playback.playbackStore}
                     particles={particles}
                     logo={logo}
                     style={style}
@@ -1156,9 +1272,13 @@ export default function App() {
                     titleCard={titleCard}
                     titleCardText={titleCardText}
                     titleCardTiming={titleCardTiming}
+                    titleCardPinPreview={titleCardPinPreview}
+                    selectedTitleBlockId={selectedTitleBlockId}
                     endCard={endCard}
                     endCardText={endCardText}
                     endCardTiming={endCardTiming}
+                    endCardPinPreview={endCardPinPreview}
+                    selectedEndBlockId={selectedEndBlockId}
                     deadAir={exportDeadAir}
                     aspectRatio={exportConfig.aspectRatio}
                     isPlaying={playback.isPlaying}
@@ -1181,6 +1301,7 @@ export default function App() {
                     onAddBgImageClip={handleAddBgImageClipAtPlayhead}
                     onAddBgColorClip={handleAddBgColorClipAtPlayhead}
                     onSplitBgClip={handleSplitBgAtPlayhead}
+                    onSetBgClipDuration={handleSetBgClipDurationMaster}
                     onDeleteBgClip={handleDeleteBgClipMaster}
                     onUpdateBgClip={handleUpdateBgClipMaster}
                     onReplaceBgClipImage={handleReplaceBgClipImageMaster}
@@ -1193,11 +1314,17 @@ export default function App() {
                     onChangeVisualizer={editorActions.handleChangeVisualizer}
                     onChangeTitleCard={cardActions.handleChangeTitleCard}
                     onChangeTitleCardText={cardActions.handleChangeTitleCardText}
+                    onSelectTitleBlock={setSelectedTitleBlockId}
+                    onToggleTitlePinPreview={handleToggleTitlePinPreview}
+                    onJumpToTitleCard={handleJumpToTitleCard}
                     onFillTitleFromSongInfo={cardActions.handleFillTitleFromSongInfo}
                     onMatchTitleToLyricsStyle={cardActions.handleMatchTitleToLyricsStyle}
                     onResetTitleCard={cardActions.handleResetTitleCard}
                     onChangeEndCard={cardActions.handleChangeEndCard}
                     onChangeEndCardText={cardActions.handleChangeEndCardText}
+                    onSelectEndBlock={setSelectedEndBlockId}
+                    onToggleEndPinPreview={handleToggleEndPinPreview}
+                    onJumpToEndCard={handleJumpToEndCard}
                     onFillEndFromSongInfo={cardActions.handleFillEndFromSongInfo}
                     onMatchEndToTitleCardStyle={cardActions.handleMatchEndToTitleCardStyle}
                     onMatchEndToLyricsStyle={cardActions.handleMatchEndToLyricsStyle}

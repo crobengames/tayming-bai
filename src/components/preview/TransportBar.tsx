@@ -22,6 +22,7 @@ import {
   type WaveformViewport,
 } from "../../shared/waveform";
 import type { PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
+import type { TimelineTrackLocks } from "../../hooks/useProjectDraft";
 import {
   TIMELINE_COLLAPSED_HEIGHT,
   useTimelineHeight,
@@ -52,6 +53,7 @@ interface TransportBarProps {
   fadeOutSec?: number;
   fadeMode?: ExportFadeMode;
   timelineSnapEnabled?: boolean;
+  trackLocks?: TimelineTrackLocks;
   bgClips: readonly BackgroundClip[];
   bgAssets?: Readonly<Record<string, MediaAsset>>;
   bgAsset: MediaAsset | null;
@@ -75,6 +77,9 @@ interface TransportBarProps {
   onQuickAddBgImage?: (file: File) => void;
   onQuickAddBgColor?: () => void;
   onSplitBgAtPlayhead?: () => void;
+  onDropBgImages?: (files: File[], dropTimeSec: number) => void;
+  onDropError?: (message: string) => void;
+  onToggleTrackLock?: (track: keyof TimelineTrackLocks) => void;
   onChangeTitleCard?: (patch: Partial<TitleCardConfig>) => void;
   onChangeEndCard?: (patch: Partial<EndCardConfig>) => void;
   onToggleTimelineSnap?: () => void;
@@ -109,6 +114,7 @@ export const TransportBar = memo(function TransportBar({
   fadeOutSec,
   fadeMode,
   timelineSnapEnabled = true,
+  trackLocks,
   bgClips,
   bgAssets,
   bgAsset,
@@ -132,6 +138,9 @@ export const TransportBar = memo(function TransportBar({
   onQuickAddBgImage,
   onQuickAddBgColor,
   onSplitBgAtPlayhead,
+  onDropBgImages,
+  onDropError,
+  onToggleTrackLock,
   onChangeTitleCard,
   onChangeEndCard,
   onToggleTimelineSnap,
@@ -191,108 +200,135 @@ export const TransportBar = memo(function TransportBar({
     bgClips.reduce((m, c) => Math.max(m, c.endSec), 0)
   );
 
+  const renderTimelineTracks = () => (
+    <NleTimeline
+      audioAsset={audioAsset}
+      waveformPeaks={waveformPeaks}
+      isWaveformLoading={isWaveformLoading}
+      playbackStore={playbackStore}
+      isPlaying={isPlaying}
+      masterBounds={masterBounds}
+      fullAudioDurationSec={duration}
+      resolvedFade={resolvedFade}
+      bgClips={bgClips}
+      bgAssets={bgAssets}
+      bgAsset={bgAsset}
+      bgThumbnails={bgThumbnails}
+      selectedBgClipId={selectedBgClipId}
+      cues={cues}
+      masterShiftedCues={shiftedCues}
+      lyricsVisible={lyricsVisible}
+      titleCard={titleCard}
+      titleCardTiming={titleCardTiming}
+      endCard={endCard}
+      endCardTiming={endCardTiming}
+      timelineSnapEnabled={timelineSnapEnabled}
+      trackLocks={trackLocks}
+      viewport={viewport}
+      onChangeViewport={setViewport}
+      onSeek={onSeek}
+      onScrubStart={onScrubStart}
+      onScrubEnd={onScrubEnd}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onChangeExport={onChangeExport}
+      onChangeFade={onChangeFade}
+      onChangeCues={onChangeCues}
+      onChangeBgClips={onChangeBgClips}
+      onSelectBgClip={onSelectBgClip}
+      onSplitBgAtPlayhead={onSplitBgAtPlayhead}
+      onDropBgImages={onDropBgImages}
+      onDropError={onDropError}
+      onToggleTrackLock={onToggleTrackLock}
+      onChangeTitleCard={onChangeTitleCard}
+      onChangeEndCard={onChangeEndCard}
+      onInspectLayer={onInspectLayer}
+      onOpenLyricsTab={onOpenLyricsTab}
+    />
+  );
+
   return (
-    <section
-      aria-label="NLE Timeline Dock"
-      style={{
-        height: `${dock.collapsed ? TIMELINE_COLLAPSED_HEIGHT + 4 : dock.height}px`,
-      }}
-      className="flex shrink-0 flex-col bg-[#161616]"
-    >
-      {/* Top Drag-Resize Horizontal Splitter */}
-      <div
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize timeline dock height"
-        onPointerDown={dock.handleSplitterPointerDown}
-        onDoubleClick={dock.resetHeight}
-        title="Drag to resize timeline height (double-click to reset)"
-        className={`h-1 shrink-0 cursor-row-resize border-t transition-colors ${
-          dock.isResizing
-            ? "border-[#FF6600] bg-[#FF6600]/40"
-            : "border-white/[0.08] bg-[#1a1a1a] hover:border-[#3771C8]/80 hover:bg-[#3771C8]/25"
-        }`}
-      />
-
-      {/* Single Slim 34px Transport + Tools Bar */}
-      <TimelineToolbar
-        hasAudio={Boolean(audioAsset)}
-        playbackStore={playbackStore}
-        masterDurationSec={displayMasterDurationSec}
-        audioClipDurationSec={masterBounds.audioClipDurationSec}
-        isPlaying={isPlaying}
-        isLoopEnabled={isLoopEnabled}
-        volume={volume}
-        isMuted={isMuted}
-        offsetMs={offsetMs}
-        timelineSnapEnabled={timelineSnapEnabled}
-        fadeInEnabled={fadeInEnabled}
-        fadeInSec={fadeInSec}
-        fadeOutEnabled={fadeOutEnabled}
-        fadeOutSec={fadeOutSec}
-        fadeMode={fadeMode}
-        resolvedFade={resolvedFade}
-        zoom={viewport.zoom}
-        isTimelineCollapsed={dock.collapsed}
-        onTogglePlay={onTogglePlay}
-        onToggleLoop={onToggleLoop}
-        onRestart={onRestart}
-        onChangeVolume={onChangeVolume}
-        onToggleMute={onToggleMute}
-        onToggleTimelineSnap={onToggleTimelineSnap}
-        onChangeFade={onChangeFade}
-        onChangeOffset={onChangeOffset}
-        onQuickAddBgImage={onQuickAddBgImage}
-        onQuickAddBgColor={onQuickAddBgColor}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onResetZoom={handleResetZoom}
-        onToggleCollapseTimeline={dock.toggleCollapsed}
-      />
-
-      {/* Interactive 4-Track NLE Timeline */}
-      {!dock.collapsed && (
-        <NleTimeline
-          audioAsset={audioAsset}
-          waveformPeaks={waveformPeaks}
-          isWaveformLoading={isWaveformLoading}
-          playbackStore={playbackStore}
-          isPlaying={isPlaying}
-          masterBounds={masterBounds}
-          fullAudioDurationSec={duration}
-          resolvedFade={resolvedFade}
-          bgClips={bgClips}
-          bgAssets={bgAssets}
-          bgAsset={bgAsset}
-          bgThumbnails={bgThumbnails}
-          selectedBgClipId={selectedBgClipId}
-          cues={cues}
-          masterShiftedCues={shiftedCues}
-          lyricsVisible={lyricsVisible}
-          titleCard={titleCard}
-          titleCardTiming={titleCardTiming}
-          endCard={endCard}
-          endCardTiming={endCardTiming}
-          timelineSnapEnabled={timelineSnapEnabled}
-          viewport={viewport}
-          onChangeViewport={setViewport}
-          onSeek={onSeek}
-          onScrubStart={onScrubStart}
-          onScrubEnd={onScrubEnd}
-          onDragStart={onDragStart}
-          onDragEnd={onDragEnd}
-          onChangeExport={onChangeExport}
-          onChangeFade={onChangeFade}
-          onChangeCues={onChangeCues}
-          onChangeBgClips={onChangeBgClips}
-          onSelectBgClip={onSelectBgClip}
-          onSplitBgAtPlayhead={onSplitBgAtPlayhead}
-          onChangeTitleCard={onChangeTitleCard}
-          onChangeEndCard={onChangeEndCard}
-          onInspectLayer={onInspectLayer}
-          onOpenLyricsTab={onOpenLyricsTab}
-        />
+    <>
+      {/* Auto-hide overlay backdrop + floating tracks drawer when window height < 620px */}
+      {dock.isOverlayOpen && (
+        <>
+          <div
+            onPointerDown={dock.closeOverlay}
+            aria-hidden="true"
+            className="absolute inset-0 bottom-[38px] z-30 bg-black/45 backdrop-blur-[1px]"
+          />
+          <div
+            style={{ height: `${dock.overlayTracksHeight}px` }}
+            className="absolute right-0 bottom-[38px] left-0 z-40 flex flex-col border-t border-[#3771C8]/60 bg-[#151515] shadow-2xl"
+          >
+            {renderTimelineTracks()}
+          </div>
+        </>
       )}
-    </section>
+
+      <section
+        aria-label="NLE Timeline Dock"
+        style={{
+          height: `${
+            dock.isAutoCollapsed || dock.collapsed ? TIMELINE_COLLAPSED_HEIGHT + 4 : dock.height
+          }px`,
+        }}
+        className="flex min-w-0 shrink-0 flex-col bg-[#161616]"
+      >
+        {/* Top Drag-Resize Horizontal Splitter */}
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize timeline dock height"
+          onPointerDown={dock.handleSplitterPointerDown}
+          onDoubleClick={dock.resetHeight}
+          title="Drag to resize timeline height (double-click to reset)"
+          className={`h-1 shrink-0 cursor-row-resize border-t transition-colors ${
+            dock.isResizing
+              ? "border-[#FF6600] bg-[#FF6600]/40"
+              : "border-white/[0.08] bg-[#1a1a1a] hover:border-[#3771C8]/80 hover:bg-[#3771C8]/25"
+          }`}
+        />
+
+        {/* Single Slim 34px Transport + Tools Bar */}
+        <TimelineToolbar
+          hasAudio={Boolean(audioAsset)}
+          playbackStore={playbackStore}
+          masterDurationSec={displayMasterDurationSec}
+          audioClipDurationSec={masterBounds.audioClipDurationSec}
+          isPlaying={isPlaying}
+          isLoopEnabled={isLoopEnabled}
+          volume={volume}
+          isMuted={isMuted}
+          offsetMs={offsetMs}
+          timelineSnapEnabled={timelineSnapEnabled}
+          fadeInEnabled={fadeInEnabled}
+          fadeInSec={fadeInSec}
+          fadeOutEnabled={fadeOutEnabled}
+          fadeOutSec={fadeOutSec}
+          fadeMode={fadeMode}
+          resolvedFade={resolvedFade}
+          zoom={viewport.zoom}
+          isTimelineCollapsed={dock.collapsed}
+          onTogglePlay={onTogglePlay}
+          onToggleLoop={onToggleLoop}
+          onRestart={onRestart}
+          onChangeVolume={onChangeVolume}
+          onToggleMute={onToggleMute}
+          onToggleTimelineSnap={onToggleTimelineSnap}
+          onChangeFade={onChangeFade}
+          onChangeOffset={onChangeOffset}
+          onQuickAddBgImage={onQuickAddBgImage}
+          onQuickAddBgColor={onQuickAddBgColor}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onResetZoom={handleResetZoom}
+          onToggleCollapseTimeline={dock.toggleCollapsed}
+        />
+
+        {/* Interactive 4-Track NLE Timeline (docked mode) */}
+        {!dock.isAutoCollapsed && !dock.collapsed && renderTimelineTracks()}
+      </section>
+    </>
   );
 });

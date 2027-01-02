@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo, useSyncExternalStore } from "react";
 import {
   Activity,
   AlignCenter,
@@ -18,6 +18,7 @@ import {
   VISUALIZER_DETAIL_OPTIONS,
   VISUALIZER_MAX_HEIGHT_PCT,
   VISUALIZER_STYLE_OPTIONS,
+  canSplitBackgroundClipAtTime,
   resolveInstrumentalBreakText,
   type AspectRatio,
   type BackgroundClip,
@@ -44,6 +45,7 @@ import type {
   ResolvedExportDeadAir,
   ResolvedTitleCardTiming,
 } from "../shared/titleCard";
+import type { PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { BackgroundControls } from "./BackgroundControls";
 import { CardControls } from "./CardControls";
 import { KaraokeControls } from "./KaraokeControls";
@@ -77,6 +79,8 @@ interface StylePanelProps {
   background: BackgroundConfig;
   bgClips?: readonly BackgroundClip[];
   selectedBgClipId?: string | null;
+  isBgTrackLocked?: boolean;
+  playbackStore: PlaybackTimeStore;
   particles: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
@@ -84,9 +88,13 @@ interface StylePanelProps {
   titleCard: TitleCardConfig;
   titleCardText: TitleCardText;
   titleCardTiming: ResolvedTitleCardTiming;
+  titleCardPinPreview?: boolean;
+  selectedTitleBlockId?: string | null;
   endCard: EndCardConfig;
   endCardText: TitleCardText;
   endCardTiming: ResolvedEndCardTiming;
+  endCardPinPreview?: boolean;
+  selectedEndBlockId?: string | null;
   deadAir?: ResolvedExportDeadAir;
   aspectRatio: AspectRatio;
   isPlaying: boolean;
@@ -109,6 +117,7 @@ interface StylePanelProps {
   onAddBgImageClip?: (file: File) => void;
   onAddBgColorClip?: () => void;
   onSplitBgClip?: () => void;
+  onSetBgClipDuration?: (clipId: string, durationSec: number) => void;
   onDeleteBgClip?: (clipId: string) => void;
   onUpdateBgClip?: (clipId: string, patch: Partial<BackgroundClip>) => void;
   onReplaceBgClipImage?: (clipId: string, file: File) => void;
@@ -121,11 +130,17 @@ interface StylePanelProps {
   onChangeVisualizer: (patch: Partial<VisualizerConfig>) => void;
   onChangeTitleCard: (patch: Partial<TitleCardConfig>) => void;
   onChangeTitleCardText: (patch: Partial<TitleCardText>) => void;
+  onSelectTitleBlock?: (blockId: string) => void;
+  onToggleTitlePinPreview?: () => void;
+  onJumpToTitleCard?: () => void;
   onFillTitleFromSongInfo: () => void;
   onMatchTitleToLyricsStyle: () => void;
   onResetTitleCard: () => void;
   onChangeEndCard: (patch: Partial<EndCardConfig>) => void;
   onChangeEndCardText: (patch: Partial<TitleCardText>) => void;
+  onSelectEndBlock?: (blockId: string) => void;
+  onToggleEndPinPreview?: () => void;
+  onJumpToEndCard?: () => void;
   onFillEndFromSongInfo: () => void;
   onMatchEndToTitleCardStyle: () => void;
   onMatchEndToLyricsStyle: () => void;
@@ -159,6 +174,8 @@ export const StylePanel = memo(function StylePanel({
   background,
   bgClips,
   selectedBgClipId,
+  isBgTrackLocked = false,
+  playbackStore,
   particles,
   logo,
   style,
@@ -166,9 +183,13 @@ export const StylePanel = memo(function StylePanel({
   titleCard,
   titleCardText,
   titleCardTiming,
+  titleCardPinPreview = true,
+  selectedTitleBlockId,
   endCard,
   endCardText,
   endCardTiming,
+  endCardPinPreview = true,
+  selectedEndBlockId,
   deadAir,
   aspectRatio,
   isPlaying,
@@ -191,6 +212,7 @@ export const StylePanel = memo(function StylePanel({
   onAddBgImageClip,
   onAddBgColorClip,
   onSplitBgClip,
+  onSetBgClipDuration,
   onDeleteBgClip,
   onUpdateBgClip,
   onReplaceBgClipImage,
@@ -203,11 +225,17 @@ export const StylePanel = memo(function StylePanel({
   onChangeVisualizer,
   onChangeTitleCard,
   onChangeTitleCardText,
+  onSelectTitleBlock,
+  onToggleTitlePinPreview,
+  onJumpToTitleCard,
   onFillTitleFromSongInfo,
   onMatchTitleToLyricsStyle,
   onResetTitleCard,
   onChangeEndCard,
   onChangeEndCardText,
+  onSelectEndBlock,
+  onToggleEndPinPreview,
+  onJumpToEndCard,
   onFillEndFromSongInfo,
   onMatchEndToTitleCardStyle,
   onMatchEndToLyricsStyle,
@@ -220,6 +248,61 @@ export const StylePanel = memo(function StylePanel({
   const lyricsVisible = style.enabled !== false;
   const hasBgImageVisible = isBackgroundImageVisible(background, Boolean(bgAsset));
   const isLogoActive = Boolean(logoAsset && logo.enabled);
+
+  // Narrow boolean playback subscriptions (only re-render when crossing a boundary, never at 60fps)
+  const getCanSplitBgSnapshot = useCallback(
+    () => (bgClips ? canSplitBackgroundClipAtTime(bgClips, playbackStore.getTime()) : false),
+    [bgClips, playbackStore]
+  );
+  const canSplitBgAtPlayhead = useSyncExternalStore(
+    playbackStore.subscribe,
+    getCanSplitBgSnapshot,
+    getCanSplitBgSnapshot
+  );
+
+  const getOutsideTitleWindow = useCallback(() => {
+    if (!titleCard.enabled) return false;
+    if (!titleCardTiming.shouldRender) return true;
+    const t = playbackStore.getTime();
+    const pastEnd = titleCardTiming.holdAtEndBoundary
+      ? t > titleCardTiming.endSec + 0.001
+      : t >= titleCardTiming.endSec;
+    return !(t >= titleCardTiming.startSec - 0.001 && !pastEnd);
+  }, [
+    titleCard.enabled,
+    titleCardTiming.shouldRender,
+    titleCardTiming.startSec,
+    titleCardTiming.endSec,
+    titleCardTiming.holdAtEndBoundary,
+    playbackStore,
+  ]);
+  const isOutsideTitleWindow = useSyncExternalStore(
+    playbackStore.subscribe,
+    getOutsideTitleWindow,
+    getOutsideTitleWindow
+  );
+
+  const getOutsideEndWindow = useCallback(() => {
+    if (!endCard.enabled) return false;
+    if (!endCardTiming.shouldRender) return true;
+    const t = playbackStore.getTime();
+    const pastEnd = endCardTiming.holdAtEndBoundary
+      ? t > endCardTiming.endSec + 0.001
+      : t >= endCardTiming.endSec;
+    return !(t >= endCardTiming.startSec - 0.001 && !pastEnd);
+  }, [
+    endCard.enabled,
+    endCardTiming.shouldRender,
+    endCardTiming.startSec,
+    endCardTiming.endSec,
+    endCardTiming.holdAtEndBoundary,
+    playbackStore,
+  ]);
+  const isOutsideEndWindow = useSyncExternalStore(
+    playbackStore.subscribe,
+    getOutsideEndWindow,
+    getOutsideEndWindow
+  );
 
   const lyricsPresets = useMemo(
     () =>
@@ -387,6 +470,8 @@ export const StylePanel = memo(function StylePanel({
             background={background}
             bgClips={bgClips}
             selectedBgClipId={selectedBgClipId}
+            canSplitBgAtPlayhead={canSplitBgAtPlayhead}
+            isBgTrackLocked={isBgTrackLocked}
             isUploadingBg={isUploadingBg}
             onUploadBg={onUploadBg}
             onRemoveBg={onRemoveBg}
@@ -395,6 +480,7 @@ export const StylePanel = memo(function StylePanel({
             onAddBgImageClip={onAddBgImageClip}
             onAddBgColorClip={onAddBgColorClip}
             onSplitBgClip={onSplitBgClip}
+            onSetBgClipDuration={onSetBgClipDuration}
             onDeleteBgClip={onDeleteBgClip}
             onUpdateBgClip={onUpdateBgClip}
             onReplaceBgClipImage={onReplaceBgClipImage}
@@ -438,6 +524,13 @@ export const StylePanel = memo(function StylePanel({
             deadAir={deadAir}
             aspectRatio={aspectRatio}
             charBgAssets={charBgAssets}
+            isPlaying={isPlaying}
+            isPinnedPreview={titleCardPinPreview}
+            isOutsideWindowWhilePaused={isOutsideTitleWindow}
+            selectedBlockId={selectedTitleBlockId}
+            onSelectBlock={onSelectTitleBlock}
+            onTogglePinPreview={onToggleTitlePinPreview}
+            onJumpToCard={onJumpToTitleCard}
             previewTextMotion={previewTextMotion}
             onTogglePreviewTextMotion={onTogglePreviewTextMotion}
             onUploadCharBgImages={onUploadCharBgImages}
@@ -458,6 +551,13 @@ export const StylePanel = memo(function StylePanel({
             deadAir={deadAir}
             aspectRatio={aspectRatio}
             charBgAssets={charBgAssets}
+            isPlaying={isPlaying}
+            isPinnedPreview={endCardPinPreview}
+            isOutsideWindowWhilePaused={isOutsideEndWindow}
+            selectedBlockId={selectedEndBlockId}
+            onSelectBlock={onSelectEndBlock}
+            onTogglePinPreview={onToggleEndPinPreview}
+            onJumpToCard={onJumpToEndCard}
             previewTextMotion={previewTextMotion}
             onTogglePreviewTextMotion={onTogglePreviewTextMotion}
             onUploadCharBgImages={onUploadCharBgImages}

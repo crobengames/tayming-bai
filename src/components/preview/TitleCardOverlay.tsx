@@ -43,6 +43,7 @@ interface TitleCardOverlayProps {
   audioStartSec?: number;
   audioTrimStartSec?: number;
   audioEndSec?: number;
+  forcePinPreview?: boolean;
   dragTitle?: string;
   onPointerDown: (e: React.PointerEvent) => void;
   onDoubleClick?: (e: React.MouseEvent) => void;
@@ -60,6 +61,7 @@ interface DomCardOverlayContentProps {
   timing: ResolvedCardTimingBase;
   layout: ReturnType<typeof computeTitleCardLayout>;
   playbackStore: PlaybackTimeStore;
+  forcePinPreview?: boolean;
   hitHeightPx: number;
   fontFamilyCss: string;
   monochromeEmoji: boolean;
@@ -81,6 +83,7 @@ const DomCardOverlayContent = memo(function DomCardOverlayContent({
   timing,
   layout,
   playbackStore,
+  forcePinPreview = false,
   hitHeightPx,
   fontFamilyCss,
   monochromeEmoji,
@@ -97,14 +100,19 @@ const DomCardOverlayContent = memo(function DomCardOverlayContent({
   resizeHandles,
 }: DomCardOverlayContentProps) {
   const currentTime = usePlaybackTime(playbackStore);
-  const evaluated = evaluateTitleCardAtTime({
-    timing,
-    config,
-    playbackSec: currentTime,
-    titleFontSizePx: layout.titleFontSize,
-  });
+  const evaluated = forcePinPreview
+    ? { visible: true, opacity: 1, translateYPx: 0, scale: 1 }
+    : evaluateTitleCardAtTime({
+        timing,
+        config,
+        playbackSec: currentTime,
+        titleFontSizePx: layout.titleFontSize,
+      });
 
   if (!evaluated.visible) return null;
+
+  const firstSubBlock = layout.blocks.find((b) => b.role === "subtext");
+  const effectiveSubColor = firstSubBlock?.color ?? config.titleColor;
 
   const transformOrigin =
     config.align === "left"
@@ -170,7 +178,7 @@ const DomCardOverlayContent = memo(function DomCardOverlayContent({
             transform: "translateY(-50%)",
             fontSize: `${layout.subtextFontSize}px`,
             fontWeight: config.subtextBold ? 700 : 400,
-            color: hexToRgba(config.subtextColor, config.subtextOpacity),
+            color: hexToRgba(effectiveSubColor, config.subtextOpacity),
             lineHeight: ACTIVE_LINE_HEIGHT_MULT,
             whiteSpace: "pre-line",
             textShadow: config.boxEnabled ? "none" : textShadow,
@@ -205,6 +213,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   audioStartSec = 0,
   audioTrimStartSec = 0,
   audioEndSec,
+  forcePinPreview = false,
   dragTitle = "Drag to reposition Title Card",
   onPointerDown,
   onDoubleClick,
@@ -225,6 +234,13 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     playbackStore.subscribe,
     getWindowSnapshot,
     getWindowSnapshot
+  );
+
+  const isPinnedOutsideWindow = Boolean(
+    forcePinPreview && !isPlaying && config.enabled && !isInTimingWindow
+  );
+  const shouldDisplayCard = Boolean(
+    config.enabled && ((timing.shouldRender && isInTimingWindow) || isPinnedOutsideWindow)
   );
 
   const useAdvancedCanvas = useMemo(
@@ -257,8 +273,20 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
 
   // Imperative 60fps Canvas render effect subscribed directly to playbackStore (zero React re-renders)
   useEffect(() => {
-    if (!useAdvancedCanvas || !config.enabled || !timing.shouldRender || !isInTimingWindow) return;
+    if (!useAdvancedCanvas || !shouldDisplayCard) return;
     if (layout.blocks.length === 0) return;
+
+    const effectiveTiming: ResolvedCardTimingBase = isPinnedOutsideWindow
+      ? {
+          ...timing,
+          shouldRender: true,
+          startSec: -1000,
+          endSec: 1e9,
+          enterSec: 0,
+          exitSec: 0,
+          holdAtEndBoundary: true,
+        }
+      : timing;
 
     const paint = (evalTimeSec: number) => {
       const canvas = canvasRef.current;
@@ -286,6 +314,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       ctx.clearRect(0, 0, stageSize.width, stageSize.height);
 
       const inSilentDeadAir =
+        isPinnedOutsideWindow ||
         evalTimeSec < audioStartSec - 0.001 ||
         (audioEndSec !== undefined
           ? evalTimeSec > audioEndSec + 0.001
@@ -301,7 +330,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       drawAdvancedCard({
         ctx,
         config,
-        timing,
+        timing: effectiveTiming,
         layout,
         width: stageSize.width,
         height: stageSize.height,
@@ -330,10 +359,16 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       idleOffsetSec += dt;
       const baseTime = playbackStore.getTime();
       const clampedPreviewTime =
-        baseTime >= timing.startSec && baseTime <= timing.endSec
-          ? Math.min(timing.endSec - 0.01, Math.max(timing.startSec, baseTime))
-          : baseTime;
-      if (clampedPreviewTime >= timing.startSec - 0.001 && clampedPreviewTime <= timing.endSec + 0.001) {
+        isPinnedOutsideWindow
+          ? baseTime
+          : baseTime >= timing.startSec && baseTime <= timing.endSec
+            ? Math.min(timing.endSec - 0.01, Math.max(timing.startSec, baseTime))
+            : baseTime;
+      if (
+        isPinnedOutsideWindow ||
+        (clampedPreviewTime >= timing.startSec - 0.001 &&
+          clampedPreviewTime <= timing.endSec + 0.001)
+      ) {
         const canvas = canvasRef.current;
         if (canvas) {
           const ctx = canvas.getContext("2d");
@@ -344,6 +379,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
             ctx.clearRect(0, 0, stageSize.width, stageSize.height);
             const loopTiming: ResolvedCardTimingBase = {
               ...timing,
+              shouldRender: true,
               startSec: -1000,
               endSec: 1e9,
               enterSec: 0,
@@ -373,7 +409,8 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     };
   }, [
     useAdvancedCanvas,
-    isInTimingWindow,
+    shouldDisplayCard,
+    isPinnedOutsideWindow,
     config,
     timing,
     layout,
@@ -468,7 +505,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     [layout.blocks]
   );
 
-  if (!config.enabled || !timing.shouldRender || !isInTimingWindow) return null;
+  if (!shouldDisplayCard) return null;
   if (layout.blocks.length === 0) return null;
 
   const isCustomHeight = config.boxHeightMode === "custom";
@@ -595,6 +632,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       timing={timing}
       layout={layout}
       playbackStore={playbackStore}
+      forcePinPreview={isPinnedOutsideWindow}
       hitHeightPx={hitHeightPx}
       fontFamilyCss={fontFamilyCss}
       monochromeEmoji={monochromeEmoji}

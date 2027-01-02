@@ -1,16 +1,19 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Blend,
   Film,
   Image as ImageIcon,
   Layers,
   ListMusic,
+  Lock,
   Music,
   Scissors,
+  Unlock,
 } from "lucide-react";
 import {
   DEFAULT_BACKGROUND_TRANSITION_MS,
   MIN_BACKGROUND_CLIP_SEC,
+  canSplitBackgroundClipAtTime,
   computeClipCrossfadeSec,
   moveResizeBackgroundClip,
   reorderBackgroundClips,
@@ -47,10 +50,15 @@ import {
   type WaveformViewport,
 } from "../../shared/waveform";
 import { useActiveCueIndex, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
+import {
+  DEFAULT_TIMELINE_TRACK_LOCKS,
+  type TimelineTrackLocks,
+} from "../../hooks/useProjectDraft";
+import { hasDraggedFiles, pickDroppedFiles } from "../../utils/fileDrop";
 import { WaveformCanvas } from "../WaveformCanvas";
 import type { StyleSubTab } from "../StylePanel";
 
-const HEADER_RAIL_WIDTH_PX = 82;
+const HEADER_RAIL_WIDTH_PX = 96;
 
 interface NleTimelineProps {
   audioAsset: MediaAsset | null;
@@ -74,6 +82,7 @@ interface NleTimelineProps {
   endCard: EndCardConfig;
   endCardTiming: ResolvedEndCardTiming;
   timelineSnapEnabled: boolean;
+  trackLocks?: TimelineTrackLocks;
   viewport: WaveformViewport;
   onChangeViewport: (next: WaveformViewport) => void;
   onSeek: (masterSec: number) => void;
@@ -87,6 +96,9 @@ interface NleTimelineProps {
   onChangeBgClips?: (nextClips: BackgroundClip[]) => void;
   onSelectBgClip?: (clipId: string) => void;
   onSplitBgAtPlayhead?: () => void;
+  onDropBgImages?: (files: File[], dropTimeSec: number) => void;
+  onDropError?: (message: string) => void;
+  onToggleTrackLock?: (track: keyof TimelineTrackLocks) => void;
   onChangeTitleCard?: (patch: Partial<TitleCardConfig>) => void;
   onChangeEndCard?: (patch: Partial<EndCardConfig>) => void;
   onInspectLayer?: (layer: StyleSubTab) => void;
@@ -139,6 +151,7 @@ export const NleTimeline = memo(function NleTimeline({
   endCard,
   endCardTiming,
   timelineSnapEnabled,
+  trackLocks = DEFAULT_TIMELINE_TRACK_LOCKS,
   viewport,
   onChangeViewport,
   onSeek,
@@ -152,6 +165,9 @@ export const NleTimeline = memo(function NleTimeline({
   onChangeBgClips,
   onSelectBgClip,
   onSplitBgAtPlayhead,
+  onDropBgImages,
+  onDropError,
+  onToggleTrackLock,
   onChangeTitleCard,
   onChangeEndCard,
   onInspectLayer,
@@ -159,12 +175,25 @@ export const NleTimeline = memo(function NleTimeline({
 }: NleTimelineProps) {
   const lanesRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
+  const dropDepthRef = useRef(0);
   const [lanesWidth, setLanesWidth] = useState(640);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
+  const [fileDropTimeSec, setFileDropTimeSec] = useState<number | null>(null);
 
   const activeCueIdx = useActiveCueIndex(playbackStore, masterShiftedCues as LyricCue[]);
   const activeCueId = activeCueIdx !== -1 ? masterShiftedCues[activeCueIdx]?.id ?? null : null;
+
+  // Narrow boolean subscription: flips only when playhead enters/leaves a splittable BG clip interior
+  const getCanSplitSnapshot = useCallback(
+    () => canSplitBackgroundClipAtTime(bgClips, playbackStore.getTime()),
+    [bgClips, playbackStore]
+  );
+  const canSplitAtPlayhead = useSyncExternalStore(
+    playbackStore.subscribe,
+    getCanSplitSnapshot,
+    getCanSplitSnapshot
+  );
 
   const maxBgEndSec = useMemo(
     () => bgClips.reduce((m, c) => Math.max(m, c.endSec), 0),
@@ -357,6 +386,80 @@ export const NleTimeline = memo(function NleTimeline({
     [onChangeViewport]
   );
 
+  // Clear file drop highlight cleanly if drag ends outside the timeline
+  useEffect(() => {
+    if (fileDropTimeSec === null) return;
+    const clearDrop = () => {
+      dropDepthRef.current = 0;
+      setFileDropTimeSec(null);
+    };
+    window.addEventListener("drop", clearDrop);
+    window.addEventListener("dragend", clearDrop);
+    return () => {
+      window.removeEventListener("drop", clearDrop);
+      window.removeEventListener("dragend", clearDrop);
+    };
+  }, [fileDropTimeSec]);
+
+  const handleFileDragEnter = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!onDropBgImages || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dropDepthRef.current += 1;
+      setFileDropTimeSec(clientXToMasterTime(e.clientX));
+    },
+    [clientXToMasterTime, onDropBgImages]
+  );
+
+  const handleFileDragOver = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!onDropBgImages || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = trackLocks.background ? "none" : "copy";
+      setFileDropTimeSec(clientXToMasterTime(e.clientX));
+    },
+    [clientXToMasterTime, onDropBgImages, trackLocks.background]
+  );
+
+  const handleFileDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dropDepthRef.current = Math.max(0, dropDepthRef.current - 1);
+    if (dropDepthRef.current === 0) {
+      setFileDropTimeSec(null);
+    }
+  }, []);
+
+  const handleFileDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!onDropBgImages || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dropSec = clientXToMasterTime(e.clientX);
+      dropDepthRef.current = 0;
+      setFileDropTimeSec(null);
+
+      if (trackLocks.background) {
+        onDropError?.(
+          "BG track is locked — unlock the BG track to drop images onto the timeline."
+        );
+        return;
+      }
+
+      const result = pickDroppedFiles(e.dataTransfer.files, "background");
+      if (result.error) {
+        onDropError?.(result.error);
+      }
+      if (result.accepted.length > 0) {
+        onDropBgImages(result.accepted, dropSec);
+      }
+    },
+    [clientXToMasterTime, onDropBgImages, onDropError, trackLocks.background]
+  );
+
   // --- Track 1: Cards Drag / Trim (auto switches card -> "custom" window, undoable via transaction) ---
   const startCardDrag = useCallback(
     (
@@ -364,7 +467,7 @@ export const NleTimeline = memo(function NleTimeline({
       mode: "move" | "trim-start" | "trim-end",
       e: React.PointerEvent
     ) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || trackLocks.cards) return;
       e.stopPropagation();
       e.preventDefault();
 
@@ -450,6 +553,7 @@ export const NleTimeline = memo(function NleTimeline({
       onDragStart,
       timelineSnapEnabled,
       titleCardTiming,
+      trackLocks.cards,
       visDurationSec,
     ]
   );
@@ -457,7 +561,7 @@ export const NleTimeline = memo(function NleTimeline({
   // --- Track 2: Lyrics Cue Drag / Trim ---
   const startCueDrag = useCallback(
     (cueId: string, mode: "move" | "trim-start" | "trim-end", e: React.PointerEvent) => {
-      if (e.button !== 0 || !onChangeCues) return;
+      if (e.button !== 0 || !onChangeCues || trackLocks.lyrics) return;
       e.stopPropagation();
       e.preventDefault();
 
@@ -570,6 +674,7 @@ export const NleTimeline = memo(function NleTimeline({
       onDragEnd,
       onDragStart,
       timelineSnapEnabled,
+      trackLocks.lyrics,
       visDurationSec,
     ]
   );
@@ -577,11 +682,12 @@ export const NleTimeline = memo(function NleTimeline({
   // --- Track 3: BG Clip Drag (Reorder / Move) & Edge Trim (Rolling Seam Edit) ---
   const startBgClipDrag = useCallback(
     (clipId: string, mode: "move" | "trim-start" | "trim-end", e: React.PointerEvent) => {
-      if (e.button !== 0 || !onChangeBgClips) return;
+      if (e.button !== 0) return;
       e.stopPropagation();
       e.preventDefault();
 
       onSelectBgClip?.(clipId);
+      if (!onChangeBgClips || trackLocks.background) return;
       const origIdx = bgClips.findIndex((c) => c.id === clipId);
       if (origIdx === -1) return;
 
@@ -721,6 +827,7 @@ export const NleTimeline = memo(function NleTimeline({
       onDragStart,
       onSelectBgClip,
       timelineSnapEnabled,
+      trackLocks.background,
       visDurationSec,
     ]
   );
@@ -728,7 +835,7 @@ export const NleTimeline = memo(function NleTimeline({
   const handleToggleSeamTransition = useCallback(
     (clipIdx: number, e: React.MouseEvent) => {
       e.stopPropagation();
-      if (!onChangeBgClips) return;
+      if (!onChangeBgClips || trackLocks.background) return;
       const target = bgClips[clipIdx];
       if (!target) return;
       const nextTrans = target.transitionOut === "crossfade" ? "cut" : "crossfade";
@@ -744,7 +851,7 @@ export const NleTimeline = memo(function NleTimeline({
       );
       onChangeBgClips(nextClips);
     },
-    [bgClips, onChangeBgClips]
+    [bgClips, onChangeBgClips, trackLocks.background]
   );
 
   // --- Track 4: Audio Clip Move / Trim Left (NLE in-place) / Trim Right / Fade Handles ---
@@ -753,7 +860,7 @@ export const NleTimeline = memo(function NleTimeline({
       mode: "move" | "trim-start" | "trim-end" | "fade-in" | "fade-out",
       e: React.PointerEvent
     ) => {
-      if (e.button !== 0 || !audioAsset || fullAudioDurationSec <= 0) return;
+      if (e.button !== 0 || !audioAsset || fullAudioDurationSec <= 0 || trackLocks.audio) return;
       e.stopPropagation();
       e.preventDefault();
 
@@ -892,6 +999,7 @@ export const NleTimeline = memo(function NleTimeline({
       resolvedFade.fadeInSec,
       resolvedFade.fadeOutSec,
       timelineSnapEnabled,
+      trackLocks.audio,
       visDurationSec,
     ]
   );
@@ -971,10 +1079,43 @@ export const NleTimeline = memo(function NleTimeline({
 
   const isZoomed = viewport.zoom > WAVEFORM_MIN_ZOOM + 1e-4;
 
+  const renderTrackLockButton = (
+    track: keyof TimelineTrackLocks,
+    label: string,
+    extraHint?: string
+  ) => {
+    const locked = trackLocks[track];
+    if (!onToggleTrackLock) return null;
+    return (
+      <button
+        type="button"
+        onClick={() => onToggleTrackLock(track)}
+        aria-pressed={locked}
+        aria-label={locked ? `Unlock ${label} track` : `Lock ${label} track`}
+        title={
+          locked
+            ? `${label} track locked on timeline${extraHint ? ` (${extraHint})` : ""} — click to unlock`
+            : `Lock ${label} track on timeline`
+        }
+        className={`rounded p-0.5 transition ${
+          locked
+            ? "bg-[#FF6600]/20 text-[#FF6600] hover:bg-[#FF6600]/30"
+            : "text-neutral-500 hover:bg-white/[0.08] hover:text-neutral-200"
+        }`}
+      >
+        {locked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+      </button>
+    );
+  };
+
   return (
     <div
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#151515] select-none"
       onWheel={handleWheel}
+      onDragEnter={handleFileDragEnter}
+      onDragOver={handleFileDragOver}
+      onDragLeave={handleFileDragLeave}
+      onDrop={handleFileDrop}
     >
       {/* Floating drag telemetry badge */}
       {dragLabel && (
@@ -996,64 +1137,82 @@ export const NleTimeline = memo(function NleTimeline({
           </div>
 
           {/* Track 1 Header: Cards */}
-          <div className="flex h-[26px] shrink-0 items-center justify-between border-b border-white/[0.06] px-2 text-neutral-400">
+          <div className="flex h-[26px] shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400">
             <button
               type="button"
               onClick={() => onInspectLayer?.("titleCard")}
-              className="flex items-center gap-1.5 hover:text-white"
+              className="flex min-w-0 items-center gap-1 hover:text-white"
               title="Title & End Cards track (click to inspect)"
             >
-              <Film className="h-3 w-3 text-[#3771C8]" />
-              <span className="font-medium">Cards</span>
+              <Film className="h-3 w-3 shrink-0 text-[#3771C8]" />
+              <span className="truncate font-medium">Cards</span>
             </button>
+            {renderTrackLockButton("cards", "Cards")}
           </div>
 
           {/* Track 2 Header: Lyrics */}
-          <div className="flex h-[28px] shrink-0 items-center justify-between border-b border-white/[0.06] px-2 text-neutral-400">
+          <div className="flex h-[28px] shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400">
             <button
               type="button"
               onClick={() => onInspectLayer?.("lyrics")}
-              className="flex items-center gap-1.5 hover:text-white"
+              className="flex min-w-0 items-center gap-1 hover:text-white"
               title="Lyrics cue blocks (click to inspect style)"
             >
-              <ListMusic className="h-3 w-3 text-[#FF6600]" />
-              <span className="font-medium">Lyrics</span>
+              <ListMusic className="h-3 w-3 shrink-0 text-[#FF6600]" />
+              <span className="truncate font-medium">Lyrics</span>
             </button>
-            {cues.length > 0 && (
-              <span className="font-mono text-[9px] text-neutral-500">{cues.length}</span>
-            )}
+            <div className="flex shrink-0 items-center gap-0.5">
+              {cues.length > 0 && (
+                <span className="font-mono text-[9px] text-neutral-500">{cues.length}</span>
+              )}
+              {renderTrackLockButton("lyrics", "Lyrics", "Gemini & Cue Editor edits still update")}
+            </div>
           </div>
 
           {/* Track 3 Header: BG */}
-          <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-white/[0.06] px-2 text-neutral-400">
+          <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 text-neutral-400">
             <button
               type="button"
               onClick={() => onInspectLayer?.("background")}
-              className="flex items-center gap-1 hover:text-white"
+              className="flex min-w-0 items-center gap-1 hover:text-white"
               title="Multi-Background track (click to inspect)"
             >
-              <Layers className="h-3 w-3 text-sky-400" />
-              <span className="font-medium">BG</span>
+              <Layers className="h-3 w-3 shrink-0 text-sky-400" />
+              <span className="truncate font-medium">BG</span>
             </button>
-            {onSplitBgAtPlayhead && (
-              <button
-                type="button"
-                onClick={onSplitBgAtPlayhead}
-                className="rounded p-0.5 text-neutral-400 hover:bg-white/[0.08] hover:text-white"
-                title="Split background clip at playhead"
-                aria-label="Split background clip at playhead"
-              >
-                <Scissors className="h-3 w-3" />
-              </button>
-            )}
+            <div className="flex shrink-0 items-center gap-0.5">
+              {onSplitBgAtPlayhead && (
+                <button
+                  type="button"
+                  disabled={!canSplitAtPlayhead || trackLocks.background}
+                  onClick={onSplitBgAtPlayhead}
+                  className="rounded p-0.5 text-neutral-400 hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                  title={
+                    trackLocks.background
+                      ? "Unlock BG track to split"
+                      : canSplitAtPlayhead
+                        ? "Split background clip at playhead"
+                        : "Move playhead inside a background clip (not at 0:00 or edge) to split"
+                  }
+                  aria-label="Split background clip at playhead"
+                >
+                  <Scissors className="h-3 w-3" />
+                </button>
+              )}
+              {renderTrackLockButton("background", "BG")}
+            </div>
           </div>
 
           {/* Track 4 Header: Audio */}
-          <div className="flex min-h-[50px] flex-1 items-center justify-between px-2 text-neutral-400">
-            <div className="flex items-center gap-1.5" title="Audio track (drag body to move, edges to trim)">
-              <Music className="h-3 w-3 text-[#00AA00]" />
-              <span className="font-medium">Audio</span>
+          <div className="flex min-h-[50px] flex-1 items-center justify-between px-1.5 text-neutral-400">
+            <div
+              className="flex min-w-0 items-center gap-1"
+              title="Audio track (drag body to move, edges to trim)"
+            >
+              <Music className="h-3 w-3 shrink-0 text-[#00AA00]" />
+              <span className="truncate font-medium">Audio</span>
             </div>
+            {renderTrackLockButton("audio", "Audio")}
           </div>
         </div>
 
@@ -1104,22 +1263,34 @@ export const NleTimeline = memo(function NleTimeline({
                     onInspectLayer?.("titleCard");
                   }}
                   style={{ left: `${left}%`, width: `${width}%` }}
-                  className="group absolute top-[3px] bottom-[3px] flex cursor-grab items-center overflow-hidden rounded border border-[#5a94eb]/80 bg-[#3771C8]/45 px-1.5 text-[10px] font-medium text-blue-100 active:cursor-grabbing"
-                  title={`Title Card (${formatTimestamp(titleCardTiming.startSec)}–${formatTimestamp(
-                    titleCardTiming.endSec
-                  )}) • Drag to move, edges to trim, double-click to inspect`}
+                  className={`group absolute top-[3px] bottom-[3px] flex items-center overflow-hidden rounded border border-[#5a94eb]/80 bg-[#3771C8]/45 px-1.5 text-[10px] font-medium text-blue-100 ${
+                    trackLocks.cards ? "cursor-default opacity-85" : "cursor-grab active:cursor-grabbing"
+                  }`}
+                  title={
+                    trackLocks.cards
+                      ? `Title Card (${formatTimestamp(titleCardTiming.startSec)}–${formatTimestamp(
+                          titleCardTiming.endSec
+                        )}) • Cards track locked (double-click to inspect)`
+                      : `Title Card (${formatTimestamp(titleCardTiming.startSec)}–${formatTimestamp(
+                          titleCardTiming.endSec
+                        )}) • Drag to move, edges to trim, double-click to inspect`
+                  }
                 >
-                  <div
-                    onPointerDown={(e) => startCardDrag("title", "trim-start", e)}
-                    className="absolute top-0 bottom-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/40"
-                  />
+                  {!trackLocks.cards && (
+                    <div
+                      onPointerDown={(e) => startCardDrag("title", "trim-start", e)}
+                      className="absolute top-0 bottom-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/40"
+                    />
+                  )}
                   <span className="truncate">
                     Title{titleCard.behavior === "custom" ? " ★" : ""}
                   </span>
-                  <div
-                    onPointerDown={(e) => startCardDrag("title", "trim-end", e)}
-                    className="absolute top-0 right-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/40"
-                  />
+                  {!trackLocks.cards && (
+                    <div
+                      onPointerDown={(e) => startCardDrag("title", "trim-end", e)}
+                      className="absolute top-0 right-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/40"
+                    />
+                  )}
                 </div>
               );
             })()}
@@ -1137,22 +1308,34 @@ export const NleTimeline = memo(function NleTimeline({
                     onInspectLayer?.("endCard");
                   }}
                   style={{ left: `${left}%`, width: `${width}%` }}
-                  className="group absolute top-[3px] bottom-[3px] flex cursor-grab items-center overflow-hidden rounded border border-[#34d058]/80 bg-[#00AA00]/40 px-1.5 text-[10px] font-medium text-emerald-100 active:cursor-grabbing"
-                  title={`End Card (${formatTimestamp(endCardTiming.startSec)}–${formatTimestamp(
-                    endCardTiming.endSec
-                  )}) • Drag to move, edges to trim, double-click to inspect`}
+                  className={`group absolute top-[3px] bottom-[3px] flex items-center overflow-hidden rounded border border-[#34d058]/80 bg-[#00AA00]/40 px-1.5 text-[10px] font-medium text-emerald-100 ${
+                    trackLocks.cards ? "cursor-default opacity-85" : "cursor-grab active:cursor-grabbing"
+                  }`}
+                  title={
+                    trackLocks.cards
+                      ? `End Card (${formatTimestamp(endCardTiming.startSec)}–${formatTimestamp(
+                          endCardTiming.endSec
+                        )}) • Cards track locked (double-click to inspect)`
+                      : `End Card (${formatTimestamp(endCardTiming.startSec)}–${formatTimestamp(
+                          endCardTiming.endSec
+                        )}) • Drag to move, edges to trim, double-click to inspect`
+                  }
                 >
-                  <div
-                    onPointerDown={(e) => startCardDrag("end", "trim-start", e)}
-                    className="absolute top-0 bottom-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/40"
-                  />
+                  {!trackLocks.cards && (
+                    <div
+                      onPointerDown={(e) => startCardDrag("end", "trim-start", e)}
+                      className="absolute top-0 bottom-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/40"
+                    />
+                  )}
                   <span className="truncate">
                     End{endCard.behavior === "custom" ? " ★" : ""}
                   </span>
-                  <div
-                    onPointerDown={(e) => startCardDrag("end", "trim-end", e)}
-                    className="absolute top-0 right-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/40"
-                  />
+                  {!trackLocks.cards && (
+                    <div
+                      onPointerDown={(e) => startCardDrag("end", "trim-end", e)}
+                      className="absolute top-0 right-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/40"
+                    />
+                  )}
                 </div>
               );
             })()}
@@ -1188,16 +1371,24 @@ export const NleTimeline = memo(function NleTimeline({
                     onOpenLyricsTab?.();
                   }}
                   style={{ left: `${left}%`, width: `${width}%` }}
-                  className={`absolute top-[3px] bottom-[3px] flex cursor-grab items-center overflow-hidden rounded border px-1 text-[9px] transition-colors active:cursor-grabbing ${
+                  className={`absolute top-[3px] bottom-[3px] flex items-center overflow-hidden rounded border px-1 text-[9px] transition-colors ${
+                    trackLocks.lyrics ? "cursor-default" : "cursor-grab active:cursor-grabbing"
+                  } ${
                     isAct
                       ? "z-[2] border-[#FF6600] bg-[#FF6600]/35 text-amber-100"
                       : "border-white/[0.14] bg-[#2a2c36] text-neutral-300 hover:border-[#FF6600]/70 hover:text-white"
                   }`}
-                  title={`${cue.text} (${formatTimestamp(cue.startSec)}–${formatTimestamp(
-                    cue.endSec
-                  )}) • Drag to retime, edges to trim`}
+                  title={
+                    trackLocks.lyrics
+                      ? `${cue.text} (${formatTimestamp(cue.startSec)}–${formatTimestamp(
+                          cue.endSec
+                        )}) • Lyrics track locked on timeline (unlock to drag, double-click to edit)`
+                      : `${cue.text} (${formatTimestamp(cue.startSec)}–${formatTimestamp(
+                          cue.endSec
+                        )}) • Drag to retime, edges to trim`
+                  }
                 >
-                  {estPx >= 14 && (
+                  {!trackLocks.lyrics && estPx >= 14 && (
                     <div
                       onPointerDown={(e) => startCueDrag(cue.id, "trim-start", e)}
                       className="absolute top-0 bottom-0 left-0 w-1.5 cursor-ew-resize hover:bg-[#FF6600]/60"
@@ -1206,7 +1397,7 @@ export const NleTimeline = memo(function NleTimeline({
                   {estPx >= 26 && (
                     <span className="pointer-events-none truncate">{cue.text.replace(/\n/g, " ")}</span>
                   )}
-                  {estPx >= 14 && (
+                  {!trackLocks.lyrics && estPx >= 14 && (
                     <div
                       onPointerDown={(e) => startCueDrag(cue.id, "trim-end", e)}
                       className="absolute top-0 right-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#FF6600]/60"
@@ -1225,7 +1416,13 @@ export const NleTimeline = memo(function NleTimeline({
           {/* Track 3: Multi-Background Clips */}
           <div
             onPointerDown={handleScrubPointerDown}
-            className="relative h-[40px] shrink-0 border-b border-white/[0.06] bg-[#131313]"
+            className={`relative h-[40px] shrink-0 border-b border-white/[0.06] bg-[#131313] transition-colors ${
+              fileDropTimeSec !== null
+                ? trackLocks.background
+                  ? "bg-red-950/35 ring-1 ring-inset ring-red-500/80"
+                  : "bg-[#3771C8]/20 ring-1 ring-inset ring-[#3771C8]"
+                : ""
+            }`}
           >
             {bgClips.map((clip, idx) => {
               const left = timeToPct(clip.startSec);
@@ -1276,19 +1473,31 @@ export const NleTimeline = memo(function NleTimeline({
                           }
                         : {}),
                     }}
-                    className={`absolute top-[3px] bottom-[3px] flex cursor-grab items-end overflow-hidden rounded border active:cursor-grabbing ${
+                    className={`absolute top-[3px] bottom-[3px] flex items-end overflow-hidden rounded border ${
+                      trackLocks.background
+                        ? "cursor-default"
+                        : "cursor-grab active:cursor-grabbing"
+                    } ${
                       isSelected
                         ? "z-[3] border-[#FF6600] ring-1 ring-[#FF6600]/80"
                         : "z-[1] border-white/[0.22] hover:border-sky-400/80"
                     }`}
-                    title={`BG Clip #${idx + 1}: ${label} (${formatTimestamp(
-                      clip.startSec
-                    )}–${formatTimestamp(clip.endSec)}) • Click to edit, drag edges to resize, drag body to reorder`}
+                    title={
+                      trackLocks.background
+                        ? `BG Clip #${idx + 1}: ${label} (${formatTimestamp(
+                            clip.startSec
+                          )}–${formatTimestamp(clip.endSec)}) • BG track locked (click to select, double-click to inspect)`
+                        : `BG Clip #${idx + 1}: ${label} (${formatTimestamp(
+                            clip.startSec
+                          )}–${formatTimestamp(clip.endSec)}) • Click to edit, drag edges to resize, drag body to reorder`
+                    }
                   >
-                    <div
-                      onPointerDown={(e) => startBgClipDrag(clip.id, "trim-start", e)}
-                      className="absolute top-0 bottom-0 left-0 z-10 w-2 cursor-ew-resize hover:bg-[#FF6600]/60"
-                    />
+                    {!trackLocks.background && (
+                      <div
+                        onPointerDown={(e) => startBgClipDrag(clip.id, "trim-start", e)}
+                        className="absolute top-0 bottom-0 left-0 z-10 w-2 cursor-ew-resize hover:bg-[#FF6600]/60"
+                      />
+                    )}
                     <div className="pointer-events-none flex w-full items-center gap-1 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-1.5 py-0.5 text-[9px] text-neutral-100">
                       {clip.mode === "image" && clipAsset && (
                         <ImageIcon className="h-2.5 w-2.5 shrink-0 text-sky-300" />
@@ -1298,28 +1507,33 @@ export const NleTimeline = memo(function NleTimeline({
                         {label}
                       </span>
                     </div>
-                    <div
-                      onPointerDown={(e) => startBgClipDrag(clip.id, "trim-end", e)}
-                      className="absolute top-0 right-0 bottom-0 z-10 w-2 cursor-ew-resize hover:bg-[#FF6600]/60"
-                    />
+                    {!trackLocks.background && (
+                      <div
+                        onPointerDown={(e) => startBgClipDrag(clip.id, "trim-end", e)}
+                        className="absolute top-0 right-0 bottom-0 z-10 w-2 cursor-ew-resize hover:bg-[#FF6600]/60"
+                      />
+                    )}
                   </div>
 
                   {/* Interactive Cut / Crossfade Seam Pill between contiguous clips */}
                   {isContiguousWithNext && right > 0 && right < 100 && (
                     <button
                       type="button"
+                      disabled={trackLocks.background}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => handleToggleSeamTransition(idx, e)}
                       style={{ left: `${right}%` }}
-                      className={`absolute top-1/2 z-[6] flex h-4 -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-full border px-1 font-mono text-[8px] shadow transition ${
+                      className={`absolute top-1/2 z-[6] flex h-4 -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-full border px-1 font-mono text-[8px] shadow transition disabled:cursor-not-allowed disabled:opacity-60 ${
                         crossfadeSec > 0
                           ? "border-[#FF6600] bg-[#FF6600] font-bold text-black"
                           : "border-white/30 bg-[#222]/95 text-neutral-300 hover:border-[#FF6600] hover:text-white"
                       }`}
                       title={
-                        crossfadeSec > 0
-                          ? `Crossfade ${(crossfadeSec * 1000).toFixed(0)}ms (click to switch to Cut)`
-                          : "Hard Cut (click to enable 500ms Crossfade)"
+                        trackLocks.background
+                          ? "BG track locked"
+                          : crossfadeSec > 0
+                            ? `Crossfade ${(crossfadeSec * 1000).toFixed(0)}ms (click to switch to Cut)`
+                            : "Hard Cut (click to enable 500ms Crossfade)"
                       }
                     >
                       <Blend className="h-2.5 w-2.5" />
@@ -1329,6 +1543,32 @@ export const NleTimeline = memo(function NleTimeline({
                 </div>
               );
             })}
+
+            {/* Live Image Drop Target Indicator on BG Track */}
+            {fileDropTimeSec !== null && (
+              <>
+                <div
+                  aria-hidden="true"
+                  style={{ left: `${timeToPct(fileDropTimeSec)}%` }}
+                  className={`pointer-events-none absolute top-0 bottom-0 z-20 w-0.5 ${
+                    trackLocks.background ? "bg-red-400" : "bg-[#3771C8] shadow-[0_0_8px_#3771C8]"
+                  }`}
+                />
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold shadow-lg ${
+                      trackLocks.background
+                        ? "border-red-500/70 bg-black/90 text-red-200"
+                        : "border-[#3771C8]/80 bg-black/90 text-sky-200"
+                    }`}
+                  >
+                    {trackLocks.background
+                      ? "BG track is locked — unlock to drop images"
+                      : `Drop image(s) to insert at ${formatTimestamp(fileDropTimeSec)}`}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Track 4: Audio Clip (Movable + Edge-Trimmable + Waveform + Fades) */}
@@ -1353,8 +1593,14 @@ export const NleTimeline = memo(function NleTimeline({
                   left: `${audioLeftPct}%`,
                   width: `${Math.max(0.8, audioWidthPct)}%`,
                 }}
-                className="group absolute top-1 bottom-1 flex cursor-grab overflow-hidden rounded border border-[#3771C8]/75 bg-[#1b2433] shadow-inner active:cursor-grabbing"
-                title={`Audio: ${audioAsset.originalName} • Drag body to move timing (carries synced lyrics), drag edges to trim, drag top corners for Fade In/Out`}
+                className={`group absolute top-1 bottom-1 flex overflow-hidden rounded border border-[#3771C8]/75 bg-[#1b2433] shadow-inner ${
+                  trackLocks.audio ? "cursor-default" : "cursor-grab active:cursor-grabbing"
+                }`}
+                title={
+                  trackLocks.audio
+                    ? `Audio: ${audioAsset.originalName} • Audio track locked on timeline`
+                    : `Audio: ${audioAsset.originalName} • Drag body to move timing (carries synced lyrics), drag edges to trim, drag top corners for Fade In/Out`
+                }
               >
                 {/* Trimmed waveform slice rendered inside movable Audio clip */}
                 <div className="pointer-events-none absolute inset-0">
@@ -1425,34 +1671,42 @@ export const NleTimeline = memo(function NleTimeline({
                 </div>
 
                 {/* Left Edge Trim Handle */}
-                <div
-                  onPointerDown={(e) => startAudioDrag("trim-start", e)}
-                  className="absolute top-0 bottom-0 left-0 z-10 w-2 cursor-ew-resize bg-[#FF6600]/0 transition hover:bg-[#FF6600]/75"
-                  title="Drag to trim Audio In point"
-                />
+                {!trackLocks.audio && (
+                  <div
+                    onPointerDown={(e) => startAudioDrag("trim-start", e)}
+                    className="absolute top-0 bottom-0 left-0 z-10 w-2 cursor-ew-resize bg-[#FF6600]/0 transition hover:bg-[#FF6600]/75"
+                    title="Drag to trim Audio In point"
+                  />
+                )}
 
                 {/* Right Edge Trim Handle */}
-                <div
-                  onPointerDown={(e) => startAudioDrag("trim-end", e)}
-                  className="absolute top-0 right-0 bottom-0 z-10 w-2 cursor-ew-resize bg-[#FF6600]/0 transition hover:bg-[#FF6600]/75"
-                  title="Drag to trim Audio Out point"
-                />
+                {!trackLocks.audio && (
+                  <div
+                    onPointerDown={(e) => startAudioDrag("trim-end", e)}
+                    className="absolute top-0 right-0 bottom-0 z-10 w-2 cursor-ew-resize bg-[#FF6600]/0 transition hover:bg-[#FF6600]/75"
+                    title="Drag to trim Audio Out point"
+                  />
+                )}
 
                 {/* Top-Left Fade In Corner Handle */}
-                <div
-                  onPointerDown={(e) => startAudioDrag("fade-in", e)}
-                  style={{ left: `${fadeInPctOfClip}%` }}
-                  className="absolute top-0.5 z-20 h-2.5 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100"
-                  title="Drag horizontally to set Fade In duration"
-                />
+                {!trackLocks.audio && (
+                  <div
+                    onPointerDown={(e) => startAudioDrag("fade-in", e)}
+                    style={{ left: `${fadeInPctOfClip}%` }}
+                    className="absolute top-0.5 z-20 h-2.5 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100"
+                    title="Drag horizontally to set Fade In duration"
+                  />
+                )}
 
                 {/* Top-Right Fade Out Corner Handle */}
-                <div
-                  onPointerDown={(e) => startAudioDrag("fade-out", e)}
-                  style={{ right: `${fadeOutPctOfClip}%` }}
-                  className="absolute top-0.5 z-20 h-2.5 w-2.5 translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100"
-                  title="Drag horizontally to set Fade Out duration"
-                />
+                {!trackLocks.audio && (
+                  <div
+                    onPointerDown={(e) => startAudioDrag("fade-out", e)}
+                    style={{ right: `${fadeOutPctOfClip}%` }}
+                    className="absolute top-0.5 z-20 h-2.5 w-2.5 translate-x-1/2 cursor-ew-resize rounded-full border border-black bg-[#FF6600] opacity-75 shadow transition hover:scale-125 hover:opacity-100"
+                    title="Drag horizontally to set Fade Out duration"
+                  />
+                )}
               </div>
             ) : (
               <div className="pointer-events-none flex h-full items-center justify-center text-[11px] text-neutral-500">

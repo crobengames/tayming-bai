@@ -18,7 +18,10 @@ import type {
   VisualizerConfig,
 } from "../shared/types";
 import { isBackgroundImageVisible } from "../shared/backgroundConfig";
-import { resolveBackgroundClips } from "../shared/backgroundTimeline";
+import {
+  hasTimelineGapOrMultipleClips,
+  resolveBackgroundClips,
+} from "../shared/backgroundTimeline";
 import { getAspectRatioMetrics } from "../shared/positionPresets";
 import { computeZoomedCanvasSize } from "../shared/previewZoom";
 import { applyOffset } from "../shared/subtitles";
@@ -43,6 +46,7 @@ import {
 } from "../utils/particleCanvas";
 import { useBgClipImages } from "../hooks/useBgClipImages";
 import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
+import type { TimelineTrackLocks } from "../hooks/useProjectDraft";
 import { useCharBgImageLoader } from "../hooks/useCharBgImageLoader";
 import { usePreviewZoom, type PreviewZoomActions } from "../hooks/usePreviewZoom";
 import { useStageDrag, type CardBoundsPatch, type CardResizeEdge } from "../hooks/useStageDrag";
@@ -101,7 +105,10 @@ interface PreviewCanvasProps {
   volume: number;
   isMuted: boolean;
   timelineSnapEnabled?: boolean;
+  trackLocks?: TimelineTrackLocks;
   selectedBgClipId?: string | null;
+  forcePinTitleCard?: boolean;
+  forcePinEndCard?: boolean;
   onTogglePlay: () => void;
   onToggleLoop?: () => void;
   onRestart: () => void;
@@ -116,8 +123,15 @@ interface PreviewCanvasProps {
   onQuickAddBgImage?: (file: File) => void;
   onQuickAddBgColor?: () => void;
   onSplitBgAtPlayhead?: () => void;
+  onDropBgImages?: (files: File[], dropTimeSec: number) => void;
+  onDropError?: (message: string) => void;
+  onToggleTrackLock?: (track: keyof TimelineTrackLocks) => void;
   onChangeTitleCard?: (patch: Partial<TitleCardConfig>) => void;
   onChangeEndCard?: (patch: Partial<EndCardConfig>) => void;
+  onSelectTitleCardBlock?: (blockId: string) => void;
+  onSelectEndCardBlock?: (blockId: string) => void;
+  onHidePinnedCard?: () => void;
+  onJumpToPinnedCard?: () => void;
   onToggleTimelineSnap?: () => void;
   onOpenLyricsTab?: () => void;
   onChangeVolume: (vol: number) => void;
@@ -216,6 +230,55 @@ function LiveDeadAirBadge({
   return null;
 }
 
+/**
+ * Isolated badge shown only when a Title or End Card is force-pinned on stage while paused
+ * outside its real timeline window. Re-renders zero times during playback.
+ */
+function LivePinnedCardBadge({
+  label,
+  playbackStore,
+  timing,
+  onJump,
+  onHide,
+}: {
+  label: string;
+  playbackStore: PlaybackTimeStore;
+  timing: { shouldRender: boolean; startSec: number; endSec: number; holdAtEndBoundary?: boolean };
+  onJump?: () => void;
+  onHide?: () => void;
+}) {
+  const currentTime = usePlaybackTime(playbackStore);
+  const pastEnd = timing.holdAtEndBoundary
+    ? currentTime > timing.endSec + 0.001
+    : currentTime >= timing.endSec;
+  const isInWindow = timing.shouldRender && currentTime >= timing.startSec - 0.001 && !pastEnd;
+  if (isInWindow) return null;
+
+  return (
+    <div className="pointer-events-auto absolute right-3 bottom-3 z-20 flex items-center gap-1.5 rounded-md border border-[#3771C8]/65 bg-black/80 px-2.5 py-1 text-[10px] text-blue-100 shadow-lg backdrop-blur-sm">
+      <span className="font-medium">Previewing {label} (paused)</span>
+      {onJump && timing.shouldRender && (
+        <button
+          type="button"
+          onClick={onJump}
+          className="rounded border border-[#FF6600]/60 bg-[#FF6600]/20 px-1.5 py-px font-medium text-amber-200 hover:bg-[#FF6600]/35"
+        >
+          Jump
+        </button>
+      )}
+      {onHide && (
+        <button
+          type="button"
+          onClick={onHide}
+          className="rounded border border-white/15 bg-white/10 px-1.5 py-px text-neutral-200 hover:bg-white/20"
+        >
+          Hide
+        </button>
+      )}
+    </div>
+  );
+}
+
 export const PreviewCanvas = memo(function PreviewCanvas({
   audioAsset,
   bgAsset,
@@ -261,7 +324,10 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   volume,
   isMuted,
   timelineSnapEnabled = true,
+  trackLocks,
   selectedBgClipId = null,
+  forcePinTitleCard = false,
+  forcePinEndCard = false,
   onTogglePlay,
   onToggleLoop,
   onRestart,
@@ -276,8 +342,15 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onQuickAddBgImage,
   onQuickAddBgColor,
   onSplitBgAtPlayhead,
+  onDropBgImages,
+  onDropError,
+  onToggleTrackLock,
   onChangeTitleCard,
   onChangeEndCard,
+  onSelectTitleCardBlock,
+  onSelectEndCardBlock,
+  onHidePinnedCard,
+  onJumpToPinnedCard,
   onToggleTimelineSnap,
   onOpenLyricsTab,
   onChangeVolume,
@@ -406,16 +479,18 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const handleTitleCardPointerDown = useCallback(
     (e: React.PointerEvent) => {
       onSyncStyleLayer?.("titleCard");
+      onSelectTitleCardBlock?.("title");
       handlePointerDown("titleCard", e);
     },
-    [handlePointerDown, onSyncStyleLayer]
+    [handlePointerDown, onSelectTitleCardBlock, onSyncStyleLayer]
   );
   const handleEndCardPointerDown = useCallback(
     (e: React.PointerEvent) => {
       onSyncStyleLayer?.("endCard");
+      onSelectEndCardBlock?.("title");
       handlePointerDown("endCard", e);
     },
-    [handlePointerDown, onSyncStyleLayer]
+    [handlePointerDown, onSelectEndCardBlock, onSyncStyleLayer]
   );
 
   const handleVisualizerDoubleClick = useCallback(
@@ -464,14 +539,20 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     [handleCardResizePointerDown]
   );
   const handleTitleCardFreeSubDown = useCallback(
-    (subId: string, fx: number, fy: number, e: React.PointerEvent) =>
-      handleFreeSubtextPointerDown("titleCard", subId, fx, fy, e),
-    [handleFreeSubtextPointerDown]
+    (subId: string, fx: number, fy: number, e: React.PointerEvent) => {
+      onSyncStyleLayer?.("titleCard");
+      onSelectTitleCardBlock?.(subId);
+      handleFreeSubtextPointerDown("titleCard", subId, fx, fy, e);
+    },
+    [handleFreeSubtextPointerDown, onSelectTitleCardBlock, onSyncStyleLayer]
   );
   const handleEndCardFreeSubDown = useCallback(
-    (subId: string, fx: number, fy: number, e: React.PointerEvent) =>
-      handleFreeSubtextPointerDown("endCard", subId, fx, fy, e),
-    [handleFreeSubtextPointerDown]
+    (subId: string, fx: number, fy: number, e: React.PointerEvent) => {
+      onSyncStyleLayer?.("endCard");
+      onSelectEndCardBlock?.(subId);
+      handleFreeSubtextPointerDown("endCard", subId, fx, fy, e);
+    },
+    [handleFreeSubtextPointerDown, onSelectEndCardBlock, onSyncStyleLayer]
   );
 
   useEffect(() => {
@@ -542,11 +623,11 @@ export const PreviewCanvas = memo(function PreviewCanvas({
       bgImageVisible
   );
 
-  const isMultiBgActive =
-    bgClips.length > 1 || (bgClips.length === 1 && bgClips[0].startSec > 0.005);
+  const isMultiBgActive = hasTimelineGapOrMultipleClips(bgClips, effectiveBgDuration);
 
   const bgRenderParamsRef = useRef({
     bgClips,
+    effectiveBgDuration,
     fallbackColor: background.color || "#000000",
     stageSize,
     zoom,
@@ -558,6 +639,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   });
   bgRenderParamsRef.current = {
     bgClips,
+    effectiveBgDuration,
     fallbackColor: background.color || "#000000",
     stageSize,
     zoom,
@@ -605,6 +687,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
           canvas: staticCanvas,
           clips: p.bgClips,
           masterTimeSec,
+          masterDurationSec: p.effectiveBgDuration,
           getClipImage: p.getBgClipImage,
           fallbackColor: p.fallbackColor,
         });
@@ -642,6 +725,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         canvas,
         clips: p.bgClips,
         masterTimeSec,
+        masterDurationSec: p.effectiveBgDuration,
         getClipImage: p.getBgClipImage,
         fallbackColor: p.fallbackColor,
       });
@@ -853,7 +937,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   );
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
+    <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#161616]">
       {/* Canvas viewport */}
       <div className="relative flex flex-1 overflow-hidden">
         {/* Top floating viewport chrome: Left expand + Layer visibility (left) + Safe Area, Zoom & Right expand (right) */}
@@ -1108,6 +1192,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     audioStartSec={audioStartSec}
                     audioTrimStartSec={exportTrimRange.startSec}
                     audioEndSec={audioEndSec}
+                    forcePinPreview={forcePinTitleCard}
                     dragTitle="Drag to reposition Title Card (double-click to inspect)"
                     onPointerDown={handleTitleCardPointerDown}
                     onDoubleClick={handleTitleCardDoubleClick}
@@ -1138,6 +1223,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     audioStartSec={audioStartSec}
                     audioTrimStartSec={exportTrimRange.startSec}
                     audioEndSec={audioEndSec}
+                    forcePinPreview={forcePinEndCard}
                     dragTitle="Drag to reposition End Card (double-click to inspect)"
                     onPointerDown={handleEndCardPointerDown}
                     onDoubleClick={handleEndCardDoubleClick}
@@ -1171,6 +1257,26 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 (showSafeArea || snapYTarget === "safe-top" || snapYTarget === "safe-bottom") && (
                   <SafeAreaOverlay snapYTarget={snapYTarget} />
                 )}
+
+              {/* Paused Auto-Pin Preview Pill (Title or End Card) */}
+              {!isPlaying && forcePinTitleCard && titleCard.enabled && (
+                <LivePinnedCardBadge
+                  label="Title Card"
+                  playbackStore={playbackStore}
+                  timing={titleCardTiming}
+                  onJump={onJumpToPinnedCard}
+                  onHide={onHidePinnedCard}
+                />
+              )}
+              {!isPlaying && forcePinEndCard && endCard.enabled && (
+                <LivePinnedCardBadge
+                  label="End Card"
+                  playbackStore={playbackStore}
+                  timing={endCardTiming}
+                  onJump={onJumpToPinnedCard}
+                  onHide={onHidePinnedCard}
+                />
+              )}
 
               {/* Subtle helper hint when empty */}
               {!audioAsset && (
@@ -1206,6 +1312,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         fadeOutSec={fadeOutSec}
         fadeMode={fadeMode}
         timelineSnapEnabled={timelineSnapEnabled}
+        trackLocks={trackLocks}
         bgClips={bgClips}
         bgAssets={bgAssets}
         bgAsset={bgAsset}
@@ -1229,6 +1336,9 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         onQuickAddBgImage={onQuickAddBgImage}
         onQuickAddBgColor={onQuickAddBgColor}
         onSplitBgAtPlayhead={onSplitBgAtPlayhead}
+        onDropBgImages={onDropBgImages}
+        onDropError={onDropError}
+        onToggleTrackLock={onToggleTrackLock}
         onChangeTitleCard={onChangeTitleCard}
         onChangeEndCard={onChangeEndCard}
         onToggleTimelineSnap={onToggleTimelineSnap}

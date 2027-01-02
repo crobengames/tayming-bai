@@ -370,3 +370,56 @@ export function useTimelineSnapPreference() {
 
   return { timelineSnapEnabled, toggleTimelineSnap };
 }
+
+export interface TimelineTrackLocks {
+  cards: boolean;
+  lyrics: boolean;
+  background: boolean;
+  audio: boolean;
+}
+
+export const DEFAULT_TIMELINE_TRACK_LOCKS: TimelineTrackLocks = {
+  cards: false,
+  lyrics: true,
+  background: false,
+  audio: false,
+};
+
+const TIMELINE_LOCKS_KEY = "tayming-bai-timeline-locks-v1";
+
+export function useTimelineTrackLocks() {
+  const [trackLocks, setTrackLocks] = useState<TimelineTrackLocks>(() => {
+    try {
+      const raw = localStorage.getItem(TIMELINE_LOCKS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<TimelineTrackLocks>;
+        return {
+          cards: typeof parsed.cards === "boolean" ? parsed.cards : DEFAULT_TIMELINE_TRACK_LOCKS.cards,
+          lyrics: typeof parsed.lyrics === "boolean" ? parsed.lyrics : DEFAULT_TIMELINE_TRACK_LOCKS.lyrics,
+          background:
+            typeof parsed.background === "boolean"
+              ? parsed.background
+              : DEFAULT_TIMELINE_TRACK_LOCKS.background,
+          audio: typeof parsed.audio === "boolean" ? parsed.audio : DEFAULT_TIMELINE_TRACK_LOCKS.audio,
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return { ...DEFAULT_TIMELINE_TRACK_LOCKS };
+  });
+
+  const toggleTrackLock = useCallback((track: keyof TimelineTrackLocks) => {
+    setTrackLocks((prev) => {
+      const next: TimelineTrackLocks = { ...prev, [track]: !prev[track] };
+      try {
+        localStorage.setItem(TIMELINE_LOCKS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  return { trackLocks, toggleTrackLock };
+}

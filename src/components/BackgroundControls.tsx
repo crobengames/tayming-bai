@@ -11,16 +11,18 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import type {
-  BackgroundClip,
-  BackgroundClipTransition,
-  BackgroundConfig,
-  BackgroundEffect,
-  BackgroundFit,
-  BackgroundOverlayMode,
-  MediaAsset,
+import {
+  MIN_BACKGROUND_CLIP_SEC,
+  type BackgroundClip,
+  type BackgroundClipTransition,
+  type BackgroundConfig,
+  type BackgroundEffect,
+  type BackgroundFit,
+  type BackgroundOverlayMode,
+  type MediaAsset,
 } from "../shared/types";
 import { formatTimestamp } from "../shared/subtitles";
+import { useEditableDraft } from "../hooks/useEditableDraft";
 import {
   BACKGROUND_EFFECT_OPTIONS,
   BACKGROUND_MIRROR_OPTIONS,
@@ -50,6 +52,8 @@ interface BackgroundControlsProps {
   background: BackgroundConfig;
   bgClips?: readonly BackgroundClip[];
   selectedBgClipId?: string | null;
+  canSplitBgAtPlayhead?: boolean;
+  isBgTrackLocked?: boolean;
   isUploadingBg: boolean;
   onUploadBg: (file: File) => void;
   onRemoveBg: () => void;
@@ -58,6 +62,7 @@ interface BackgroundControlsProps {
   onAddBgImageClip?: (file: File) => void;
   onAddBgColorClip?: () => void;
   onSplitBgClip?: () => void;
+  onSetBgClipDuration?: (clipId: string, durationSec: number) => void;
   onDeleteBgClip?: (clipId: string) => void;
   onUpdateBgClip?: (clipId: string, patch: Partial<BackgroundClip>) => void;
   onReplaceBgClipImage?: (clipId: string, file: File) => void;
@@ -81,6 +86,8 @@ export function BackgroundControls({
   background,
   bgClips,
   selectedBgClipId,
+  canSplitBgAtPlayhead = false,
+  isBgTrackLocked = false,
   isUploadingBg,
   onUploadBg,
   onRemoveBg,
@@ -89,6 +96,7 @@ export function BackgroundControls({
   onAddBgImageClip,
   onAddBgColorClip,
   onSplitBgClip,
+  onSetBgClipDuration,
   onDeleteBgClip,
   onUpdateBgClip,
   onReplaceBgClipImage,
@@ -106,9 +114,28 @@ export function BackgroundControls({
       )
     : -1;
   const activeClip = clips && activeClipIdx >= 0 ? clips[activeClipIdx] : null;
-  const isEditingMultiClip = Boolean(clips && clips.length > 1 && activeClip && onUpdateBgClip);
+  const activeClipDurationSec = activeClip
+    ? Math.max(MIN_BACKGROUND_CLIP_SEC, Number((activeClip.endSec - activeClip.startSec).toFixed(2)))
+    : 0;
 
-  // Active target config & asset (either selected clip in multi-BG sequence, or top-level BackgroundConfig)
+  const durationDraft = useEditableDraft<number>({
+    value: activeClipDurationSec,
+    format: (v) => v.toFixed(2),
+    parse: (raw) => {
+      const cleaned = raw.trim().replace(/s$/i, "");
+      if (!cleaned) return null;
+      const num = Number(cleaned);
+      if (!Number.isFinite(num) || num < MIN_BACKGROUND_CLIP_SEC) return null;
+      return Number(num.toFixed(2));
+    },
+    onCommit: (nextDur) => {
+      if (activeClip && onSetBgClipDuration) {
+        onSetBgClipDuration(activeClip.id, nextDur);
+      }
+    },
+  });
+
+  // Active target config & asset (either selected clip in sequence, or top-level BackgroundConfig)
   const targetBg: BackgroundConfig = activeClip ? { ...activeClip } : background;
   const targetBgAsset: MediaAsset | null = activeClip
     ? (activeClip.imageAssetId
@@ -118,7 +145,7 @@ export function BackgroundControls({
     : bgAsset;
 
   const patchTargetBg = (patch: Partial<BackgroundClip>) => {
-    if (activeClip && onUpdateBgClip && (clips && clips.length > 1)) {
+    if (activeClip && onUpdateBgClip) {
       onUpdateBgClip(activeClip.id, patch);
     } else {
       onChangeBackground(patch);
@@ -126,7 +153,7 @@ export function BackgroundControls({
   };
 
   const handleUploadTargetBg = (file: File) => {
-    if (isEditingMultiClip && activeClip && onReplaceBgClipImage) {
+    if (activeClip && onReplaceBgClipImage) {
       onReplaceBgClipImage(activeClip.id, file);
     } else {
       onUploadBg(file);
@@ -134,7 +161,7 @@ export function BackgroundControls({
   };
 
   const handleRemoveTargetBg = () => {
-    if (isEditingMultiClip && activeClip && onRemoveBgClipImage) {
+    if (activeClip && onRemoveBgClipImage) {
       onRemoveBgClipImage(activeClip.id);
     } else {
       onRemoveBg();
@@ -319,9 +346,16 @@ export function BackgroundControls({
             {onSplitBgClip && (
               <button
                 type="button"
+                disabled={!canSplitBgAtPlayhead || isBgTrackLocked}
                 onClick={onSplitBgClip}
-                className="flex items-center gap-1 rounded border border-[#363636] bg-[#242424] px-2 py-1 text-[10px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
-                title="Split clip at current playhead"
+                className="flex items-center gap-1 rounded border border-[#363636] bg-[#242424] px-2 py-1 text-[10px] text-neutral-300 hover:border-[#FF6600] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                title={
+                  isBgTrackLocked
+                    ? "Unlock BG track on timeline to split"
+                    : canSplitBgAtPlayhead
+                      ? "Split clip at current playhead"
+                      : "Move playhead inside a background clip (not at 0:00 or clip edge) to split"
+                }
                 aria-label="Split clip at current playhead"
               >
                 <Scissors className="h-3 w-3" />
@@ -340,6 +374,83 @@ export function BackgroundControls({
               </button>
             )}
           </div>
+
+          {/* Per-Clip Fine Duration Control (rolling neighbor seam) */}
+          {activeClip && onSetBgClipDuration && (
+            <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5">
+              <span className="text-[10px] text-neutral-400">Duration</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetBgClipDuration(
+                      activeClip.id,
+                      Math.max(MIN_BACKGROUND_CLIP_SEC, Number((activeClipDurationSec - 0.5).toFixed(2)))
+                    )
+                  }
+                  className="rounded border border-[#363636] bg-[#242424] px-1.5 py-0.5 font-mono text-[10px] text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  title="Decrease duration by 0.5s"
+                >
+                  -0.5s
+                </button>
+                <div className="relative flex items-center">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={durationDraft.text}
+                    onFocus={(e) => {
+                      durationDraft.startEditing();
+                      e.currentTarget.select();
+                    }}
+                    onChange={(e) => durationDraft.setDraft(e.target.value)}
+                    onBlur={durationDraft.commit}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        durationDraft.commit();
+                        e.currentTarget.blur();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        durationDraft.cancel();
+                        e.currentTarget.blur();
+                      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                        e.preventDefault();
+                        const step = e.shiftKey ? 1.0 : e.ctrlKey || e.metaKey ? 0.01 : 0.1;
+                        const delta = e.key === "ArrowUp" ? step : -step;
+                        const nextDur = Math.max(
+                          MIN_BACKGROUND_CLIP_SEC,
+                          Number((activeClipDurationSec + delta).toFixed(2))
+                        );
+                        onSetBgClipDuration(activeClip.id, nextDur);
+                        durationDraft.setDraft(nextDur.toFixed(2));
+                      }
+                    }}
+                    aria-label="Selected background clip duration in seconds"
+                    title="Type duration in seconds or use ArrowUp/Down (0.1s, Shift 1s, Ctrl 0.01s)"
+                    className={`w-16 rounded border bg-[#141414] py-0.5 pr-4 pl-1.5 text-right font-mono text-[11px] text-neutral-100 focus:border-[#3771C8] focus:outline-none ${
+                      durationDraft.hasError ? "border-red-500/80" : "border-[#363636]"
+                    }`}
+                  />
+                  <span className="pointer-events-none absolute right-1.5 font-mono text-[10px] text-neutral-500">
+                    s
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetBgClipDuration(
+                      activeClip.id,
+                      Number((activeClipDurationSec + 0.5).toFixed(2))
+                    )
+                  }
+                  className="rounded border border-[#363636] bg-[#242424] px-1.5 py-0.5 font-mono text-[10px] text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  title="Increase duration by 0.5s"
+                >
+                  +0.5s
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Outgoing Transition Control (Cut vs Crossfade) when another clip follows */}
           {hasNextClip && activeClip && onUpdateBgClip && (

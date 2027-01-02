@@ -8,6 +8,7 @@ import {
   RIGHT_SIDEBAR_MAX,
   RIGHT_SIDEBAR_MIN,
   clampSidebarWidth,
+  computeResponsiveSidebarCollapse,
 } from "../useSidebarLayout";
 
 describe("useSidebarLayout helpers", () => {
@@ -32,5 +33,51 @@ describe("useSidebarLayout helpers", () => {
       leftWidth: LEFT_SIDEBAR_DEFAULT,
       rightWidth: RIGHT_SIDEBAR_DEFAULT,
     });
+  });
+
+  it("auto-collapses Left first (<1200px or tight center), then Right (<900px)", () => {
+    // Wide desktop: both docked
+    expect(
+      computeResponsiveSidebarCollapse({
+        windowWidth: 1280,
+        leftWidth: LEFT_SIDEBAR_DEFAULT,
+        rightWidth: RIGHT_SIDEBAR_DEFAULT,
+        userLeftOpen: true,
+        userRightOpen: true,
+      })
+    ).toEqual({ leftAutoCollapsed: false, rightAutoCollapsed: false });
+
+    // Medium width (<1200px): Left collapses first, Right stays docked
+    expect(
+      computeResponsiveSidebarCollapse({
+        windowWidth: 1080,
+        leftWidth: LEFT_SIDEBAR_DEFAULT,
+        rightWidth: RIGHT_SIDEBAR_DEFAULT,
+        userLeftOpen: true,
+        userRightOpen: true,
+      })
+    ).toEqual({ leftAutoCollapsed: true, rightAutoCollapsed: false });
+
+    // Narrow width (<900px): both Left and Right collapse into overlay mode
+    expect(
+      computeResponsiveSidebarCollapse({
+        windowWidth: 820,
+        leftWidth: LEFT_SIDEBAR_DEFAULT,
+        rightWidth: RIGHT_SIDEBAR_DEFAULT,
+        userLeftOpen: true,
+        userRightOpen: true,
+      })
+    ).toEqual({ leftAutoCollapsed: true, rightAutoCollapsed: true });
+
+    // Custom wide sidebars at 1280px (420 + 480 = 900 -> center 380 < 540): Left auto-collapses
+    expect(
+      computeResponsiveSidebarCollapse({
+        windowWidth: 1280,
+        leftWidth: LEFT_SIDEBAR_MAX,
+        rightWidth: RIGHT_SIDEBAR_MAX,
+        userLeftOpen: true,
+        userRightOpen: true,
+      })
+    ).toEqual({ leftAutoCollapsed: true, rightAutoCollapsed: false });
   });
 });

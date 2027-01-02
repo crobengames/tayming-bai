@@ -2,10 +2,12 @@ import { useCallback, type RefObject } from "react";
 import {
   addBackgroundClip,
   applyParticleEffectDefaults,
+  findSplittableClipAtTime,
   normalizeLayerOrder,
   normalizeParticlesConfig,
   removeBackgroundClip,
   resolveBackgroundClips,
+  setBackgroundClipDuration,
   splitBackgroundClipAtTime,
   syncBackgroundFromClips,
   updateBackgroundClip,
@@ -186,19 +188,14 @@ export function useEditorActions({
       let createdId: string | null = null;
       commitActiveView((prevView) => {
         const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
-        const host =
-          currentClips.find((c) => splitSec > c.startSec + 0.05 && splitSec < c.endSec - 0.05) ??
-          currentClips[currentClips.length - 1];
+        const host = findSplittableClipAtTime(currentClips, splitSec);
         if (!host) return prevView;
-        const targetTime =
-          splitSec > host.startSec + 0.25 && splitSec < host.endSec - 0.25
-            ? splitSec
-            : (host.startSec + host.endSec) / 2;
         const { clips: nextClips, newClipId } = splitBackgroundClipAtTime(
           currentClips,
           host.id,
-          targetTime
+          splitSec
         );
+        if (!newClipId) return prevView;
         createdId = newClipId;
         return {
           ...prevView,
@@ -207,6 +204,27 @@ export function useEditorActions({
       });
       return createdId;
     },
+    [commitActiveView]
+  );
+
+  const handleSetBgClipDuration = useCallback(
+    (clipId: string, durationSec: number, masterDurationSec: number) =>
+      commitActiveView(
+        (prevView) => {
+          const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
+          const nextClips = setBackgroundClipDuration(
+            currentClips,
+            clipId,
+            durationSec,
+            masterDurationSec
+          );
+          return {
+            ...prevView,
+            background: syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec),
+          };
+        },
+        { coalesceKey: `bgclip-dur:${clipId}` }
+      ),
     [commitActiveView]
   );
 
@@ -475,6 +493,7 @@ export function useEditorActions({
     handleUpdateBgClip,
     handleAddBgColorClip,
     handleSplitBgClipAtTime,
+    handleSetBgClipDuration,
     handleDeleteBgClip,
     handleRemoveBgClipImage,
     handleChangeParticles,
