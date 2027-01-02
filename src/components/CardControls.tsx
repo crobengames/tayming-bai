@@ -29,6 +29,7 @@ import {
   type TitleCardConfig,
   type TitleCardText,
 } from "../shared/types";
+import { formatTimestamp } from "../shared/subtitles";
 import { computeTitleCardPositionPresets } from "../shared/positionPresets";
 import type {
   ResolvedEndCardTiming,
@@ -193,6 +194,9 @@ export const CardControls = memo(function CardControls(props: CardControlsProps)
 
   const timingBadge = (() => {
     if (isTitle && props.config.behavior === "always") return "Always";
+    if (config.behavior === "custom") {
+      return `Custom · ${formatTimestamp(timing.startSec)}–${formatTimestamp(timing.endSec)}`;
+    }
     const base =
       config.behavior === "auto"
         ? `${isTitle ? "Intro" : "Outro"} · ${timing.durationSec.toFixed(1)}s`
@@ -581,6 +585,31 @@ export const CardControls = memo(function CardControls(props: CardControlsProps)
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {config.behavior === "custom" && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-[#FF6600]/50 bg-[#FF6600]/10 px-2.5 py-2 text-[10px]">
+            <div className="space-y-0.5">
+              <div className="font-semibold text-amber-200">Custom (Timeline)</div>
+              <div className="font-mono text-neutral-300">
+                {formatTimestamp(timing.startSec)} → {formatTimestamp(timing.endSec)} (
+                {timing.durationSec.toFixed(1)}s)
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                patchConfig({
+                  behavior: "auto",
+                  customStartSec: undefined,
+                  customEndSec: undefined,
+                })
+              }
+              className="rounded border border-white/[0.15] bg-[#1c1c1c] px-2 py-1 text-[10px] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white"
+            >
+              Reset to Auto
+            </button>
           </div>
         )}
 

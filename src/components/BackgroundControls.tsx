@@ -1,12 +1,26 @@
 import { useRef } from "react";
-import { Loader2, RotateCcw, RotateCw, Trash2, Upload } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ImagePlus,
+  Loader2,
+  Palette,
+  RotateCcw,
+  RotateCw,
+  Scissors,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import type {
+  BackgroundClip,
+  BackgroundClipTransition,
   BackgroundConfig,
   BackgroundEffect,
   BackgroundFit,
   BackgroundOverlayMode,
   MediaAsset,
 } from "../shared/types";
+import { formatTimestamp } from "../shared/subtitles";
 import {
   BACKGROUND_EFFECT_OPTIONS,
   BACKGROUND_MIRROR_OPTIONS,
@@ -32,11 +46,22 @@ import { useFileDropZone } from "../hooks/useFileDropZone";
 
 interface BackgroundControlsProps {
   bgAsset: MediaAsset | null;
+  bgAssets?: Readonly<Record<string, MediaAsset>>;
   background: BackgroundConfig;
+  bgClips?: readonly BackgroundClip[];
+  selectedBgClipId?: string | null;
   isUploadingBg: boolean;
   onUploadBg: (file: File) => void;
   onRemoveBg: () => void;
   onChangeBackground: (patch: Partial<BackgroundConfig>) => void;
+  onSelectBgClip?: (clipId: string) => void;
+  onAddBgImageClip?: (file: File) => void;
+  onAddBgColorClip?: () => void;
+  onSplitBgClip?: () => void;
+  onDeleteBgClip?: (clipId: string) => void;
+  onUpdateBgClip?: (clipId: string, patch: Partial<BackgroundClip>) => void;
+  onReplaceBgClipImage?: (clipId: string, file: File) => void;
+  onRemoveBgClipImage?: (clipId: string) => void;
   onDropError?: (message: string) => void;
 }
 
@@ -52,31 +77,87 @@ const DEFAULT_INTENSITY_BY_EFFECT: Partial<Record<BackgroundEffect, number>> = {
 
 export function BackgroundControls({
   bgAsset,
+  bgAssets,
   background,
+  bgClips,
+  selectedBgClipId,
   isUploadingBg,
   onUploadBg,
   onRemoveBg,
   onChangeBackground,
+  onSelectBgClip,
+  onAddBgImageClip,
+  onAddBgColorClip,
+  onSplitBgClip,
+  onDeleteBgClip,
+  onUpdateBgClip,
+  onReplaceBgClipImage,
+  onRemoveBgClipImage,
   onDropError,
 }: BackgroundControlsProps) {
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const addClipFileInputRef = useRef<HTMLInputElement>(null);
+
+  const clips = bgClips && bgClips.length > 0 ? bgClips : null;
+  const activeClipIdx = clips
+    ? Math.max(
+        0,
+        selectedBgClipId ? clips.findIndex((c) => c.id === selectedBgClipId) : 0
+      )
+    : -1;
+  const activeClip = clips && activeClipIdx >= 0 ? clips[activeClipIdx] : null;
+  const isEditingMultiClip = Boolean(clips && clips.length > 1 && activeClip && onUpdateBgClip);
+
+  // Active target config & asset (either selected clip in multi-BG sequence, or top-level BackgroundConfig)
+  const targetBg: BackgroundConfig = activeClip ? { ...activeClip } : background;
+  const targetBgAsset: MediaAsset | null = activeClip
+    ? (activeClip.imageAssetId
+        ? bgAssets?.[activeClip.imageAssetId] ??
+          (bgAsset?.id === activeClip.imageAssetId ? bgAsset : null)
+        : null)
+    : bgAsset;
+
+  const patchTargetBg = (patch: Partial<BackgroundClip>) => {
+    if (activeClip && onUpdateBgClip && (clips && clips.length > 1)) {
+      onUpdateBgClip(activeClip.id, patch);
+    } else {
+      onChangeBackground(patch);
+    }
+  };
+
+  const handleUploadTargetBg = (file: File) => {
+    if (isEditingMultiClip && activeClip && onReplaceBgClipImage) {
+      onReplaceBgClipImage(activeClip.id, file);
+    } else {
+      onUploadBg(file);
+    }
+  };
+
+  const handleRemoveTargetBg = () => {
+    if (isEditingMultiClip && activeClip && onRemoveBgClipImage) {
+      onRemoveBgClipImage(activeClip.id);
+    } else {
+      onRemoveBg();
+    }
+  };
+
   const bgDrop = useFileDropZone({
     kind: "background",
     disabled: isUploadingBg,
-    onFile: onUploadBg,
+    onFile: handleUploadTargetBg,
     onError: onDropError,
   });
 
   const isTransformed =
-    Math.abs(background.scale - 1) > 0.001 ||
-    Math.abs(background.offsetX) > 0.001 ||
-    Math.abs(background.offsetY) > 0.001 ||
-    Math.abs(background.rotation ?? 0) > 0.001;
+    Math.abs(targetBg.scale - 1) > 0.001 ||
+    Math.abs(targetBg.offsetX) > 0.001 ||
+    Math.abs(targetBg.offsetY) > 0.001 ||
+    Math.abs(targetBg.rotation ?? 0) > 0.001;
 
   const handleSelectOverlayMode = (mode: BackgroundOverlayMode) => {
     const nextOpacity =
-      mode !== "none" && background.overlayOpacity <= 0 ? 0.4 : background.overlayOpacity;
-    onChangeBackground({
+      mode !== "none" && targetBg.overlayOpacity <= 0 ? 0.4 : targetBg.overlayOpacity;
+    patchTargetBg({
       overlayMode: mode,
       overlayOpacity: nextOpacity,
       dimOpacity: mode === "dim" ? nextOpacity : 0,
@@ -84,15 +165,15 @@ export function BackgroundControls({
   };
 
   const handleChangeOverlayOpacity = (val: number) => {
-    onChangeBackground({
+    patchTargetBg({
       overlayOpacity: val,
-      dimOpacity: background.overlayMode === "dim" ? val : 0,
+      dimOpacity: targetBg.overlayMode === "dim" ? val : 0,
     });
   };
 
   const handleSelectEffect = (effect: BackgroundEffect) => {
     const defaultIntensity = DEFAULT_INTENSITY_BY_EFFECT[effect];
-    onChangeBackground({
+    patchTargetBg({
       effect,
       ...(defaultIntensity !== undefined ? { effectIntensity: defaultIntensity } : {}),
     });
@@ -101,30 +182,32 @@ export function BackgroundControls({
   const transformBadge = (() => {
     if (!isTransformed) return "Default";
     const parts: string[] = [];
-    if (Math.abs(background.scale - 1) > 0.001) parts.push(`${Math.round(background.scale * 100)}%`);
-    if (Math.abs(background.rotation ?? 0) > 0.001) parts.push(`${Math.round(background.rotation ?? 0)}°`);
-    if (Math.abs(background.offsetX) > 0.001 || Math.abs(background.offsetY) > 0.001) parts.push("Shifted");
+    if (Math.abs(targetBg.scale - 1) > 0.001) parts.push(`${Math.round(targetBg.scale * 100)}%`);
+    if (Math.abs(targetBg.rotation ?? 0) > 0.001) parts.push(`${Math.round(targetBg.rotation ?? 0)}°`);
+    if (Math.abs(targetBg.offsetX) > 0.001 || Math.abs(targetBg.offsetY) > 0.001) parts.push("Shifted");
     return parts.join(" · ");
   })();
 
   const effectBadge = (() => {
-    if (background.effect === "original") return "Original";
-    const opt = BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === background.effect);
-    const label = opt?.label ?? background.effect;
-    if (background.effect === "hue-shift") return `${label} ${Math.round(background.hueDegrees)}°`;
-    if (background.effect === "mosaic") return `${label} ${background.mosaicSize}px`;
-    if (background.effect === "tile") return `${label} ${background.tileCount}×`;
-    if (background.effect === "posterize") return `${label} ${background.posterizeLevels}`;
-    if (background.effect === "mirror") return `${label}`;
-    return `${label} ${Math.round(background.effectIntensity * 100)}%`;
+    if (targetBg.effect === "original") return "Original";
+    const opt = BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === targetBg.effect);
+    const label = opt?.label ?? targetBg.effect;
+    if (targetBg.effect === "hue-shift") return `${label} ${Math.round(targetBg.hueDegrees)}°`;
+    if (targetBg.effect === "mosaic") return `${label} ${targetBg.mosaicSize}px`;
+    if (targetBg.effect === "tile") return `${label} ${targetBg.tileCount}×`;
+    if (targetBg.effect === "posterize") return `${label} ${targetBg.posterizeLevels}`;
+    if (targetBg.effect === "mirror") return `${label}`;
+    return `${label} ${Math.round(targetBg.effectIntensity * 100)}%`;
   })();
 
   const overlayBadge =
-    background.overlayMode === "none"
+    targetBg.overlayMode === "none"
       ? "Off"
-      : `${background.overlayMode === "vignette" ? "Vignette" : "Dim"} ${Math.round(
-          background.overlayOpacity * 100
+      : `${targetBg.overlayMode === "vignette" ? "Vignette" : "Dim"} ${Math.round(
+          targetBg.overlayOpacity * 100
         )}%`;
+
+  const hasNextClip = Boolean(clips && activeClipIdx >= 0 && activeClipIdx < clips.length - 1);
 
   return (
     <div
@@ -136,9 +219,9 @@ export function BackgroundControls({
       <FileDropOverlay
         active={bgDrop.isDragOver}
         accent="blue"
-        label={bgAsset ? "Drop image to replace background" : "Drop background image"}
+        label={targetBgAsset ? "Drop image to replace clip background" : "Drop background image"}
         hint={
-          background.mode === "color"
+          targetBg.mode === "color"
             ? "Switches to Image mode • PNG, JPG, WEBP"
             : "PNG, JPG, WEBP, GIF, BMP, AVIF"
         }
@@ -151,23 +234,161 @@ export function BackgroundControls({
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file) onUploadBg(file);
+          if (file) handleUploadTargetBg(file);
           e.target.value = "";
         }}
       />
+
+      <input
+        ref={addClipFileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file && onAddBgImageClip) onAddBgImageClip(file);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Selected Background Clip Bar (multi-clip sequencing controls) */}
+      {clips && (
+        <div className="mb-2 space-y-1.5 rounded-md border border-white/[0.08] bg-[#1a1a1a] p-2">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex min-w-0 items-center gap-1">
+              {clips.length > 1 && onSelectBgClip && (
+                <>
+                  <button
+                    type="button"
+                    disabled={activeClipIdx <= 0}
+                    onClick={() => onSelectBgClip(clips[activeClipIdx - 1].id)}
+                    className="rounded border border-[#343434] bg-[#242424] p-0.5 text-neutral-300 hover:text-white disabled:opacity-35"
+                    title="Previous background clip"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activeClipIdx >= clips.length - 1}
+                    onClick={() => onSelectBgClip(clips[activeClipIdx + 1].id)}
+                    className="rounded border border-[#343434] bg-[#242424] p-0.5 text-neutral-300 hover:text-white disabled:opacity-35"
+                    title="Next background clip"
+                  >
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                </>
+              )}
+              <span className="truncate font-mono text-[10px] font-semibold text-neutral-200">
+                Clip {activeClipIdx + 1}/{clips.length}
+              </span>
+              {activeClip && (
+                <span className="truncate font-mono text-[9px] text-neutral-500">
+                  {formatTimestamp(activeClip.startSec)}–{formatTimestamp(activeClip.endSec)}
+                </span>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {onAddBgImageClip && (
+                <button
+                  type="button"
+                  disabled={isUploadingBg}
+                  onClick={() => addClipFileInputRef.current?.click()}
+                  className="flex items-center gap-0.5 rounded border border-[#3771C8]/60 bg-[#3771C8]/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-[#3771C8]/35 disabled:opacity-40"
+                  title="Add another background image clip"
+                >
+                  <ImagePlus className="h-2.5 w-2.5" />
+                  <span>+Img</span>
+                </button>
+              )}
+              {onAddBgColorClip && (
+                <button
+                  type="button"
+                  onClick={onAddBgColorClip}
+                  className="flex items-center gap-0.5 rounded border border-[#363636] bg-[#242424] px-1.5 py-0.5 text-[10px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
+                  title="Add a solid color background clip"
+                >
+                  <Palette className="h-2.5 w-2.5" />
+                  <span>+Col</span>
+                </button>
+              )}
+              {onSplitBgClip && (
+                <button
+                  type="button"
+                  onClick={onSplitBgClip}
+                  className="rounded border border-[#363636] bg-[#242424] p-1 text-neutral-300 hover:border-[#FF6600] hover:text-white"
+                  title="Split clip at current playhead"
+                  aria-label="Split clip at current playhead"
+                >
+                  <Scissors className="h-2.5 w-2.5" />
+                </button>
+              )}
+              {clips.length > 1 && activeClip && onDeleteBgClip && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteBgClip(activeClip.id)}
+                  className="rounded border border-[#363636] bg-[#242424] p-1 text-neutral-400 hover:border-red-500/60 hover:text-red-300"
+                  title="Delete selected background clip"
+                  aria-label="Delete selected background clip"
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Outgoing Transition Control (Cut vs Crossfade) when another clip follows */}
+          {hasNextClip && activeClip && onUpdateBgClip && (
+            <div className="space-y-1.5 border-t border-white/[0.06] pt-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-neutral-400">Transition Out</span>
+                <div className="flex overflow-hidden rounded border border-[#363636] text-[10px]">
+                  {(["cut", "crossfade"] as BackgroundClipTransition[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => onUpdateBgClip(activeClip.id, { transitionOut: mode })}
+                      className={`px-2 py-0.5 capitalize transition ${
+                        activeClip.transitionOut === mode
+                          ? "bg-[#FF6600] font-semibold text-black"
+                          : "bg-[#141414] text-neutral-400 hover:text-white"
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {activeClip.transitionOut === "crossfade" && (
+                <SliderInput
+                  label="Crossfade"
+                  value={activeClip.transitionOutMs}
+                  min={100}
+                  max={2000}
+                  step={50}
+                  suffix="ms"
+                  onChange={(transitionOutMs) =>
+                    onUpdateBgClip(activeClip.id, { transitionOutMs: Math.round(transitionOutMs) })
+                  }
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 1. Source & Fit (Essential — open by default) */}
       <InspectorSection
         title="Source & Fit"
         defaultOpen
-        badge={background.mode === "image" && bgAsset ? `Image · ${background.fit}` : background.color}
+        badge={targetBg.mode === "image" && targetBgAsset ? `Image · ${targetBg.fit}` : targetBg.color}
         headerAction={
           <div className="flex overflow-hidden rounded border border-[#363636] text-[10px]">
             <button
               type="button"
-              onClick={() => onChangeBackground({ mode: "color" })}
+              onClick={() => patchTargetBg({ mode: "color" })}
               className={`px-2 py-0.5 transition ${
-                background.mode === "color"
+                targetBg.mode === "color"
                   ? "bg-[#3771C8] font-medium text-white"
                   : "bg-[#151515] text-neutral-400 hover:text-neutral-200"
               }`}
@@ -176,9 +397,9 @@ export function BackgroundControls({
             </button>
             <button
               type="button"
-              onClick={() => onChangeBackground({ mode: "image" })}
+              onClick={() => patchTargetBg({ mode: "image" })}
               className={`px-2 py-0.5 transition ${
-                background.mode === "image"
+                targetBg.mode === "image"
                   ? "bg-[#3771C8] font-medium text-white"
                   : "bg-[#151515] text-neutral-400 hover:text-neutral-200"
               }`}
@@ -190,38 +411,38 @@ export function BackgroundControls({
       >
         <div className="space-y-1">
           <span className="block text-[11px] text-neutral-400">
-            {background.mode === "image" ? "Fallback Color" : "Background Color"}
+            {targetBg.mode === "image" ? "Fallback Color" : "Background Color"}
           </span>
           <ColorHexInput
-            value={background.color}
+            value={targetBg.color}
             fallback="#000000"
-            onChange={(color) => onChangeBackground({ color })}
+            onChange={(color) => patchTargetBg({ color })}
             title="Background fallback color"
             swatchClassName="h-7 w-9 shrink-0 rounded"
             inputClassName="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1 font-mono text-xs text-neutral-200 focus:border-[#3771C8] focus:outline-none"
           />
         </div>
 
-        {background.mode === "image" && (
+        {targetBg.mode === "image" && (
           <div className="space-y-2.5 pt-0.5">
-            {bgAsset ? (
+            {targetBgAsset ? (
               <div className="flex items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#1a1a1a] p-1.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <img
-                    src={bgAsset.url}
+                    src={targetBgAsset.url}
                     alt="Background preview"
                     className={`h-8 w-12 rounded object-cover transition-opacity ${
-                      background.imageVisible === false ? "opacity-40" : ""
+                      targetBg.imageVisible === false ? "opacity-40" : ""
                     }`}
                   />
                   <div className="min-w-0">
                     <div className="truncate text-[11px] text-neutral-200">
-                      {bgAsset.originalName}
+                      {targetBgAsset.originalName}
                     </div>
-                    {background.imageVisible === false && (
+                    {targetBg.imageVisible === false && (
                       <button
                         type="button"
-                        onClick={() => onChangeBackground({ imageVisible: true })}
+                        onClick={() => patchTargetBg({ imageVisible: true })}
                         className="text-[10px] font-medium text-[#FF6600] hover:underline"
                       >
                         Hidden on stage · Click to show
@@ -239,7 +460,7 @@ export function BackgroundControls({
                   </button>
                   <button
                     type="button"
-                    onClick={onRemoveBg}
+                    onClick={handleRemoveTargetBg}
                     className="rounded p-1 text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
                     title="Remove background image"
                   >
@@ -268,9 +489,9 @@ export function BackgroundControls({
                 <button
                   key={fit}
                   type="button"
-                  onClick={() => onChangeBackground({ fit })}
+                  onClick={() => patchTargetBg({ fit })}
                   className={`rounded border px-2 py-1 capitalize transition ${
-                    background.fit === fit
+                    targetBg.fit === fit
                       ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
                       : "border-[#363636] bg-[#1a1a1a] text-neutral-400 hover:text-neutral-200"
                   }`}
@@ -283,7 +504,7 @@ export function BackgroundControls({
         )}
       </InspectorSection>
 
-      {background.mode === "image" && (
+      {targetBg.mode === "image" && (
         <>
           {/* 2. Transform (Collapsed with live badge) */}
           <InspectorSection
@@ -294,7 +515,7 @@ export function BackgroundControls({
                 <button
                   type="button"
                   onClick={() =>
-                    onChangeBackground({ scale: 1, offsetX: 0, offsetY: 0, rotation: 0 })
+                    patchTargetBg({ scale: 1, offsetX: 0, offsetY: 0, rotation: 0 })
                   }
                   className="flex items-center gap-1 text-[10px] text-neutral-400 hover:text-white"
                   title="Reset image scale, rotation, and position"
@@ -307,33 +528,33 @@ export function BackgroundControls({
           >
             <SliderInput
               label="Scale"
-              value={background.scale}
+              value={targetBg.scale}
               min={BG_SCALE_MIN}
               max={BG_SCALE_MAX}
               step={0.05}
               displayScale={100}
               suffix="%"
               inputWidthClass="w-12"
-              onChange={(scale) => onChangeBackground({ scale })}
+              onChange={(scale) => patchTargetBg({ scale })}
             />
 
             <div className="space-y-1.5">
               <SliderInput
                 label="Rotation"
-                value={background.rotation ?? 0}
+                value={targetBg.rotation ?? 0}
                 min={BG_ROTATION_MIN}
                 max={BG_ROTATION_MAX}
                 step={1}
                 suffix="°"
                 inputWidthClass="w-12"
-                onChange={(rotation) => onChangeBackground({ rotation: Math.round(rotation) })}
+                onChange={(rotation) => patchTargetBg({ rotation: Math.round(rotation) })}
               />
               <div className="grid grid-cols-3 gap-1 text-[10px]">
                 <button
                   type="button"
                   onClick={() =>
-                    onChangeBackground({
-                      rotation: stepBackgroundRotation(background.rotation ?? 0, -90),
+                    patchTargetBg({
+                      rotation: stepBackgroundRotation(targetBg.rotation ?? 0, -90),
                     })
                   }
                   className="flex items-center justify-center gap-1 rounded border border-[#363636] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
@@ -344,7 +565,7 @@ export function BackgroundControls({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeBackground({ rotation: 0 })}
+                  onClick={() => patchTargetBg({ rotation: 0 })}
                   className="rounded border border-[#363636] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
                   title="Reset rotation to 0°"
                 >
@@ -353,8 +574,8 @@ export function BackgroundControls({
                 <button
                   type="button"
                   onClick={() =>
-                    onChangeBackground({
-                      rotation: stepBackgroundRotation(background.rotation ?? 0, 90),
+                    patchTargetBg({
+                      rotation: stepBackgroundRotation(targetBg.rotation ?? 0, 90),
                     })
                   }
                   className="flex items-center justify-center gap-1 rounded border border-[#363636] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
@@ -369,26 +590,26 @@ export function BackgroundControls({
             <div className="grid grid-cols-2 gap-2">
               <SliderInput
                 label="Horiz (X)"
-                value={background.offsetX}
+                value={targetBg.offsetX}
                 min={BG_OFFSET_MIN}
                 max={BG_OFFSET_MAX}
                 step={0.01}
                 displayScale={100}
                 suffix="%"
                 inputWidthClass="w-11"
-                onChange={(offsetX) => onChangeBackground({ offsetX })}
+                onChange={(offsetX) => patchTargetBg({ offsetX })}
               />
 
               <SliderInput
                 label="Vert (Y)"
-                value={background.offsetY}
+                value={targetBg.offsetY}
                 min={BG_OFFSET_MIN}
                 max={BG_OFFSET_MAX}
                 step={0.01}
                 displayScale={100}
                 suffix="%"
                 inputWidthClass="w-11"
-                onChange={(offsetY) => onChangeBackground({ offsetY })}
+                onChange={(offsetY) => patchTargetBg({ offsetY })}
               />
             </div>
           </InspectorSection>
@@ -396,7 +617,7 @@ export function BackgroundControls({
           {/* 3. Image Effects (Collapsed with live badge) */}
           <InspectorSection title="Image Effects" badge={effectBadge}>
             <select
-              value={background.effect}
+              value={targetBg.effect}
               onChange={(e) => handleSelectEffect(e.target.value as BackgroundEffect)}
               aria-label="Background Image Effect"
               className="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
@@ -408,65 +629,65 @@ export function BackgroundControls({
               ))}
             </select>
 
-            {(background.effect === "desaturate" ||
-              background.effect === "sepia" ||
-              background.effect === "blur" ||
-              background.effect === "invert" ||
-              background.effect === "high-contrast") && (
+            {(targetBg.effect === "desaturate" ||
+              targetBg.effect === "sepia" ||
+              targetBg.effect === "blur" ||
+              targetBg.effect === "invert" ||
+              targetBg.effect === "high-contrast") && (
               <SliderInput
-                label={background.effect === "blur" ? "Blur Amount" : "Intensity"}
-                value={background.effectIntensity}
+                label={targetBg.effect === "blur" ? "Blur Amount" : "Intensity"}
+                value={targetBg.effectIntensity}
                 min={0}
                 max={1}
                 step={0.05}
                 displayScale={100}
                 suffix="%"
-                onChange={(effectIntensity) => onChangeBackground({ effectIntensity })}
+                onChange={(effectIntensity) => patchTargetBg({ effectIntensity })}
               />
             )}
 
-            {background.effect === "color-tint" && (
+            {targetBg.effect === "color-tint" && (
               <div className="space-y-2">
                 <ColorHexInput
-                  value={background.effectColor}
+                  value={targetBg.effectColor}
                   fallback="#3771c8"
-                  onChange={(effectColor) => onChangeBackground({ effectColor })}
+                  onChange={(effectColor) => patchTargetBg({ effectColor })}
                   title="Tint color"
                 />
                 <SliderInput
                   label="Strength"
-                  value={background.effectIntensity}
+                  value={targetBg.effectIntensity}
                   min={0}
                   max={1}
                   step={0.05}
                   displayScale={100}
                   suffix="%"
-                  onChange={(effectIntensity) => onChangeBackground({ effectIntensity })}
+                  onChange={(effectIntensity) => patchTargetBg({ effectIntensity })}
                 />
               </div>
             )}
 
-            {background.effect === "hue-shift" && (
+            {targetBg.effect === "hue-shift" && (
               <SliderInput
                 label="Hue Angle"
-                value={background.hueDegrees}
+                value={targetBg.hueDegrees}
                 min={0}
                 max={360}
                 step={5}
                 suffix="°"
-                onChange={(hueDegrees) => onChangeBackground({ hueDegrees: Math.round(hueDegrees) })}
+                onChange={(hueDegrees) => patchTargetBg({ hueDegrees: Math.round(hueDegrees) })}
               />
             )}
 
-            {background.effect === "duotone" && (
+            {targetBg.effect === "duotone" && (
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
                     <span className="block text-[10px] text-neutral-400">Shadows</span>
                     <ColorHexInput
-                      value={background.effectColor}
+                      value={targetBg.effectColor}
                       fallback="#111122"
-                      onChange={(effectColor) => onChangeBackground({ effectColor })}
+                      onChange={(effectColor) => patchTargetBg({ effectColor })}
                       title="Duotone shadow color"
                       swatchClassName="h-6 w-7 shrink-0 rounded"
                       inputClassName="min-w-0 flex-1 rounded border border-[#363636] bg-[#141414] px-1.5 py-1 font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
@@ -475,10 +696,10 @@ export function BackgroundControls({
                   <div className="space-y-1">
                     <span className="block text-[10px] text-neutral-400">Highlights</span>
                     <ColorHexInput
-                      value={background.effectSecondaryColor}
+                      value={targetBg.effectSecondaryColor}
                       fallback="#ff6600"
                       onChange={(effectSecondaryColor) =>
-                        onChangeBackground({ effectSecondaryColor })
+                        patchTargetBg({ effectSecondaryColor })
                       }
                       title="Duotone highlight color"
                       swatchClassName="h-6 w-7 shrink-0 rounded"
@@ -488,38 +709,38 @@ export function BackgroundControls({
                 </div>
                 <SliderInput
                   label="Intensity"
-                  value={background.effectIntensity}
+                  value={targetBg.effectIntensity}
                   min={0}
                   max={1}
                   step={0.05}
                   displayScale={100}
                   suffix="%"
-                  onChange={(effectIntensity) => onChangeBackground({ effectIntensity })}
+                  onChange={(effectIntensity) => patchTargetBg({ effectIntensity })}
                 />
               </div>
             )}
 
-            {background.effect === "mosaic" && (
+            {targetBg.effect === "mosaic" && (
               <SliderInput
                 label="Block Size"
-                value={background.mosaicSize}
+                value={targetBg.mosaicSize}
                 min={BG_MOSAIC_MIN}
                 max={BG_MOSAIC_MAX}
                 step={2}
                 suffix="px"
-                onChange={(mosaicSize) => onChangeBackground({ mosaicSize: Math.round(mosaicSize) })}
+                onChange={(mosaicSize) => patchTargetBg({ mosaicSize: Math.round(mosaicSize) })}
               />
             )}
 
-            {background.effect === "mirror" && (
+            {targetBg.effect === "mirror" && (
               <div className="grid grid-cols-4 gap-1 text-[10px]">
                 {BACKGROUND_MIRROR_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => onChangeBackground({ mirrorMode: opt.id })}
+                    onClick={() => patchTargetBg({ mirrorMode: opt.id })}
                     className={`rounded border py-1 transition ${
-                      background.mirrorMode === opt.id
+                      targetBg.mirrorMode === opt.id
                         ? "border-[#3771C8] bg-[#3771C8]/25 font-medium text-white"
                         : "border-[#363636] bg-[#141414] text-neutral-400 hover:text-neutral-200"
                     }`}
@@ -530,29 +751,29 @@ export function BackgroundControls({
               </div>
             )}
 
-            {background.effect === "tile" && (
+            {targetBg.effect === "tile" && (
               <SliderInput
                 label="Grid Density"
-                value={background.tileCount}
+                value={targetBg.tileCount}
                 min={BG_TILE_MIN}
                 max={BG_TILE_MAX}
                 step={1}
-                suffix={`×${background.tileCount}`}
+                suffix={`×${targetBg.tileCount}`}
                 inputWidthClass="w-10"
-                onChange={(tileCount) => onChangeBackground({ tileCount: Math.round(tileCount) })}
+                onChange={(tileCount) => patchTargetBg({ tileCount: Math.round(tileCount) })}
               />
             )}
 
-            {background.effect === "posterize" && (
+            {targetBg.effect === "posterize" && (
               <SliderInput
                 label="Color Levels"
-                value={background.posterizeLevels}
+                value={targetBg.posterizeLevels}
                 min={BG_POSTERIZE_MIN}
                 max={BG_POSTERIZE_MAX}
                 step={1}
                 inputWidthClass="w-11"
                 onChange={(posterizeLevels) =>
-                  onChangeBackground({ posterizeLevels: Math.round(posterizeLevels) })
+                  patchTargetBg({ posterizeLevels: Math.round(posterizeLevels) })
                 }
               />
             )}
@@ -573,7 +794,7 @@ export function BackgroundControls({
                   type="button"
                   onClick={() => handleSelectOverlayMode(mode.id)}
                   className={`py-1 transition ${
-                    background.overlayMode === mode.id
+                    targetBg.overlayMode === mode.id
                       ? "bg-[#3771C8] font-medium text-white"
                       : "bg-[#151515] text-neutral-400 hover:text-neutral-200"
                   }`}
@@ -583,20 +804,20 @@ export function BackgroundControls({
               ))}
             </div>
 
-            {background.overlayMode !== "none" && (
+            {targetBg.overlayMode !== "none" && (
               <div className="space-y-2">
                 <ColorHexInput
-                  value={background.overlayColor}
+                  value={targetBg.overlayColor}
                   fallback="#000000"
-                  onChange={(overlayColor) => onChangeBackground({ overlayColor })}
+                  onChange={(overlayColor) => patchTargetBg({ overlayColor })}
                   title="Overlay color (default #000000)"
                 />
 
                 <SliderInput
                   label={
-                    background.overlayMode === "vignette" ? "Vignette Strength" : "Dim Strength"
+                    targetBg.overlayMode === "vignette" ? "Vignette Strength" : "Dim Strength"
                   }
-                  value={background.overlayOpacity}
+                  value={targetBg.overlayOpacity}
                   min={0}
                   max={0.9}
                   step={0.05}
@@ -605,16 +826,16 @@ export function BackgroundControls({
                   onChange={handleChangeOverlayOpacity}
                 />
 
-                {background.overlayMode === "vignette" && (
+                {targetBg.overlayMode === "vignette" && (
                   <SliderInput
                     label="Softness / Spread"
-                    value={background.vignetteSoftness}
+                    value={targetBg.vignetteSoftness}
                     min={0.15}
                     max={0.95}
                     step={0.05}
                     displayScale={100}
                     suffix="%"
-                    onChange={(vignetteSoftness) => onChangeBackground({ vignetteSoftness })}
+                    onChange={(vignetteSoftness) => patchTargetBg({ vignetteSoftness })}
                   />
                 )}
               </div>

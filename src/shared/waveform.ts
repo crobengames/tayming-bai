@@ -390,6 +390,101 @@ export function isTimelineSnapActive(snapEnabled: boolean, shiftKey: boolean): b
   return snapEnabled ? !shiftKey : shiftKey;
 }
 
+export interface MultiSnapResult {
+  value: number;
+  snapped: boolean;
+  snappedTarget: number | null;
+}
+
+export interface MultiRangeSnapResult {
+  startSec: number;
+  snapped: boolean;
+  snappedTarget: number | null;
+  snappedEdge: "start" | "end" | null;
+}
+
+/**
+ * Magnetically snaps `sec` to the nearest value in `targets` within `thresholdSec`.
+ * O(M) allocation-free scan (<0.01ms for hundreds of timeline targets).
+ */
+export function snapTimeToTargets(
+  sec: number,
+  targets: readonly number[],
+  thresholdSec: number
+): MultiSnapResult {
+  if (thresholdSec <= 0 || targets.length === 0) {
+    return { value: sec, snapped: false, snappedTarget: null };
+  }
+  let bestTarget: number | null = null;
+  let bestDist = thresholdSec;
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    if (!Number.isFinite(t)) continue;
+    const dist = Math.abs(sec - t);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      bestTarget = t;
+    }
+  }
+  if (bestTarget !== null) {
+    return { value: bestTarget, snapped: true, snappedTarget: bestTarget };
+  }
+  return { value: sec, snapped: false, snappedTarget: null };
+}
+
+/**
+ * Magnetically snaps either the start edge or end edge of a moving clip `[desiredStartSec, desiredStartSec + durationSec]`
+ * against multiple timeline snap targets, preferring whichever edge/target is closest.
+ */
+export function snapRangeToTargets(params: {
+  desiredStartSec: number;
+  durationSec: number;
+  minStartSec: number;
+  maxStartSec: number;
+  targets: readonly number[];
+  thresholdSec: number;
+}): MultiRangeSnapResult {
+  const { desiredStartSec, durationSec, minStartSec, maxStartSec, targets, thresholdSec } = params;
+  const clampedStart = clamp(desiredStartSec, minStartSec, Math.max(minStartSec, maxStartSec));
+  if (thresholdSec <= 0 || targets.length === 0) {
+    return { startSec: clampedStart, snapped: false, snappedTarget: null, snappedEdge: null };
+  }
+
+  let bestStart = clampedStart;
+  let bestTarget: number | null = null;
+  let bestEdge: "start" | "end" | null = null;
+  let bestDist = thresholdSec;
+
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    if (!Number.isFinite(t)) continue;
+
+    const dStart = Math.abs(clampedStart - t);
+    if (dStart <= bestDist && t >= minStartSec - 1e-4 && t <= maxStartSec + 1e-4) {
+      bestDist = dStart;
+      bestStart = clamp(t, minStartSec, Math.max(minStartSec, maxStartSec));
+      bestTarget = t;
+      bestEdge = "start";
+    }
+
+    const candEndStart = t - durationSec;
+    const dEnd = Math.abs(clampedStart + durationSec - t);
+    if (dEnd <= bestDist && candEndStart >= minStartSec - 1e-4 && candEndStart <= maxStartSec + 1e-4) {
+      bestDist = dEnd;
+      bestStart = clamp(candEndStart, minStartSec, Math.max(minStartSec, maxStartSec));
+      bestTarget = t;
+      bestEdge = "end";
+    }
+  }
+
+  return {
+    startSec: bestStart,
+    snapped: bestTarget !== null,
+    snappedTarget: bestTarget,
+    snappedEdge: bestEdge,
+  };
+}
+
 export function snapTimeToTarget(
   sec: number,
   targetSec: number,

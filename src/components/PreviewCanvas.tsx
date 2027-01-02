@@ -2,8 +2,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject
 import { Eye, EyeOff, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import type {
   AspectRatio,
+  BackgroundClip,
   BackgroundConfig,
   EndCardConfig,
+  ExportConfig,
   ExportFadeMode,
   LogoConfig,
   LyricCue,
@@ -25,6 +27,7 @@ import {
   resolveClipCues,
   resolveExportFadeConfig,
   resolveExportTrimRange,
+  resolveMasterTimeline,
   type ExportTrimRange,
   type MasterTimelineBounds,
   type ResolvedExportFadeConfig,
@@ -32,7 +35,7 @@ import {
 import { shiftCuesByDelay } from "../shared/titleCard";
 import type { ResolvedEndCardTiming, ResolvedTitleCardTiming } from "../shared/titleCard";
 import type { VisualizerTrackData } from "../shared/visualizerEngine";
-import type { FadeConfigPatch, TrimRangePatch } from "../shared/waveform";
+import type { FadeConfigPatch } from "../shared/waveform";
 import { renderBackgroundSequenceToCanvas } from "../utils/backgroundCanvas";
 import {
   drawHeatWarpedBackgroundToCanvas,
@@ -95,22 +98,28 @@ interface PreviewCanvasProps {
   duration: number;
   isPlaying: boolean;
   isLoopEnabled?: boolean;
-  isStoppedAtTrimEnd?: boolean;
   volume: number;
   isMuted: boolean;
-  isLengthLocked?: boolean;
-  lockedLengthSec?: number;
   timelineSnapEnabled?: boolean;
+  selectedBgClipId?: string | null;
   onTogglePlay: () => void;
   onToggleLoop?: () => void;
   onRestart: () => void;
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
   onScrubEnd?: (sec: number) => void;
-  onChangeTrimRange?: (patch: TrimRangePatch) => void;
+  onChangeExport?: (patch: Partial<ExportConfig>) => void;
   onChangeFade?: (patch: FadeConfigPatch) => void;
-  onChangeLengthLock?: (locked: boolean, lengthSec?: number) => void;
+  onChangeCues?: (nextCues: LyricCue[]) => void;
+  onChangeBgClips?: (nextClips: BackgroundClip[]) => void;
+  onSelectBgClip?: (clipId: string) => void;
+  onQuickAddBgImage?: (file: File) => void;
+  onQuickAddBgColor?: () => void;
+  onSplitBgAtPlayhead?: () => void;
+  onChangeTitleCard?: (patch: Partial<TitleCardConfig>) => void;
+  onChangeEndCard?: (patch: Partial<EndCardConfig>) => void;
   onToggleTimelineSnap?: () => void;
+  onOpenLyricsTab?: () => void;
   onChangeVolume: (vol: number) => void;
   onToggleMute: () => void;
   onChangeOffset: (offsetMs: number) => void;
@@ -249,22 +258,28 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   duration,
   isPlaying,
   isLoopEnabled = false,
-  isStoppedAtTrimEnd = false,
   volume,
   isMuted,
-  isLengthLocked,
-  lockedLengthSec,
   timelineSnapEnabled = true,
+  selectedBgClipId = null,
   onTogglePlay,
   onToggleLoop,
   onRestart,
   onSeek,
   onScrubStart,
   onScrubEnd,
-  onChangeTrimRange,
+  onChangeExport,
   onChangeFade,
-  onChangeLengthLock,
+  onChangeCues,
+  onChangeBgClips,
+  onSelectBgClip,
+  onQuickAddBgImage,
+  onQuickAddBgColor,
+  onSplitBgAtPlayhead,
+  onChangeTitleCard,
+  onChangeEndCard,
   onToggleTimelineSnap,
+  onOpenLyricsTab,
   onChangeVolume,
   onToggleMute,
   onChangeOffset,
@@ -490,6 +505,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const {
     getClipImage: getBgClipImage,
     prewarmForTime: prewarmBgClipsForTime,
+    thumbnails: bgThumbnails,
     imageVersion: bgImageVersion,
   } = useBgClipImages({
     bgAsset,
@@ -825,6 +841,17 @@ export const PreviewCanvas = memo(function PreviewCanvas({
       ? undefined
       : `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
 
+  const resolvedMasterBounds = useMemo<MasterTimelineBounds>(
+    () =>
+      masterBounds ??
+      resolveMasterTimeline({
+        trimRange: exportTrimRange,
+        introDeadAirSec,
+        outroDeadAirSec,
+      }),
+    [masterBounds, exportTrimRange, introDeadAirSec, outroDeadAirSec]
+  );
+
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
       {/* Canvas viewport */}
@@ -1156,47 +1183,62 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         </div>
       </div>
 
-      {/* Transport & Global Offset Bar */}
+      {/* Compact Slim Toolbar + 4-Track Interactive NLE Timeline Dock */}
       <TransportBar
         audioAsset={audioAsset}
         waveformPeaks={waveformPeaks}
         isWaveformLoading={isWaveformLoading}
+        cues={cues}
         shiftedCues={shiftedCues}
+        lyricsVisible={isLyricsVisible}
         playbackStore={playbackStore}
         duration={duration}
+        masterBounds={resolvedMasterBounds}
         isPlaying={isPlaying}
         isLoopEnabled={isLoopEnabled}
-        isStoppedAtTrimEnd={isStoppedAtTrimEnd}
         volume={volume}
         isMuted={isMuted}
         offsetMs={offsetMs}
-        exportTrimRange={exportTrimRange}
-        exportTrimStartSec={exportTrimStartSec}
-        exportTrimEndSec={exportTrimEndSec}
         trimFadeEdges={trimFadeEdges}
         fadeInEnabled={fadeInEnabled}
         fadeInSec={fadeInSec}
         fadeOutEnabled={fadeOutEnabled}
         fadeOutSec={fadeOutSec}
         fadeMode={fadeMode}
-        isLengthLocked={isLengthLocked}
-        lockedLengthSec={lockedLengthSec}
         timelineSnapEnabled={timelineSnapEnabled}
+        bgClips={bgClips}
+        bgAssets={bgAssets}
+        bgAsset={bgAsset}
+        bgThumbnails={bgThumbnails}
+        selectedBgClipId={selectedBgClipId ?? bgClips[0]?.id ?? null}
+        titleCard={titleCard}
+        titleCardTiming={titleCardTiming}
+        endCard={endCard}
+        endCardTiming={endCardTiming}
         onTogglePlay={onTogglePlay}
         onToggleLoop={onToggleLoop}
         onRestart={onRestart}
         onSeek={onSeek}
         onScrubStart={onScrubStart}
         onScrubEnd={onScrubEnd}
-        onChangeTrimRange={onChangeTrimRange}
+        onChangeExport={onChangeExport}
         onChangeFade={onChangeFade}
-        onChangeLengthLock={onChangeLengthLock}
+        onChangeCues={onChangeCues}
+        onChangeBgClips={onChangeBgClips}
+        onSelectBgClip={onSelectBgClip}
+        onQuickAddBgImage={onQuickAddBgImage}
+        onQuickAddBgColor={onQuickAddBgColor}
+        onSplitBgAtPlayhead={onSplitBgAtPlayhead}
+        onChangeTitleCard={onChangeTitleCard}
+        onChangeEndCard={onChangeEndCard}
         onToggleTimelineSnap={onToggleTimelineSnap}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         onChangeVolume={onChangeVolume}
         onToggleMute={onToggleMute}
         onChangeOffset={onChangeOffset}
+        onInspectLayer={onInspectLayer}
+        onOpenLyricsTab={onOpenLyricsTab}
       />
     </main>
   );

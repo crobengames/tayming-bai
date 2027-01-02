@@ -20,6 +20,7 @@ import {
   VISUALIZER_STYLE_OPTIONS,
   resolveInstrumentalBreakText,
   type AspectRatio,
+  type BackgroundClip,
   type BackgroundConfig,
   type DisplayMode,
   type EndCardConfig,
@@ -71,8 +72,11 @@ interface StylePanelProps {
   activeSubTab: StyleSubTab;
   onChangeSubTab: (tab: StyleSubTab) => void;
   bgAsset: MediaAsset | null;
+  bgAssets?: Readonly<Record<string, MediaAsset>>;
   logoAsset: MediaAsset | null;
   background: BackgroundConfig;
+  bgClips?: readonly BackgroundClip[];
+  selectedBgClipId?: string | null;
   particles: ParticlesConfig;
   logo: LogoConfig;
   style: LyricsStyleConfig;
@@ -101,6 +105,14 @@ interface StylePanelProps {
   onUploadCharBgImages?: (files: File[]) => Promise<MediaAsset[]>;
   onDropError?: (message: string) => void;
   onChangeBackground: (patch: Partial<BackgroundConfig>) => void;
+  onSelectBgClip?: (clipId: string) => void;
+  onAddBgImageClip?: (file: File) => void;
+  onAddBgColorClip?: () => void;
+  onSplitBgClip?: () => void;
+  onDeleteBgClip?: (clipId: string) => void;
+  onUpdateBgClip?: (clipId: string, patch: Partial<BackgroundClip>) => void;
+  onReplaceBgClipImage?: (clipId: string, file: File) => void;
+  onRemoveBgClipImage?: (clipId: string) => void;
   onChangeParticles: (patch: Partial<ParticlesConfig>) => void;
   onSelectParticleEffect: (effect: ParticleEffectType) => void;
   onResetParticles: () => void;
@@ -142,8 +154,11 @@ export const StylePanel = memo(function StylePanel({
   activeSubTab,
   onChangeSubTab,
   bgAsset,
+  bgAssets,
   logoAsset,
   background,
+  bgClips,
+  selectedBgClipId,
   particles,
   logo,
   style,
@@ -172,6 +187,14 @@ export const StylePanel = memo(function StylePanel({
   onUploadCharBgImages,
   onDropError,
   onChangeBackground,
+  onSelectBgClip,
+  onAddBgImageClip,
+  onAddBgColorClip,
+  onSplitBgClip,
+  onDeleteBgClip,
+  onUpdateBgClip,
+  onReplaceBgClipImage,
+  onRemoveBgClipImage,
   onChangeParticles,
   onSelectParticleEffect,
   onResetParticles,
@@ -360,11 +383,22 @@ export const StylePanel = memo(function StylePanel({
         {activeSubTab === "background" && (
           <BackgroundControls
             bgAsset={bgAsset}
+            bgAssets={bgAssets}
             background={background}
+            bgClips={bgClips}
+            selectedBgClipId={selectedBgClipId}
             isUploadingBg={isUploadingBg}
             onUploadBg={onUploadBg}
             onRemoveBg={onRemoveBg}
             onChangeBackground={onChangeBackground}
+            onSelectBgClip={onSelectBgClip}
+            onAddBgImageClip={onAddBgImageClip}
+            onAddBgColorClip={onAddBgColorClip}
+            onSplitBgClip={onSplitBgClip}
+            onDeleteBgClip={onDeleteBgClip}
+            onUpdateBgClip={onUpdateBgClip}
+            onReplaceBgClipImage={onReplaceBgClipImage}
+            onRemoveBgClipImage={onRemoveBgClipImage}
             onDropError={onDropError}
           />
         )}

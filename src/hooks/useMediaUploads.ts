@@ -1,5 +1,11 @@
 import { useCallback, useState } from "react";
-import type { MediaAsset } from "../shared/types";
+import {
+  addBackgroundClip,
+  resolveBackgroundClips,
+  syncBackgroundFromClips,
+  updateBackgroundClip,
+  type MediaAsset,
+} from "../shared/types";
 import type { AspectViewSnapshot } from "../shared/aspectViews";
 import { errorMessage } from "../api/client";
 import { uploadMediaFile } from "../api/mediaApi";
@@ -103,6 +109,83 @@ export function useMediaUploads({
     }));
   }, [commitActiveView]);
 
+  const handleAddBgImageClip = useCallback(
+    async (
+      file: File,
+      insertAtSec: number,
+      masterDurationSec: number
+    ): Promise<string | null> => {
+      setIsUploadingBg(true);
+      onError("");
+      try {
+        const asset = await uploadMediaFile(file, "image");
+        let addedId: string | null = null;
+        commitActiveView((prevView) => {
+          const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
+          const { clips: nextClips, addedClipId } = addBackgroundClip(
+            currentClips,
+            { mode: "image", imageVisible: true, imageAssetId: asset.id },
+            masterDurationSec,
+            insertAtSec
+          );
+          addedId = addedClipId;
+          const synced = syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec);
+          const nextBgAssets = { ...(prevView.bgAssets ?? {}), [asset.id]: asset };
+          const primaryAsset = synced.imageAssetId
+            ? nextBgAssets[synced.imageAssetId] ?? prevView.bgAsset
+            : prevView.bgAsset;
+          return {
+            ...prevView,
+            bgAsset: primaryAsset,
+            bgAssets: nextBgAssets,
+            background: synced,
+          };
+        });
+        return addedId;
+      } catch (err) {
+        onError(errorMessage(err, "Background clip upload failed."));
+        return null;
+      } finally {
+        setIsUploadingBg(false);
+      }
+    },
+    [commitActiveView, onError]
+  );
+
+  const handleReplaceBgClipImage = useCallback(
+    async (clipId: string, file: File, masterDurationSec: number) => {
+      setIsUploadingBg(true);
+      onError("");
+      try {
+        const asset = await uploadMediaFile(file, "image");
+        commitActiveView((prevView) => {
+          const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
+          const nextClips = updateBackgroundClip(currentClips, clipId, {
+            mode: "image",
+            imageVisible: true,
+            imageAssetId: asset.id,
+          });
+          const synced = syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec);
+          const nextBgAssets = { ...(prevView.bgAssets ?? {}), [asset.id]: asset };
+          const primaryAsset = synced.imageAssetId
+            ? nextBgAssets[synced.imageAssetId] ?? prevView.bgAsset
+            : prevView.bgAsset;
+          return {
+            ...prevView,
+            bgAsset: primaryAsset,
+            bgAssets: nextBgAssets,
+            background: synced,
+          };
+        });
+      } catch (err) {
+        onError(errorMessage(err, "Background image upload failed."));
+      } finally {
+        setIsUploadingBg(false);
+      }
+    },
+    [commitActiveView, onError]
+  );
+
   const handleUploadLogo = useCallback(
     async (file: File) => {
       setIsUploadingLogo(true);
@@ -163,6 +246,8 @@ export function useMediaUploads({
     handleUploadAudio,
     handleUploadBg,
     handleRemoveBg,
+    handleAddBgImageClip,
+    handleReplaceBgClipImage,
     handleUploadLogo,
     handleRemoveLogo,
     handleUploadCharBgImages,

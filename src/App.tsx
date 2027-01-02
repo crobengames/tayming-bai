@@ -3,7 +3,9 @@ import { Film, ListMusic, Music, Palette, PanelLeftClose, PanelRightClose } from
 import {
   DEFAULT_GEMINI_MODEL,
   needsTextAudioEnergy,
+  resolveBackgroundClips,
   type AppServerConfig,
+  type BackgroundClip,
   type LyricCue,
 } from "./shared/types";
 import {
@@ -104,6 +106,7 @@ export default function App() {
 
   const [previewParticlesMotion, setPreviewParticlesMotion] = useState(false);
   const [previewTextMotion, setPreviewTextMotion] = useState(false);
+  const [selectedBgClipId, setSelectedBgClipId] = useState<string | null>(null);
 
   const [isLengthLocked, setIsLengthLocked] = useState(false);
   const [lockedLengthSec, setLockedLengthSec] = useState(DEFAULT_CUSTOM_EXPORT_LENGTH_SEC);
@@ -663,6 +666,104 @@ export default function App() {
     [audioClipCues, masterBounds.audioStartSec]
   );
 
+  const effectiveBgDurationSec =
+    masterBounds.masterDurationSec > 0 ? masterBounds.masterDurationSec : 30;
+  const resolvedBgClips = useMemo(
+    () => resolveBackgroundClips(background, effectiveBgDurationSec),
+    [background, effectiveBgDurationSec]
+  );
+
+  const activeSelectedBgClipId = useMemo(() => {
+    if (selectedBgClipId && resolvedBgClips.some((c) => c.id === selectedBgClipId)) {
+      return selectedBgClipId;
+    }
+    return resolvedBgClips[0]?.id ?? null;
+  }, [selectedBgClipId, resolvedBgClips]);
+
+  const handleChangeBgClipsMaster = useCallback(
+    (nextClips: BackgroundClip[]) => {
+      editorActions.handleChangeBgClips(nextClips, effectiveBgDurationSec);
+    },
+    [editorActions.handleChangeBgClips, effectiveBgDurationSec]
+  );
+
+  const handleUpdateBgClipMaster = useCallback(
+    (clipId: string, patch: Partial<BackgroundClip>) => {
+      editorActions.handleUpdateBgClip(clipId, patch, effectiveBgDurationSec);
+    },
+    [editorActions.handleUpdateBgClip, effectiveBgDurationSec]
+  );
+
+  const handleAddBgImageClipAtPlayhead = useCallback(
+    (file: File) => {
+      void uploads
+        .handleAddBgImageClip(file, playback.playbackStore.getTime(), effectiveBgDurationSec)
+        .then((addedId) => {
+          if (addedId) {
+            setSelectedBgClipId(addedId);
+            setStyleSubTab("background");
+          }
+        });
+    },
+    [uploads.handleAddBgImageClip, playback.playbackStore, effectiveBgDurationSec]
+  );
+
+  const handleAddBgColorClipAtPlayhead = useCallback(() => {
+    const palette = ["#1e293b", "#3771c8", "#1a1a2e", "#0f3d2e", "#3b1d14", "#241736"];
+    const nextColor = palette[resolvedBgClips.length % palette.length];
+    const addedId = editorActions.handleAddBgColorClip(
+      nextColor,
+      playback.playbackStore.getTime(),
+      effectiveBgDurationSec
+    );
+    if (addedId) {
+      setSelectedBgClipId(addedId);
+      setStyleSubTab("background");
+    }
+  }, [
+    editorActions.handleAddBgColorClip,
+    playback.playbackStore,
+    effectiveBgDurationSec,
+    resolvedBgClips.length,
+  ]);
+
+  const handleSplitBgAtPlayhead = useCallback(() => {
+    const createdId = editorActions.handleSplitBgClipAtTime(
+      playback.playbackStore.getTime(),
+      effectiveBgDurationSec
+    );
+    if (createdId) {
+      setSelectedBgClipId(createdId);
+    }
+  }, [editorActions.handleSplitBgClipAtTime, playback.playbackStore, effectiveBgDurationSec]);
+
+  const handleDeleteBgClipMaster = useCallback(
+    (clipId: string) => {
+      editorActions.handleDeleteBgClip(clipId, effectiveBgDurationSec);
+      setSelectedBgClipId(null);
+    },
+    [editorActions.handleDeleteBgClip, effectiveBgDurationSec]
+  );
+
+  const handleReplaceBgClipImageMaster = useCallback(
+    (clipId: string, file: File) => {
+      void uploads.handleReplaceBgClipImage(clipId, file, effectiveBgDurationSec);
+    },
+    [uploads.handleReplaceBgClipImage, effectiveBgDurationSec]
+  );
+
+  const handleRemoveBgClipImageMaster = useCallback(
+    (clipId: string) => {
+      editorActions.handleRemoveBgClipImage(clipId, effectiveBgDurationSec);
+    },
+    [editorActions.handleRemoveBgClipImage, effectiveBgDurationSec]
+  );
+
+  const handleOpenLyricsSidebar = useCallback(() => {
+    setLeftTab("lyrics");
+    sidebarLayout.openLeft();
+  }, [sidebarLayout.openLeft]);
+
   const cueMasterTimeShiftSec = masterBounds.audioStartSec - activeTrimRange.startSec;
 
   useEffect(() => {
@@ -936,22 +1037,28 @@ export default function App() {
           duration={playback.duration}
           isPlaying={playback.isPlaying}
           isLoopEnabled={playback.isLoopEnabled}
-          isStoppedAtTrimEnd={playback.isStoppedAtTrimEnd}
           volume={playback.volume}
           isMuted={playback.isMuted}
-          isLengthLocked={isLengthLocked}
-          lockedLengthSec={lockedLengthSec}
           timelineSnapEnabled={timelineSnapEnabled}
+          selectedBgClipId={activeSelectedBgClipId}
           onTogglePlay={playback.handleTogglePlay}
           onToggleLoop={playback.handleToggleLoop}
           onRestart={playback.handleRestart}
           onSeek={playback.handleSeek}
           onScrubStart={playback.handleScrubStart}
           onScrubEnd={playback.handleScrubEnd}
-          onChangeTrimRange={editorActions.handleChangeTrimRange}
+          onChangeExport={editorActions.handleChangeExport}
           onChangeFade={editorActions.handleChangeFade}
-          onChangeLengthLock={handleChangeLengthLock}
+          onChangeCues={editorActions.handleChangeCues}
+          onChangeBgClips={handleChangeBgClipsMaster}
+          onSelectBgClip={setSelectedBgClipId}
+          onQuickAddBgImage={handleAddBgImageClipAtPlayhead}
+          onQuickAddBgColor={handleAddBgColorClipAtPlayhead}
+          onSplitBgAtPlayhead={handleSplitBgAtPlayhead}
+          onChangeTitleCard={cardActions.handleChangeTitleCard}
+          onChangeEndCard={cardActions.handleChangeEndCard}
           onToggleTimelineSnap={toggleTimelineSnap}
+          onOpenLyricsTab={handleOpenLyricsSidebar}
           onChangeVolume={playback.handleChangeVolume}
           onToggleMute={playback.handleToggleMute}
           onChangeOffset={editorActions.handleChangeOffset}
@@ -1037,8 +1144,11 @@ export default function App() {
                     activeSubTab={styleSubTab}
                     onChangeSubTab={setStyleSubTab}
                     bgAsset={bgAsset}
+                    bgAssets={bgAssets}
                     logoAsset={logoAsset}
                     background={background}
+                    bgClips={resolvedBgClips}
+                    selectedBgClipId={activeSelectedBgClipId}
                     particles={particles}
                     logo={logo}
                     style={style}
@@ -1067,6 +1177,14 @@ export default function App() {
                     onUploadCharBgImages={uploads.handleUploadCharBgImages}
                     onDropError={setToastError}
                     onChangeBackground={editorActions.handleChangeBackground}
+                    onSelectBgClip={setSelectedBgClipId}
+                    onAddBgImageClip={handleAddBgImageClipAtPlayhead}
+                    onAddBgColorClip={handleAddBgColorClipAtPlayhead}
+                    onSplitBgClip={handleSplitBgAtPlayhead}
+                    onDeleteBgClip={handleDeleteBgClipMaster}
+                    onUpdateBgClip={handleUpdateBgClipMaster}
+                    onReplaceBgClipImage={handleReplaceBgClipImageMaster}
+                    onRemoveBgClipImage={handleRemoveBgClipImageMaster}
                     onChangeParticles={editorActions.handleChangeParticles}
                     onSelectParticleEffect={editorActions.handleSelectParticleEffect}
                     onResetParticles={editorActions.handleResetParticles}

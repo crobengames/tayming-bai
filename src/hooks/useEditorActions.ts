@@ -1,9 +1,16 @@
 import { useCallback, type RefObject } from "react";
 import {
+  addBackgroundClip,
   applyParticleEffectDefaults,
   normalizeLayerOrder,
   normalizeParticlesConfig,
+  removeBackgroundClip,
+  resolveBackgroundClips,
+  splitBackgroundClipAtTime,
+  syncBackgroundFromClips,
+  updateBackgroundClip,
   type AspectRatio,
+  type BackgroundClip,
   type BackgroundConfig,
   type ExportConfig,
   type LogoConfig,
@@ -103,6 +110,130 @@ export function useEditorActions({
         { coalesceKey: getPatchCoalesceKey("bg", patch, BG_CONTINUOUS_KEYS) }
       ),
     [commitActiveView]
+  );
+
+  const handleChangeBgClips = useCallback(
+    (nextClips: BackgroundClip[], masterDurationSec?: number) =>
+      commitActiveView((prevView) => {
+        const synced = syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec);
+        const firstId = synced.imageAssetId;
+        const nextPrimaryAsset = firstId
+          ? prevView.bgAssets?.[firstId] ??
+            (prevView.bgAsset?.id === firstId ? prevView.bgAsset : null)
+          : null;
+        return {
+          ...prevView,
+          bgAsset: nextPrimaryAsset,
+          background: synced,
+        };
+      }),
+    [commitActiveView]
+  );
+
+  const handleUpdateBgClip = useCallback(
+    (clipId: string, patch: Partial<BackgroundClip>, masterDurationSec: number) =>
+      commitActiveView(
+        (prevView) => {
+          const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
+          const nextClips = updateBackgroundClip(currentClips, clipId, patch);
+          const synced = syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec);
+          const firstId = synced.imageAssetId;
+          const nextPrimaryAsset = firstId
+            ? prevView.bgAssets?.[firstId] ??
+              (prevView.bgAsset?.id === firstId ? prevView.bgAsset : null)
+            : null;
+          return {
+            ...prevView,
+            bgAsset: nextPrimaryAsset,
+            background: synced,
+          };
+        },
+        {
+          coalesceKey: getPatchCoalesceKey(
+            `bgclip:${clipId}`,
+            patch as Partial<BackgroundConfig>,
+            BG_CONTINUOUS_KEYS
+          ),
+        }
+      ),
+    [commitActiveView]
+  );
+
+  const handleAddBgColorClip = useCallback(
+    (color: string, insertAtSec: number, masterDurationSec: number): string => {
+      let addedId = "";
+      commitActiveView((prevView) => {
+        const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
+        const { clips: nextClips, addedClipId } = addBackgroundClip(
+          currentClips,
+          { mode: "color", color, imageAssetId: undefined },
+          masterDurationSec,
+          insertAtSec
+        );
+        addedId = addedClipId;
+        return {
+          ...prevView,
+          background: syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec),
+        };
+      });
+      return addedId;
+    },
+    [commitActiveView]
+  );
+
+  const handleSplitBgClipAtTime = useCallback(
+    (splitSec: number, masterDurationSec: number): string | null => {
+      let createdId: string | null = null;
+      commitActiveView((prevView) => {
+        const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
+        const host =
+          currentClips.find((c) => splitSec > c.startSec + 0.05 && splitSec < c.endSec - 0.05) ??
+          currentClips[currentClips.length - 1];
+        if (!host) return prevView;
+        const targetTime =
+          splitSec > host.startSec + 0.25 && splitSec < host.endSec - 0.25
+            ? splitSec
+            : (host.startSec + host.endSec) / 2;
+        const { clips: nextClips, newClipId } = splitBackgroundClipAtTime(
+          currentClips,
+          host.id,
+          targetTime
+        );
+        createdId = newClipId;
+        return {
+          ...prevView,
+          background: syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec),
+        };
+      });
+      return createdId;
+    },
+    [commitActiveView]
+  );
+
+  const handleDeleteBgClip = useCallback(
+    (clipId: string, masterDurationSec: number) =>
+      commitActiveView((prevView) => {
+        const currentClips = resolveBackgroundClips(prevView.background, masterDurationSec);
+        const nextClips = removeBackgroundClip(currentClips, clipId, masterDurationSec);
+        const synced = syncBackgroundFromClips(prevView.background, nextClips, masterDurationSec);
+        const firstId = synced.imageAssetId;
+        const nextPrimaryAsset = firstId
+          ? prevView.bgAssets?.[firstId] ??
+            (prevView.bgAsset?.id === firstId ? prevView.bgAsset : null)
+          : null;
+        return {
+          ...prevView,
+          bgAsset: nextPrimaryAsset,
+          background: synced,
+        };
+      }),
+    [commitActiveView]
+  );
+
+  const handleRemoveBgClipImage = useCallback(
+    (clipId: string, masterDurationSec: number) =>
+      handleUpdateBgClip(clipId, { mode: "color", imageAssetId: undefined }, masterDurationSec),
+    [handleUpdateBgClip]
   );
 
   const handleChangeParticles = useCallback(
@@ -340,6 +471,12 @@ export function useEditorActions({
     handleCopyViewFrom,
     handleResetActiveView,
     handleChangeBackground,
+    handleChangeBgClips,
+    handleUpdateBgClip,
+    handleAddBgColorClip,
+    handleSplitBgClipAtTime,
+    handleDeleteBgClip,
+    handleRemoveBgClipImage,
     handleChangeParticles,
     handleSelectParticleEffect,
     handleResetParticles,

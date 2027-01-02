@@ -10,7 +10,9 @@ import {
   normalizeTrimRangePatch,
   resamplePeaksForViewport,
   snapLockedWindowToTarget,
+  snapRangeToTargets,
   snapTimeToTarget,
+  snapTimeToTargets,
   snapWindowToTarget,
   stepZoomLevel,
   timeToViewportRatio,
@@ -244,6 +246,37 @@ describe("shared trim and fade drag helpers", () => {
       fadeInEnabled: true,
       fadeInSec: 3.5,
       trimFadeEdges: false,
+    });
+  });
+
+  it("snaps points and clip ranges magnetically against multiple timeline targets", () => {
+    const targets = [0, 5.0, 12.5, 30.0];
+    expect(snapTimeToTargets(12.2, targets, 0.5)).toEqual({
+      value: 12.5,
+      snapped: true,
+      snappedTarget: 12.5,
+    });
+    expect(snapTimeToTargets(8.0, targets, 0.5)).toEqual({
+      value: 8.0,
+      snapped: false,
+      snappedTarget: null,
+    });
+
+    // Clip of length 5s dragged near 7.7 -> end edge (12.7) snaps cleanly to target 12.5 -> start = 7.5
+    expect(
+      snapRangeToTargets({
+        desiredStartSec: 7.7,
+        durationSec: 5.0,
+        minStartSec: 0,
+        maxStartSec: 25,
+        targets,
+        thresholdSec: 0.4,
+      })
+    ).toEqual({
+      startSec: 7.5,
+      snapped: true,
+      snappedTarget: 12.5,
+      snappedEdge: "end",
     });
   });
 });
