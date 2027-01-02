@@ -186,6 +186,11 @@ export const TransportBar = memo(function TransportBar({
     setViewport(clampViewport(WAVEFORM_MIN_ZOOM, 0));
   }, []);
 
+  const displayMasterDurationSec = Math.max(
+    masterBounds.masterDurationSec,
+    bgClips.reduce((m, c) => Math.max(m, c.endSec), 0)
+  );
+
   return (
     <section
       aria-label="NLE Timeline Dock"
@@ -213,7 +218,7 @@ export const TransportBar = memo(function TransportBar({
       <TimelineToolbar
         hasAudio={Boolean(audioAsset)}
         playbackStore={playbackStore}
-        masterDurationSec={masterBounds.masterDurationSec}
+        masterDurationSec={displayMasterDurationSec}
         audioClipDurationSec={masterBounds.audioClipDurationSec}
         isPlaying={isPlaying}
         isLoopEnabled={isLoopEnabled}

@@ -216,9 +216,10 @@ export function findDisplayContextIndex(cues: LyricCue[], playbackSec: number): 
 
 export function formatTimestamp(seconds: number): string {
   const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-  const mins = Math.floor(safe / 60);
-  const secs = Math.floor(safe % 60);
-  const hundredths = Math.floor((safe - Math.floor(safe)) * 100);
+  const totalCentis = Math.round(safe * 100);
+  const mins = Math.floor(totalCentis / 6000);
+  const secs = Math.floor((totalCentis % 6000) / 100);
+  const hundredths = totalCentis % 100;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(hundredths).padStart(2, "0")}`;
 }
 

@@ -251,10 +251,11 @@ export function BackgroundControls({
         }}
       />
 
-      {/* Selected Background Clip Bar (multi-clip sequencing controls) */}
+      {/* Selected Background Clip Bar (multi-clip sequencing controls — 2 compact rows, zero truncation) */}
       {clips && (
         <div className="mb-2 space-y-1.5 rounded-md border border-white/[0.08] bg-[#1a1a1a] p-2">
-          <div className="flex items-center justify-between gap-1">
+          {/* Row 1: Clip navigation & exact timing range */}
+          <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1">
               {clips.length > 1 && onSelectBgClip && (
                 <>
@@ -278,63 +279,66 @@ export function BackgroundControls({
                   </button>
                 </>
               )}
-              <span className="truncate font-mono text-[10px] font-semibold text-neutral-200">
-                Clip {activeClipIdx + 1}/{clips.length}
+              <span className="shrink-0 font-mono text-[11px] font-semibold text-neutral-100">
+                Clip {activeClipIdx + 1} / {clips.length}
               </span>
-              {activeClip && (
-                <span className="truncate font-mono text-[9px] text-neutral-500">
-                  {formatTimestamp(activeClip.startSec)}–{formatTimestamp(activeClip.endSec)}
-                </span>
-              )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
-              {onAddBgImageClip && (
-                <button
-                  type="button"
-                  disabled={isUploadingBg}
-                  onClick={() => addClipFileInputRef.current?.click()}
-                  className="flex items-center gap-0.5 rounded border border-[#3771C8]/60 bg-[#3771C8]/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-[#3771C8]/35 disabled:opacity-40"
-                  title="Add another background image clip"
-                >
-                  <ImagePlus className="h-2.5 w-2.5" />
-                  <span>+Img</span>
-                </button>
-              )}
-              {onAddBgColorClip && (
-                <button
-                  type="button"
-                  onClick={onAddBgColorClip}
-                  className="flex items-center gap-0.5 rounded border border-[#363636] bg-[#242424] px-1.5 py-0.5 text-[10px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
-                  title="Add a solid color background clip"
-                >
-                  <Palette className="h-2.5 w-2.5" />
-                  <span>+Col</span>
-                </button>
-              )}
-              {onSplitBgClip && (
-                <button
-                  type="button"
-                  onClick={onSplitBgClip}
-                  className="rounded border border-[#363636] bg-[#242424] p-1 text-neutral-300 hover:border-[#FF6600] hover:text-white"
-                  title="Split clip at current playhead"
-                  aria-label="Split clip at current playhead"
-                >
-                  <Scissors className="h-2.5 w-2.5" />
-                </button>
-              )}
-              {clips.length > 1 && activeClip && onDeleteBgClip && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteBgClip(activeClip.id)}
-                  className="rounded border border-[#363636] bg-[#242424] p-1 text-neutral-400 hover:border-red-500/60 hover:text-red-300"
-                  title="Delete selected background clip"
-                  aria-label="Delete selected background clip"
-                >
-                  <Trash2 className="h-2.5 w-2.5" />
-                </button>
-              )}
-            </div>
+            {activeClip && (
+              <span className="shrink-0 font-mono text-[10px] text-neutral-400">
+                {formatTimestamp(activeClip.startSec)} – {formatTimestamp(activeClip.endSec)}
+              </span>
+            )}
+          </div>
+
+          {/* Row 2: Quick clip actions */}
+          <div className="flex items-center gap-1">
+            {onAddBgImageClip && (
+              <button
+                type="button"
+                disabled={isUploadingBg}
+                onClick={() => addClipFileInputRef.current?.click()}
+                className="flex flex-1 items-center justify-center gap-1 rounded border border-[#3771C8]/60 bg-[#3771C8]/20 px-1.5 py-1 text-[10px] font-medium text-sky-200 hover:bg-[#3771C8]/35 disabled:opacity-40"
+                title="Add another background image clip"
+              >
+                <ImagePlus className="h-3 w-3" />
+                <span>+ Image</span>
+              </button>
+            )}
+            {onAddBgColorClip && (
+              <button
+                type="button"
+                onClick={onAddBgColorClip}
+                className="flex flex-1 items-center justify-center gap-1 rounded border border-[#363636] bg-[#242424] px-1.5 py-1 text-[10px] text-neutral-200 hover:border-[#FF6600] hover:text-white"
+                title="Add a solid color background clip"
+              >
+                <Palette className="h-3 w-3" />
+                <span>+ Color</span>
+              </button>
+            )}
+            {onSplitBgClip && (
+              <button
+                type="button"
+                onClick={onSplitBgClip}
+                className="flex items-center gap-1 rounded border border-[#363636] bg-[#242424] px-2 py-1 text-[10px] text-neutral-300 hover:border-[#FF6600] hover:text-white"
+                title="Split clip at current playhead"
+                aria-label="Split clip at current playhead"
+              >
+                <Scissors className="h-3 w-3" />
+                <span>Split</span>
+              </button>
+            )}
+            {clips.length > 1 && activeClip && onDeleteBgClip && (
+              <button
+                type="button"
+                onClick={() => onDeleteBgClip(activeClip.id)}
+                className="rounded border border-[#363636] bg-[#242424] p-1 text-neutral-400 hover:border-red-500/60 hover:text-red-300"
+                title="Delete selected background clip"
+                aria-label="Delete selected background clip"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
           </div>
 
           {/* Outgoing Transition Control (Cut vs Crossfade) when another clip follows */}
