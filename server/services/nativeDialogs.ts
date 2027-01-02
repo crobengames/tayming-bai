@@ -9,7 +9,7 @@ export interface FolderPickResult {
   error?: string;
 }
 
-export interface SaveFilePickResult {
+interface SaveFilePickResult {
   cancelled: boolean;
   filePath?: string;
   supported: boolean;

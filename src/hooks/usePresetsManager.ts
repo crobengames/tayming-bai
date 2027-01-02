@@ -283,7 +283,6 @@ export function usePresetsManager(params: UsePresetsManagerParams) {
     isApplyingPresetId,
     isBrowsingPresetsDir,
     applyPresetsListResponse,
-    refreshPresetsList,
     loadDefaultPresetCached,
     handleOpenPresetsModal,
     handleChangePresetsDir,

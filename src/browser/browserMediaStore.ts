@@ -1,10 +1,10 @@
 import type { MediaAsset } from "../shared/types";
 import { getAudioContextCtor } from "../utils/formatters";
-import { idbDeleteMedia, idbGetMedia, idbPutMedia } from "./indexedDbStore";
+import { idbGetMedia, idbPutMedia } from "./indexedDbStore";
 
 type MediaKind = MediaAsset["kind"];
 
-export interface BrowserStoredMedia {
+interface BrowserStoredMedia {
   asset: MediaAsset;
   blob: Blob;
 }
@@ -182,13 +182,4 @@ export async function getBrowserMediaRecord(id: string | undefined): Promise<Bro
   const asset = await hydrateBrowserMediaAsset(id);
   if (!asset) return null;
   return mediaMemoryMap.get(id) ?? null;
-}
-
-export async function removeBrowserMediaAsset(id: string): Promise<void> {
-  const existing = mediaMemoryMap.get(id);
-  if (existing?.asset.url.startsWith("blob:")) {
-    URL.revokeObjectURL(existing.asset.url);
-  }
-  mediaMemoryMap.delete(id);
-  await idbDeleteMedia(id).catch(() => {});
 }

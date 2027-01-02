@@ -3,7 +3,6 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  BUNDLED_FONT_DEFINITIONS,
   BUNDLED_FONT_OPTIONS,
   getBundledFontDefinition,
   isBundledFontFamily,
@@ -14,7 +13,7 @@ import {
 import { getFontsDir } from "./binaries.js";
 import { listCachedGoogleFonts } from "./googleFonts.js";
 
-export interface ParsedFontFace {
+interface ParsedFontFace {
   family: string;
   assMetricScale: number;
   isRegular: boolean;
@@ -22,7 +21,7 @@ export interface ParsedFontFace {
   supportsBasicLatin: boolean;
 }
 
-export interface DiscoveredSystemFont {
+interface DiscoveredSystemFont {
   family: string;
   assMetricScale: number;
   isMonospace: boolean;
@@ -30,7 +29,7 @@ export interface DiscoveredSystemFont {
   isUserLocal: boolean;
 }
 
-export interface StageableFontFile {
+interface StageableFontFile {
   srcPath: string;
   destFileName: string;
 }
@@ -240,7 +239,7 @@ interface FontDirEntry {
   isUserLocal: boolean;
 }
 
-export function getPlatformFontDirs(
+function getPlatformFontDirs(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
   homeDir: string = os.homedir()
@@ -311,11 +310,6 @@ async function collectFontFilesInDir(
 
 let cachedSystemFonts: Map<string, DiscoveredSystemFont> | null = null;
 let inflightScan: Promise<Map<string, DiscoveredSystemFont>> | null = null;
-
-export function resetSystemFontsCache(): void {
-  cachedSystemFonts = null;
-  inflightScan = null;
-}
 
 /**
  * Scans the current OS's system and per-user font directories, parsing SFNT tables directly
@@ -593,8 +587,4 @@ export async function resolveStageableFontFiles(
   }
 
   return staged;
-}
-
-export function getBundledFontFileNames(): string[] {
-  return BUNDLED_FONT_DEFINITIONS.flatMap((d) => [...d.files]);
 }

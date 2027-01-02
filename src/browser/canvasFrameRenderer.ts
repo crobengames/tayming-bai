@@ -99,7 +99,7 @@ import {
 } from "./styledTextCanvas";
 import { drawAdvancedCard, drawAdvancedTextBlock } from "../utils/advancedTextCanvas";
 
-export interface PreparedFrameRenderer {
+interface PreparedFrameRenderer {
   width: number;
   height: number;
   renderFrame: (clipTimeSec: number) => void;

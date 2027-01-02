@@ -23,17 +23,17 @@ export const KARAOKE_COLOR_SWATCHES: ReadonlyArray<{
   { id: "neon-purple", label: "Neon Purple", hex: "#a855f7" },
 ] as const;
 
-export const VIDEOKE_GAP_THRESHOLD_SEC = 4.0;
-export const VIDEOKE_EARLY_PREVIEW_SEC = 2.8;
-export const VIDEOKE_POST_HOLD_SEC = 0.25;
+const VIDEOKE_GAP_THRESHOLD_SEC = 4.0;
+const VIDEOKE_EARLY_PREVIEW_SEC = 2.8;
+const VIDEOKE_POST_HOLD_SEC = 0.25;
 export const VIDEOKE_LINE_HEIGHT_MULT = 1.3;
 export const VIDEOKE_LANE_GAP_MULT = 0.65;
-export const COUNTDOWN_MIN_INTRO_SEC = 1.5;
-export const COUNTDOWN_GAP_THRESHOLD_SEC = 4.0;
-export const COUNTDOWN_BEAT_SEC = 0.8;
+const COUNTDOWN_MIN_INTRO_SEC = 1.5;
+const COUNTDOWN_GAP_THRESHOLD_SEC = 4.0;
+const COUNTDOWN_BEAT_SEC = 0.8;
 export const COUNTDOWN_TOTAL_DOTS = 3;
 
-export interface KaraokeToken {
+interface KaraokeToken {
   text: string;
   startSec: number;
   endSec: number;
@@ -242,7 +242,7 @@ export function subdivideWordToSyllables(word: LyricWordTiming): LyricWordTiming
  * re-attaching original cue punctuation on 1-to-1 word matches, or estimating cleanly
  * from `[cue.startSec, cue.endSec]`), then expands into per-word or per-syllable timed units.
  */
-export function resolveCueKaraokeUnits(
+function resolveCueKaraokeUnits(
   cue: LyricCue,
   unit: KaraokeTimingUnit
 ): LyricWordTiming[] {
@@ -437,7 +437,7 @@ export function buildKaraokeLinesForCue(params: {
  * Evaluates a single wrapped karaoke line at a playback timestamp for either
  * smooth left-to-right `wipe` or discrete `step` highlighting.
  */
-export function evaluateKaraokeLineAtTime(
+function evaluateKaraokeLineAtTime(
   line: KaraokeWrappedLine,
   playbackSec: number,
   mode: KaraokeEffectMode

@@ -47,7 +47,7 @@ const STORE_PROJECTS = "projects";
 const STORE_PRESETS = "presets";
 const STORE_META = "meta";
 
-export interface StoredMediaRecord {
+interface StoredMediaRecord {
   id: string;
   kind: MediaAsset["kind"];
   originalName: string;
@@ -206,10 +206,6 @@ export function idbPutMedia(record: StoredMediaRecord): Promise<void> {
 
 export function idbGetMedia(id: string): Promise<StoredMediaRecord | null> {
   return idbGet<StoredMediaRecord>(STORE_MEDIA, id);
-}
-
-export function idbDeleteMedia(id: string): Promise<void> {
-  return idbDelete(STORE_MEDIA, id);
 }
 
 function makeId(prefix: string): string {
@@ -465,7 +461,7 @@ interface EncodedBundleAsset {
   dataBase64: string;
 }
 
-export interface TaymingProjectBundleV1 {
+interface TaymingProjectBundleV1 {
   format: "tayming-bai-project-bundle";
   version: 1;
   exportedAt: string;
@@ -846,5 +842,3 @@ export async function browserDeletePreset(id: string): Promise<{ deleted: boolea
   }
   return { deleted: true };
 }
-
-export type { MediaAsset };

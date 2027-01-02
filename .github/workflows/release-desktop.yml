@@ -18,12 +18,13 @@ jobs:
           - os: windows-latest
             platform: win
             targets: "--win portable zip"
-          - os: macos-latest
-            platform: mac
-            targets: "--mac dmg zip --arm64"
-          - os: ubuntu-latest
-            platform: linux
-            targets: "--linux AppImage"
+          # Paused — Windows-only releases for now (electron-builder.yml retains mac/linux config)
+          # - os: macos-latest
+          #   platform: mac
+          #   targets: "--mac dmg zip --arm64"
+          # - os: ubuntu-latest
+          #   platform: linux
+          #   targets: "--linux AppImage"
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -53,32 +54,33 @@ jobs:
           $env:TAYMING_FFMPEG_PATH = (Join-Path (Get-Location) "vendor\ffmpeg\win-x64\ffmpeg.exe")
           node scripts/generate-icons.mjs
 
-      - name: Download & verify static GPL FFmpeg (macOS arm64)
-        if: matrix.platform == 'mac'
-        run: |
-          mkdir -p ffmpeg-extract
-          curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip" -o ffmpeg.zip
-          curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip" -o ffprobe.zip
-          unzip -o ffmpeg.zip -d ffmpeg-extract
-          unzip -o ffprobe.zip -d ffmpeg-extract
-          chmod +x ffmpeg-extract/ffmpeg ffmpeg-extract/ffprobe
-          TAYMING_SOURCE_FFMPEG="$(pwd)/ffmpeg-extract/ffmpeg" \
-          TAYMING_SOURCE_FFPROBE="$(pwd)/ffmpeg-extract/ffprobe" \
-          node scripts/prepare-ffmpeg.mjs --from-path
-          TAYMING_FFMPEG_PATH="$(pwd)/vendor/ffmpeg/mac-arm64/ffmpeg" \
-          node scripts/generate-icons.mjs
-
-      - name: Download & verify GPL FFmpeg (Linux)
-        if: matrix.platform == 'linux'
-        run: |
-          curl -L "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz" -o ffmpeg.tar.xz
-          mkdir -p ffmpeg-extract
-          tar -xf ffmpeg.tar.xz -C ffmpeg-extract --strip-components=1
-          TAYMING_SOURCE_FFMPEG="$(pwd)/ffmpeg-extract/bin/ffmpeg" \
-          TAYMING_SOURCE_FFPROBE="$(pwd)/ffmpeg-extract/bin/ffprobe" \
-          node scripts/prepare-ffmpeg.mjs --from-path
-          TAYMING_FFMPEG_PATH="$(pwd)/vendor/ffmpeg/linux-x64/ffmpeg" \
-          node scripts/generate-icons.mjs
+      # Paused — macOS & Linux FFmpeg staging steps (uncomment alongside matrix entries to re-enable)
+      # - name: Download & verify static GPL FFmpeg (macOS arm64)
+      #   if: matrix.platform == 'mac'
+      #   run: |
+      #     mkdir -p ffmpeg-extract
+      #     curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip" -o ffmpeg.zip
+      #     curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip" -o ffprobe.zip
+      #     unzip -o ffmpeg.zip -d ffmpeg-extract
+      #     unzip -o ffprobe.zip -d ffmpeg-extract
+      #     chmod +x ffmpeg-extract/ffmpeg ffmpeg-extract/ffprobe
+      #     TAYMING_SOURCE_FFMPEG="$(pwd)/ffmpeg-extract/ffmpeg" \
+      #     TAYMING_SOURCE_FFPROBE="$(pwd)/ffmpeg-extract/ffprobe" \
+      #     node scripts/prepare-ffmpeg.mjs --from-path
+      #     TAYMING_FFMPEG_PATH="$(pwd)/vendor/ffmpeg/mac-arm64/ffmpeg" \
+      #     node scripts/generate-icons.mjs
+      #
+      # - name: Download & verify GPL FFmpeg (Linux)
+      #   if: matrix.platform == 'linux'
+      #   run: |
+      #     curl -L "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz" -o ffmpeg.tar.xz
+      #     mkdir -p ffmpeg-extract
+      #     tar -xf ffmpeg.tar.xz -C ffmpeg-extract --strip-components=1
+      #     TAYMING_SOURCE_FFMPEG="$(pwd)/ffmpeg-extract/bin/ffmpeg" \
+      #     TAYMING_SOURCE_FFPROBE="$(pwd)/ffmpeg-extract/bin/ffprobe" \
+      #     node scripts/prepare-ffmpeg.mjs --from-path
+      #     TAYMING_FFMPEG_PATH="$(pwd)/vendor/ffmpeg/linux-x64/ffmpeg" \
+      #     node scripts/generate-icons.mjs
 
       - name: Build client, server, and Electron app
         run: |

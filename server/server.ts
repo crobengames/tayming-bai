@@ -4,7 +4,7 @@ import { createApp } from "./app.js";
 import { sweepOrphanedJobDirs } from "./services/ffmpegExporter.js";
 import { pruneOrphanedTempAssets } from "./services/mediaStore.js";
 
-export interface StartServerOptions {
+interface StartServerOptions {
   /** Exact port to bind. Takes precedence over `preferredPort`. Pass `0` for OS-assigned ephemeral port. */
   port?: number;
   /** Preferred port to try first; automatically falls back to OS-assigned port `0` if busy (`EADDRINUSE`). */
@@ -18,7 +18,7 @@ export interface StartServerOptions {
   quiet?: boolean;
 }
 
-export interface RunningServer {
+interface RunningServer {
   server: Server;
   host: string;
   port: number;

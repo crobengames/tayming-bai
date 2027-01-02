@@ -210,7 +210,7 @@ export interface DrawStyledMultilineTextParams {
   scale?: number;
 }
 
-export interface MeasuredLineLayout {
+interface MeasuredLineLayout {
   lineWidth: number;
   segments: Array<{
     text: string;
@@ -311,10 +311,6 @@ export async function ensureFontsLoaded(
   } catch {
     // Best-effort font preload
   }
-}
-
-export async function ensureMonochromeEmojiFontLoaded(fontSizePx = 48): Promise<void> {
-  await ensureFontsLoaded([MONOCHROME_EMOJI_FONT_FAMILY], fontSizePx);
 }
 
 export function drawStyledMultilineText(params: DrawStyledMultilineTextParams): void {
@@ -451,7 +447,7 @@ export function drawStyledMultilineText(params: DrawStyledMultilineTextParams): 
   ctx.restore();
 }
 
-export interface DrawKaraokeMultilineTextParams extends DrawStyledMultilineTextParams {
+interface DrawKaraokeMultilineTextParams extends DrawStyledMultilineTextParams {
   karaokeLines: KaraokeEvaluatedLine[];
   highlightColor: string;
   highlightGradientColors?: string[];

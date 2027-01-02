@@ -65,7 +65,7 @@ export interface HeatWarpScratch {
   dstImageData: ImageData;
 }
 
-export function ensureHeatWarpScratch(
+function ensureHeatWarpScratch(
   prev: HeatWarpScratch | null,
   width: number,
   height: number

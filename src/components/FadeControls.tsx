@@ -8,8 +8,6 @@ import { round1 } from "../shared/colorUtils";
 import type { FadeConfigPatch } from "../shared/waveform";
 import { useEditableDraft } from "../hooks/useEditableDraft";
 
-export type { FadeConfigPatch };
-
 interface FadeControlsProps {
   fadeInEnabled: boolean;
   fadeInSec: number;

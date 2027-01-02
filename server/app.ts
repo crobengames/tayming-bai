@@ -19,7 +19,7 @@ const DEFAULT_ALLOWED_ORIGINS = [
   "http://127.0.0.1:3001",
 ];
 
-export function resolveAllowedOrigins(): string[] | "*" {
+function resolveAllowedOrigins(): string[] | "*" {
   const envRaw = process.env.CORS_ORIGIN?.trim();
   if (!envRaw) {
     return DEFAULT_ALLOWED_ORIGINS;
@@ -33,7 +33,7 @@ export function resolveAllowedOrigins(): string[] | "*" {
     .filter(Boolean);
 }
 
-export interface CreateAppOptions {
+interface CreateAppOptions {
   clientDistDir?: string;
   extraAllowedOrigins?: string[];
   allowAnyLoopbackOrigin?: boolean;

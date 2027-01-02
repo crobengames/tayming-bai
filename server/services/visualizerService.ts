@@ -69,7 +69,7 @@ export function stereoPcmChunksToFloat32(
  * Decodes primary audio stream (`-map 0:a:0`) to stereo 16kHz signed 16-bit PCM via FFmpeg
  * and computes deterministic 30fps visualizer frames for both browser preview and MP4 export.
  */
-export function extractVisualizerTrackFromFile(
+function extractVisualizerTrackFromFile(
   filePath: string,
   fps: number = VIZ_ANALYSIS_FPS
 ): Promise<VisualizerTrackData> {

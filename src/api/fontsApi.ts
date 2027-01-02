@@ -159,7 +159,7 @@ function loadStaticGoogleStylesheet(family: string, slug: string): Promise<void>
  * Fast Canvas 2D baseline-width probe used in Static Web mode to detect which classic OS fonts
  * are actually installed on the user's device without triggering any permission prompts.
  */
-export function detectInstalledClassicFonts(): FontOption[] {
+function detectInstalledClassicFonts(): FontOption[] {
   if (typeof document === "undefined") {
     return CLASSIC_SYSTEM_FONT_OPTIONS.map((family) => ({ family, source: "system" as const }));
   }

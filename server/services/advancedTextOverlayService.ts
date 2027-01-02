@@ -69,7 +69,7 @@ import {
   type RenderedColorOverlayMovie,
 } from "./colorTextOverlayService.js";
 
-export interface ClipRectPx {
+interface ClipRectPx {
   minX: number;
   minY: number;
   maxX: number;

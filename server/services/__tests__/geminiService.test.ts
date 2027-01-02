@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildModelFallbackChain,
-  countCompletedCueObjects,
+  createIncrementalCueCounter,
   groupWordsIntoCues,
   parseCuesFromJsonText,
   resolveAttemptTimeoutMs,
@@ -65,8 +65,13 @@ describe("geminiService fallback & speed helpers", () => {
 
   it("counts completed cue objects accurately from partial streamed JSON even with compact word timings", () => {
     const partial = `{"cues":[{"startSec":1.2,"endSec":3.4,"text":"Line 1","words":[{"t":"Line","s":1.2,"e":2.1},{"t":"1","s":2.1,"e":3.4}]},{"startSec":3.5,"endSec":6.1,"text":"Line 2"},{"startSec":6.5,"endS`;
-    expect(countCompletedCueObjects(partial)).toBe(2);
-    expect(countCompletedCueObjects("{")).toBe(0);
+    const counter = createIncrementalCueCounter();
+    expect(counter("{")).toBe(0);
+    // Stream in chunks including splitting across "endSec" boundary
+    const mid = partial.indexOf('"endSec":6.1') + 4;
+    expect(counter(partial.slice(0, mid))).toBe(1);
+    expect(counter(partial)).toBe(2);
+    expect(createIncrementalCueCounter()("{")).toBe(0);
   });
 
   it("parses compact {t, s, e} word timings from Gemini JSON and preserves word_info in groupWordsIntoCues", () => {

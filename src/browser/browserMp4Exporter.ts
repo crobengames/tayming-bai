@@ -90,7 +90,7 @@ function resampleChannel(src: Float32Array, srcSr: number, dstSr: number): Float
  * audio fade-in / fade-out envelope used by PreviewCanvas and FFmpeg export,
  * and optionally prepends/appends sample-accurate silent dead air padding.
  */
-export function buildTrimmedFadedAudioBuffer(params: {
+function buildTrimmedFadedAudioBuffer(params: {
   source: AudioBuffer;
   trimRange: ExportTrimRange;
   fadeConfig: ResolvedExportFadeConfig;

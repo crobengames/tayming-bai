@@ -13,10 +13,6 @@ export function formatUpdatedAt(iso: string): string {
   }
 }
 
-export function stripFileExtension(filename: string): string {
-  return filename.replace(/\.[^.]+$/, "");
-}
-
 export function getAudioContextCtor(): typeof AudioContext {
   return (
     window.AudioContext ||

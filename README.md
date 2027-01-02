@@ -21,7 +21,7 @@ Download the latest release from **[GitHub Releases](https://github.com/crobenga
 - **Windows**:
   - `Tayming-Bai-*-Portable.exe` — single portable executable (double-click to run, no installer needed).
   - `Tayming-Bai-*-win-x64.zip` — unzip anywhere (even a USB drive) and double-click `Tayming Bai.exe`.
-- **macOS & Linux**: `.dmg` / `.zip` and `.AppImage` builds are generated automatically on release tags via GitHub Actions.
+- **macOS & Linux**: Desktop builds are currently paused while focusing on Windows; use the Web Studio on macOS/Linux in the meantime.
 - **Zero setup**: Multi-threaded **FFmpeg** (`libx264` + `libass` + `aac`) is bundled inside — no terminal, no Node.js install, no FFmpeg setup.
 - **Portable data folder**: Your saved projects, exported MP4s, presets, and settings are kept together in a `TaymingBai-Data/` folder right beside the app.
 - **Windows SmartScreen note**: Because this open-source app is unsigned, Windows Defender may show *"Windows protected your PC"* on the first launch. Click **More info → Run anyway** to launch.
@@ -98,7 +98,7 @@ To enable AI lyrics generation & alignment:
 ### Deploying GitHub Pages & Desktop Releases
 
 - **GitHub Pages**: In your GitHub repo settings (**Settings → Pages → Source**), choose **GitHub Actions**. Every push to `main` runs `.github/workflows/deploy-pages.yml` automatically.
-- **Portable Desktop Releases**: Push a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) or trigger `.github/workflows/release-desktop.yml` manually to build Windows, macOS, and Linux portable artifacts into a draft GitHub Release.
+- **Portable Desktop Releases**: Push a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) or trigger `.github/workflows/release-desktop.yml` manually to build Windows portable artifacts (`.exe` + `.zip`) into a GitHub Release (macOS/Linux builds are currently paused).
 
 ## Brand Colors
 

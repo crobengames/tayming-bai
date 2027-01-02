@@ -13,7 +13,7 @@ import { assertSafeChildPath, removePathSafeAsync, writeJsonAtomicAsync } from "
 import { badRequest, HttpError, notFound } from "./httpError.js";
 import { parseFontBufferMetadata } from "./systemFonts.js";
 
-export interface CachedGoogleFontRecord {
+interface CachedGoogleFontRecord {
   slug: string;
   option: FontOption;
   assMetricScale: number;

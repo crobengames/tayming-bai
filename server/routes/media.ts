@@ -4,7 +4,6 @@ import multer from "multer";
 import { sanitizeFileExtension } from "../services/fsAtomic.js";
 import { badRequest, notFound } from "../services/httpError.js";
 import {
-  deleteAsset,
   getAsset,
   getMediaDir,
   registerUploadedAsset,
@@ -108,11 +107,6 @@ export function createMediaRouter(): Router {
       throw notFound("Media asset not found.");
     }
     streamAssetWithRanges(asset, req, res);
-  });
-
-  router.delete("/:id", (req, res) => {
-    const deleted = deleteAsset(req.params.id);
-    res.json({ deleted });
   });
 
   return router;

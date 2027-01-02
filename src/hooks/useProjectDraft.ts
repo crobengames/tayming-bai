@@ -51,7 +51,7 @@ const DRAFT_KEY = "tayming-bai:draft:v1";
 const SETTINGS_KEY = "tayming-bai:settings:v1";
 const TIMELINE_SNAP_KEY = "tayming-bai:timeline-snap:v1";
 
-export interface ProjectDraft {
+interface ProjectDraft {
   cues: LyricCue[];
   pastedLyrics: string;
   languageCode: string;
@@ -346,15 +346,6 @@ export function useTimelineSnapPreference() {
     return true;
   });
 
-  const setTimelineSnapEnabled = useCallback((next: boolean) => {
-    setTimelineSnapEnabledState(next);
-    try {
-      localStorage.setItem(TIMELINE_SNAP_KEY, String(next));
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
-
   const toggleTimelineSnap = useCallback(() => {
     setTimelineSnapEnabledState((prev) => {
       const next = !prev;
@@ -367,5 +358,5 @@ export function useTimelineSnapPreference() {
     });
   }, []);
 
-  return { timelineSnapEnabled, setTimelineSnapEnabled, toggleTimelineSnap };
+  return { timelineSnapEnabled, toggleTimelineSnap };
 }

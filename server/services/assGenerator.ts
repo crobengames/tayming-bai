@@ -132,7 +132,7 @@ export function formatAssTextWithEmoji(
  * using cumulative centisecond rounding so multi-syllable lines never accumulate rounding drift.
  * Prepends an initial `{\k<preDelayCs>}` when the ASS dialogue begins earlier than the first token.
  */
-export function formatAssKaraokeText(params: {
+function formatAssKaraokeText(params: {
   karaokeLines: KaraokeWrappedLine[];
   mode: KaraokeEffectMode;
   dialogueStartSec: number;
@@ -240,9 +240,9 @@ export function getAssFontMetricScale(
   return ASS_FONT_METRIC_SCALE[key] ?? 1.2;
 }
 
-export type AssRenderPass = "full" | "gradient-base" | "gradient-mask";
+type AssRenderPass = "full" | "gradient-base" | "gradient-mask";
 
-export interface AssOptions {
+interface AssOptions {
   cues: LyricCue[];
   style: LyricsStyleConfig;
   width: number;
@@ -598,7 +598,7 @@ export function generateAssSubtitle(opts: AssOptions): string {
   return `${header.join("\n")}\n${events.join("\n")}\n`;
 }
 
-export interface TitleCardAssOptions {
+interface TitleCardAssOptions {
   config: TitleCardConfig;
   text: TitleCardText;
   cues: LyricCue[];
@@ -615,7 +615,7 @@ export interface TitleCardAssOptions {
   fontMetricScales?: Readonly<Record<string, number>>;
 }
 
-export interface EndCardAssOptions {
+interface EndCardAssOptions {
   config: EndCardConfig;
   text: TitleCardText;
   cues: LyricCue[];

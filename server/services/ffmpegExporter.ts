@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -113,7 +113,7 @@ import { getOrExtractVisualizerTrack } from "./visualizerService.js";
 
 const JOB_RETENTION_MS = 30 * 60_000; // 30 minutes after completion/error/cancel
 
-export interface ExportJobParams {
+interface ExportJobParams {
   audio: StoredAsset;
   backgroundImage?: StoredAsset;
   logoImage?: StoredAsset;
@@ -133,7 +133,7 @@ export interface ExportJobParams {
   colorEmojiSprites?: ColorEmojiOverlaySprites;
 }
 
-export interface ExportJob {
+interface ExportJob {
   id: string;
   status: "running" | "done" | "error" | "cancelled";
   progress: number; // 0..100
@@ -433,7 +433,7 @@ export function getVisualizerPixelSize(
   return { vw, vh };
 }
 
-export interface FilterGraphResult {
+interface FilterGraphResult {
   args: string[];
   filterComplex: string;
   outputLabel: string;
@@ -2343,16 +2343,6 @@ export function cancelExportJob(id: string): boolean {
     // Ignore kill errors
   }
   return true;
-}
-
-export function cleanupJobDir(jobDir: string): void {
-  try {
-    if (existsSync(jobDir)) {
-      rmSync(jobDir, { recursive: true, force: true });
-    }
-  } catch {
-    // Ignore cleanup errors
-  }
 }
 
 export async function cleanupJobDirAsync(jobDir: string): Promise<void> {

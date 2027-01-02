@@ -26,7 +26,7 @@ import {
   computeVisualizerPositionPresets,
 } from "./positionPresets.js";
 
-export const BUILTIN_PRESET_PREFIX = "builtin:";
+const BUILTIN_PRESET_PREFIX = "builtin:";
 const BUILTIN_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 
 export function isBuiltInPresetId(id: string | null | undefined): boolean {

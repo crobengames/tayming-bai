@@ -1,4 +1,4 @@
-export interface TaymingDesktopBridge {
+interface TaymingDesktopBridge {
   isDesktop: boolean;
   platform: string;
   appVersion?: string;
@@ -22,7 +22,7 @@ export function isDesktopApp(): boolean {
   return typeof window !== "undefined" && Boolean(window.taymingDesktop?.isDesktop);
 }
 
-export type BrowserSupportSeverity = "ok" | "degraded" | "unsupported";
+type BrowserSupportSeverity = "ok" | "degraded" | "unsupported";
 
 export interface BrowserCapabilities {
   isStaticMode: boolean;
@@ -119,10 +119,6 @@ export function evaluateBrowserCapabilities(input: {
 }
 
 let cachedCapabilitiesPromise: Promise<BrowserCapabilities> | null = null;
-
-export function resetBrowserCapabilitiesCache(): void {
-  cachedCapabilitiesPromise = null;
-}
 
 export function detectBrowserCapabilities(): Promise<BrowserCapabilities> {
   if (cachedCapabilitiesPromise) return cachedCapabilitiesPromise;

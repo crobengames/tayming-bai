@@ -34,7 +34,6 @@ import {
 } from "./aspectViews.js";
 
 export {
-  BUILTIN_PRESET_PREFIX,
   BUILTIN_PRESETS,
   getBuiltInPresetById,
   isBuiltInPresetId,
@@ -238,7 +237,7 @@ function mergePresetViewIntoSnapshot(
   };
 }
 
-export interface PresetTargetState {
+interface PresetTargetState {
   exportConfig: ExportConfig;
   views: AspectViewsSnapshotMap;
   endCardText?: TitleCardText;

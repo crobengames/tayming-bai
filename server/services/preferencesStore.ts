@@ -21,7 +21,7 @@ function resolveDefaultPresetsRoot(): string {
   return path.join(getDataRoot(), "presets");
 }
 
-export interface StoredPreferences {
+interface StoredPreferences {
   projectsDir?: string;
   recentDirs?: string[];
   exportDir?: string;

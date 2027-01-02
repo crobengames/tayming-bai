@@ -9,7 +9,7 @@ import {
 import { CancelledError, generateOrAlignLyrics } from "./geminiService.js";
 import type { StoredAsset } from "./mediaStore.js";
 
-export interface ActiveLyricJob {
+interface ActiveLyricJob {
   id: string;
   controller: AbortController;
   emitter: EventEmitter;
@@ -19,7 +19,7 @@ export interface ActiveLyricJob {
 const JOB_RETENTION_MS = 5 * 60_000;
 const lyricJobs = new Map<string, ActiveLyricJob>();
 
-export function resolveLanguageInfo(languageCode = "ceb", customLanguage = "") {
+function resolveLanguageInfo(languageCode = "ceb", customLanguage = "") {
   const langOption = LANGUAGE_OPTIONS.find((l) => l.code === languageCode);
   const languageLabel =
     languageCode === "custom"
@@ -28,7 +28,7 @@ export function resolveLanguageInfo(languageCode = "ceb", customLanguage = "") {
   return { languageLabel, languageBcp47: langOption?.bcp47 };
 }
 
-export function resolveSpeed(value: unknown): AlignmentSpeed {
+function resolveSpeed(value: unknown): AlignmentSpeed {
   if (value === "balanced" || value === "accurate") return value;
   return "fast";
 }

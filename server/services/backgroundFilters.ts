@@ -227,7 +227,7 @@ function buildEffectFilters(
   }
 }
 
-export interface BackgroundFilterGraphParams {
+interface BackgroundFilterGraphParams {
   hasBgImage: boolean;
   bgInputIdx: number;
   vignetteMaskInputIdx: number;
@@ -242,7 +242,7 @@ export interface BackgroundFilterGraphParams {
   singleFrame?: boolean;
 }
 
-export interface BackgroundFilterGraphResult {
+interface BackgroundFilterGraphResult {
   filters: string[];
   outputLabel: string;
 }

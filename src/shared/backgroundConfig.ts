@@ -58,7 +58,7 @@ const VALID_MIRROR_MODES = new Set<string>(BACKGROUND_MIRROR_OPTIONS.map((opt) =
 const VALID_OVERLAY_MODES = new Set<string>(["none", "dim", "vignette"]);
 const VALID_FITS = new Set<string>(["cover", "contain", "blur-fill"]);
 
-export const DEFAULT_BACKGROUND_EXTRAS = {
+const DEFAULT_BACKGROUND_EXTRAS = {
   imageVisible: true,
   overlayMode: "none" as BackgroundOverlayMode,
   overlayColor: "#000000",

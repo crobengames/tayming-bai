@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-const sourceLogo = path.resolve(process.cwd(), "assets", "logo", "logo.webp");
+const sourceLogo = path.resolve(process.cwd(), "public", "logo.webp");
 const outDir = path.resolve(process.cwd(), "build");
 const outPng = path.join(outDir, "icon.png");
 const outIco = path.join(outDir, "icon.ico");

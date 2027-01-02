@@ -1,5 +1,4 @@
 import { clampNumber, normalizeHexColor } from "./colorUtils.js";
-import { BUNDLED_FONT_DEFINITIONS } from "./fonts.js";
 import type { ParticlesConfig } from "./particleConfig.js";
 import {
   DEFAULT_CHAR_BACKGROUND_CONFIG,
@@ -21,42 +20,19 @@ import {
 } from "./textEffects.js";
 
 export {
-  CARD_TRANSITION_GROUPS,
-  CHAR_BG_BUILTIN_OPTIONS,
-  CHAR_BG_TINT_SWATCHES,
   DEFAULT_CHAR_BACKGROUND_CONFIG,
   DEFAULT_TEXT_IDLE_CONFIG,
   DEFAULT_TEXT_TRANSITION_OPTIONS,
-  LYRICS_TRANSITION_GROUPS,
-  TEXT_IDLE_EFFECT_OPTIONS,
-  buildDefaultCustomSegments,
   cloneCharBackgroundConfig,
-  generateRandomEffectSeed,
-  getCharBgPoolCount,
-  hasActiveCharBackground,
   isAdvancedTransition,
-  isKineticTransition,
-  isWipeTransition,
-  normalizeCardTransitionEffect,
   normalizeCharBackgroundConfig,
-  normalizeLyricsTransitionEffect,
   normalizeTextIdleConfig,
   normalizeTextTransitionOptions,
   type CardTransitionEffect,
   type CharBackgroundConfig,
-  type CharBgAssignmentMode,
-  type CharBgBuiltInPreset,
-  type CharBgFitMode,
-  type CharBgSegmentRule,
-  type CharBgSource,
-  type CharBgTargetMode,
   type LyricsTransitionEffect,
   type TextIdleConfig,
-  type TextIdleEffect,
-  type TextIdleScope,
-  type TextKineticTransition,
   type TextTransitionOptions,
-  type TextTransitionUnit,
 } from "./textEffects.js";
 
 export {
@@ -71,7 +47,6 @@ export {
   PARTICLE_OPACITY_MAX,
   PARTICLE_OPACITY_MIN,
   PARTICLE_PRESET_DEFAULTS,
-  PARTICLE_PRESET_PALETTES,
   PARTICLE_SEED_MAX,
   PARTICLE_SEED_MIN,
   PARTICLE_SIZE_MAX,
@@ -84,8 +59,6 @@ export {
   generateRandomParticleSeed,
   normalizeParticlesConfig,
   type ParticleColorMode,
-  type ParticleEffectCategory,
-  type ParticleEffectDefaults,
   type ParticleEffectType,
   type ParticleGradientDirection,
   type ParticlesConfig,
@@ -94,7 +67,7 @@ export {
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
 export type DisplayMode = "single" | "current-next" | "three-line" | "videoke-2line";
-export type TransitionEffect = LyricsTransitionEffect;
+type TransitionEffect = LyricsTransitionEffect;
 export type KaraokeEffectMode = "wipe" | "step";
 export type KaraokeTimingUnit = "syllable" | "word";
 export type BackgroundFit = "cover" | "contain" | "blur-fill";
@@ -807,18 +780,6 @@ export const LANGUAGE_OPTIONS: LanguageOption[] = [
 
 export const DEFAULT_LANGUAGE_CODE = "ceb";
 
-export const FONT_OPTIONS: string[] = [
-  ...BUNDLED_FONT_DEFINITIONS.map((f) => f.family),
-  "Segoe UI",
-  "Arial",
-  "Trebuchet MS",
-  "Verdana",
-  "Georgia",
-  "Calibri",
-  "Impact",
-  "Courier New",
-];
-
 export const DEFAULT_BACKGROUND_CONFIG: BackgroundConfig = {
   mode: "color",
   imageVisible: true,
@@ -1305,7 +1266,7 @@ export function createDefaultSubtextStyle(
   };
 }
 
-export function normalizeCardSubtextStyle(
+function normalizeCardSubtextStyle(
   raw?: Partial<CardSubtextStyleConfig> | null,
   fallbackId = "sub_0",
   baseCard?: Partial<CardVisualStyleConfig>

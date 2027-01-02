@@ -16,14 +16,14 @@ import {
   type VisualizerFrame,
 } from "./visualizerEngine.js";
 
-export const LED_COLS = 32;
-export const LED_SEGMENTS = 12;
-export const LED_MIRROR_HALF_SEGS = 7;
-export const HI_LED_COLS = 64;
-export const HI_LED_SEGMENTS = 20;
-export const HI_LED_MIRROR_HALF_SEGS = 10;
-export const RADIAL_SPOKES = 64;
-export const HI_RADIAL_SPOKES = 128;
+const LED_COLS = 32;
+const LED_SEGMENTS = 12;
+const LED_MIRROR_HALF_SEGS = 7;
+const HI_LED_COLS = 64;
+const HI_LED_SEGMENTS = 20;
+const HI_LED_MIRROR_HALF_SEGS = 10;
+const RADIAL_SPOKES = 64;
+const HI_RADIAL_SPOKES = 128;
 
 /**
  * Computes the centered circle bounds for Radial Ring so both Canvas preview and FFmpeg

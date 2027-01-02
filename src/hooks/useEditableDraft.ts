@@ -51,7 +51,6 @@ export function useEditableDraft<T>(params: {
 
   return {
     text: isEditing ? draft : formatted,
-    isEditing,
     hasError,
     setDraft: (next: string) => {
       setDraft(next);

@@ -91,7 +91,7 @@ export class CancelledError extends Error {
   }
 }
 
-export interface ProgressCallbackPayload {
+interface ProgressCallbackPayload {
   stage: LyricJobStage;
   progress: number;
   message: string;
@@ -103,7 +103,7 @@ export interface ProgressCallbackPayload {
   fallbackNotice?: string;
 }
 
-export interface GeminiLyricRequest {
+interface GeminiLyricRequest {
   asset: StoredAsset;
   languageLabel: string;
   languageBcp47?: string;
@@ -118,7 +118,7 @@ export interface GeminiLyricRequest {
   onProgress?: (update: ProgressCallbackPayload) => void;
 }
 
-export interface GeminiLyricResult {
+interface GeminiLyricResult {
   cues: LyricCue[];
   modelUsed: string;
   rawLineCount?: number;
@@ -168,16 +168,11 @@ export function resolveAttemptTimeoutMs(
 
 const COMPLETED_CUE_RE = /"endSec"\s*:\s*-?\d/g;
 
-export function countCompletedCueObjects(partialJson: string): number {
-  const matches = partialJson.match(COMPLETED_CUE_RE);
-  return matches ? matches.length : 0;
-}
-
 /**
  * Incremental O(N) cue counter that scans only newly appended text (with a small overlap window
  * so tokens split across chunk boundaries are never missed).
  */
-function createIncrementalCueCounter() {
+export function createIncrementalCueCounter() {
   const OVERLAP = 20;
   let scannedUpTo = 0;
   let totalCount = 0;
