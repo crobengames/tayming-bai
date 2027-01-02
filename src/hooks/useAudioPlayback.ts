@@ -162,6 +162,7 @@ export function useAudioPlayback({
   // Sync duration when audioAsset changes (including via undo/redo)
   useEffect(() => {
     if (!audioAsset) {
+      pauseAudioSilently(audioRef.current);
       setDuration(0);
       playbackStore.setTime(0);
       setIsPlaying(false);
@@ -169,7 +170,7 @@ export function useAudioPlayback({
     } else if (audioAsset.durationSec) {
       setDuration(audioAsset.durationSec);
     }
-  }, [audioAsset?.id, audioAsset?.durationSec, playbackStore, setIsPlaying]);
+  }, [audioAsset?.id, audioAsset?.durationSec, pauseAudioSilently, playbackStore, setIsPlaying]);
 
   // Immediately update live audio element volume/mute/fade gain
   useEffect(() => {

@@ -7,6 +7,7 @@ import {
   Loader2,
   Music,
   Sparkles,
+  Trash2,
   Upload,
   Wand2,
   XCircle,
@@ -30,12 +31,14 @@ interface MediaPanelProps {
   pastedLyrics: string;
   isUploadingAudio: boolean;
   isProcessingLyrics: boolean;
+  isExportRunning?: boolean;
   lyricsJob: LyricJobProgress | null;
   lyricsStatusMessage: string;
   hasApiKey: boolean;
   hasCues: boolean;
   cueCount?: number;
   onUploadAudio: (file: File) => void;
+  onRemoveAudio?: () => void;
   onChangeLanguage: (code: string) => void;
   onChangeCustomLanguage: (value: string) => void;
   onChangePastedLyrics: (value: string) => void;
@@ -56,12 +59,14 @@ export const MediaPanel = memo(function MediaPanel({
   pastedLyrics,
   isUploadingAudio,
   isProcessingLyrics,
+  isExportRunning = false,
   lyricsJob,
   lyricsStatusMessage,
   hasApiKey,
   hasCues,
   cueCount,
   onUploadAudio,
+  onRemoveAudio,
   onChangeLanguage,
   onChangeCustomLanguage,
   onChangePastedLyrics,
@@ -91,7 +96,7 @@ export const MediaPanel = memo(function MediaPanel({
 
   const audioDrop = useFileDropZone({
     kind: "audio",
-    disabled: isUploadingAudio,
+    disabled: isUploadingAudio || isExportRunning,
     onFile: onUploadAudio,
     onError: onDropError,
   });
@@ -174,13 +179,28 @@ export const MediaPanel = memo(function MediaPanel({
                   {(audioAsset.sizeBytes / (1024 * 1024)).toFixed(1)} MB
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => audioInputRef.current?.click()}
-                className="shrink-0 rounded border border-[#363636] bg-[#2c2c2c] px-2 py-1 text-[11px] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white"
-              >
-                Change
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={isUploadingAudio || isProcessingLyrics || isExportRunning}
+                  onClick={() => audioInputRef.current?.click()}
+                  className="rounded border border-[#363636] bg-[#2c2c2c] px-2 py-1 text-[11px] font-medium text-neutral-200 hover:border-[#3771C8] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Change
+                </button>
+                {onRemoveAudio && (
+                  <button
+                    type="button"
+                    disabled={isUploadingAudio || isProcessingLyrics || isExportRunning}
+                    onClick={onRemoveAudio}
+                    className="rounded border border-[#363636] bg-[#2c2c2c] p-1 text-neutral-400 transition hover:border-red-500/70 hover:bg-red-500/15 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                    title="Remove audio track (keeps lyrics, BG clips & styles; Ctrl+Z to undo)"
+                    aria-label="Remove audio track"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <button

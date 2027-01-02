@@ -986,4 +986,72 @@ describe("subtext color accuracy, stroke/shadow, sequencing & dead air", () => {
     });
     expect(layoutLegacy.blocks[1].color).toBe("#00aa00");
   });
+
+  it("renders 2 or more subtexts immediately at t=0 when Title Card animateIn is false (default)", () => {
+    const sub0 = createDefaultSubtextStyle("sub_0", DEFAULT_TITLE_CARD_CONFIG);
+    const sub1 = createDefaultSubtextStyle("sub_1", DEFAULT_TITLE_CARD_CONFIG);
+    const cfg = normalizeTitleCardConfig({
+      enabled: true,
+      animateIn: false,
+      transitionEffect: "fade",
+      transitionMs: 500,
+      subtextEntryOrder: "together",
+      subtextStyles: [sub0, sub1],
+    });
+    const text = normalizeTitleCardText({
+      title: "Song Title",
+      subtext: "Line 1",
+      subtexts: [
+        { id: "sub_0", text: "Line 1" },
+        { id: "sub_1", text: "Line 2" },
+      ],
+    });
+    const timing = resolveTitleCardTiming({
+      config: cfg,
+      text,
+      shiftedCues: [],
+      clipStartSec: 0,
+      clipDurationSec: 30,
+      lyricsEnabled: false,
+    });
+    const layout = computeTitleCardLayout({ text, config: cfg, width: 1280, height: 720 });
+
+    expect(hasAdvancedCardFeatures(cfg, text)).toBe(true);
+    expect(timing.enterSec).toBe(0);
+    expect(layout.blocks).toHaveLength(3);
+
+    const blockTimings = resolveCardBlockTimings({
+      blocks: layout.blocks,
+      timing,
+      subtextEntryOrder: cfg.subtextEntryOrder,
+      subtextSequenceGapMs: cfg.subtextSequenceGapMs,
+    });
+    // Title and all subtexts must start visible (enterSec = 0) when animateIn is false
+    expect(blockTimings[0].enterSec).toBe(0);
+    expect(blockTimings[1].enterSec).toBe(0);
+    expect(blockTimings[2].enterSec).toBe(0);
+    // All blocks still exit cleanly at the end of the card
+    expect(blockTimings[0].exitSec).toBeCloseTo(0.5, 2);
+    expect(blockTimings[1].exitSec).toBeCloseTo(0.5, 2);
+    expect(blockTimings[2].exitSec).toBeCloseTo(0.5, 2);
+  });
+
+  it("anchors End Card at the end of the 30s visual timeline before audio is loaded", () => {
+    const cfg = normalizeEndCardConfig({ enabled: true, behavior: "auto" });
+    const text = normalizeTitleCardText({
+      title: "Thanks for watching!",
+      subtext: "Like & Subscribe",
+    });
+    const timing = resolveEndCardTiming({
+      config: cfg,
+      text,
+      shiftedCues: [],
+      clipStartSec: 0,
+      clipDurationSec: 30,
+      lyricsEnabled: true,
+    });
+    expect(timing.shouldRender).toBe(true);
+    expect(timing.startSec).toBe(26);
+    expect(timing.endSec).toBe(30);
+  });
 });

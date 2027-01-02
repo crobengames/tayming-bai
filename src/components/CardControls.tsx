@@ -22,10 +22,14 @@ import {
   Wand2,
 } from "lucide-react";
 import {
+  DEFAULT_CHAR_BACKGROUND_CONFIG,
   DEFAULT_END_CARD_CONFIG,
+  DEFAULT_TEXT_IDLE_CONFIG,
+  DEFAULT_TEXT_TRANSITION_OPTIONS,
   DEFAULT_TITLE_CARD_CONFIG,
   MAX_CARD_SUBTEXTS,
   cloneCardSubtextStyle,
+  cloneCharBackgroundConfig,
   createDefaultSubtextStyle,
   createSubtextId,
   isAdvancedTransition,
@@ -50,7 +54,6 @@ import {
   type TitleCardConfig,
   type TitleCardText,
 } from "../shared/types";
-import { buildLinearGradientCss } from "../shared/colorUtils";
 import { formatTimestamp } from "../shared/subtitles";
 import { computeTitleCardPositionPresets } from "../shared/positionPresets";
 import type {
@@ -752,17 +755,137 @@ export const CardControls = memo(function CardControls(props: CardControlsProps)
   const subEffColor = activeSubStyle
     ? resolveEffectiveSubtextColor(config, activeSubStyle)
     : null;
-  const subTitlePreviewStyle: React.CSSProperties | undefined =
-    subEffColor && subEffColor.colorSource === "match-title"
-      ? subEffColor.colorMode === "gradient"
-        ? {
-            background: buildLinearGradientCss(
-              subEffColor.gradientColors,
-              subEffColor.gradientDirection
-            ),
-          }
-        : { backgroundColor: subEffColor.color }
-      : undefined;
+
+  const isSubCustomFont = Boolean(activeSubStyle?.fontFamily);
+  const effSubFontFamily = activeSubStyle?.fontFamily || config.fontFamily;
+
+  const isSubCustomTransition = activeSubStyle?.transitionMode === "custom";
+  const effSubTransitionEffect =
+    activeSubStyle && isSubCustomTransition
+      ? activeSubStyle.transitionEffect
+      : config.transitionEffect;
+  const effSubTransitionMs =
+    activeSubStyle && isSubCustomTransition ? activeSubStyle.transitionMs : config.transitionMs;
+  const effSubTransitionOptions =
+    activeSubStyle && isSubCustomTransition
+      ? activeSubStyle.transitionOptions
+      : {
+          ...(config.transitionOptions ?? DEFAULT_TEXT_TRANSITION_OPTIONS),
+          enterDelayMs: activeSubStyle?.transitionOptions.enterDelayMs ?? 0,
+        };
+
+  const isSubCustomIdle = activeSubStyle?.idleMode === "custom";
+  const effSubIdleEffect =
+    activeSubStyle && isSubCustomIdle
+      ? activeSubStyle.idleEffect
+      : (config.idleEffect ?? DEFAULT_TEXT_IDLE_CONFIG);
+
+  const isSubCustomStrokeShadow = activeSubStyle?.strokeShadowMode === "custom";
+  const effSubOutlineColor =
+    activeSubStyle && isSubCustomStrokeShadow
+      ? (activeSubStyle.outlineColor ?? config.outlineColor)
+      : config.outlineColor;
+  const effSubOutlineWidth =
+    activeSubStyle && isSubCustomStrokeShadow
+      ? (activeSubStyle.outlineWidth ?? config.outlineWidth)
+      : config.outlineWidth;
+  const effSubShadowColor =
+    activeSubStyle && isSubCustomStrokeShadow
+      ? (activeSubStyle.shadowColor ?? config.shadowColor ?? "#000000")
+      : (config.shadowColor ?? "#000000");
+  const effSubShadowDepth =
+    activeSubStyle && isSubCustomStrokeShadow
+      ? (activeSubStyle.shadowDepth ?? config.shadowDepth)
+      : config.shadowDepth;
+
+  const isSubCustomCharBg = activeSubStyle?.charBgMode === "custom";
+  const effSubCharBg =
+    activeSubStyle && isSubCustomCharBg
+      ? activeSubStyle.charBackground
+      : (config.charBackground ?? DEFAULT_CHAR_BACKGROUND_CONFIG);
+
+  const patchSubtextColorCustom = (
+    patch: Partial<
+      Pick<CardSubtextStyleConfig, "colorMode" | "color" | "gradientColors" | "gradientDirection">
+    >
+  ) => {
+    if (!subEffColor || activeSubIdx < 0) return;
+    handleUpdateSubtextStyle(activeSubIdx, {
+      colorSource: "custom",
+      colorMode: subEffColor.colorMode,
+      color: subEffColor.color,
+      gradientColors: [...subEffColor.gradientColors],
+      gradientDirection: subEffColor.gradientDirection,
+      ...patch,
+    });
+  };
+
+  const patchSubtextTransitionCustom = (
+    patch: Partial<
+      Pick<CardSubtextStyleConfig, "transitionEffect" | "transitionMs" | "transitionOptions">
+    >
+  ) => {
+    if (activeSubIdx < 0) return;
+    handleUpdateSubtextStyle(activeSubIdx, {
+      transitionMode: "custom",
+      transitionEffect: effSubTransitionEffect,
+      transitionMs: effSubTransitionMs,
+      transitionOptions: { ...effSubTransitionOptions },
+      ...patch,
+    });
+  };
+
+  const patchSubtextStrokeShadowCustom = (
+    patch: Partial<
+      Pick<CardSubtextStyleConfig, "outlineColor" | "outlineWidth" | "shadowColor" | "shadowDepth">
+    >
+  ) => {
+    if (activeSubIdx < 0) return;
+    handleUpdateSubtextStyle(activeSubIdx, {
+      strokeShadowMode: "custom",
+      outlineColor: effSubOutlineColor,
+      outlineWidth: effSubOutlineWidth,
+      shadowColor: effSubShadowColor,
+      shadowDepth: effSubShadowDepth,
+      ...patch,
+    });
+  };
+
+  const renderInheritHeader = (
+    label: string,
+    isCustom: boolean,
+    onResetToMatch: () => void,
+    accent: "blue" | "orange" = "blue"
+  ) => (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[11px] font-medium text-neutral-400">{label}</span>
+      {isCustom ? (
+        <div className="flex items-center gap-1.5">
+          <span
+            className={`rounded px-1.5 py-px text-[9px] font-semibold ${
+              accent === "orange"
+                ? "bg-[#FF6600]/20 text-amber-200"
+                : "bg-[#3771C8]/25 text-blue-200"
+            }`}
+          >
+            Custom
+          </span>
+          <button
+            type="button"
+            onClick={onResetToMatch}
+            className="rounded border border-[#434343] bg-[#161616] px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 transition hover:border-[#3771C8] hover:text-white"
+            title={`Reset ${label.toLowerCase()} to match ${isTitle ? "Main Title" : "Main Heading"} live`}
+          >
+            Match {isTitle ? "Title" : "Heading"}
+          </button>
+        </div>
+      ) : (
+        <span className="rounded border border-white/[0.08] bg-[#161616] px-1.5 py-px text-[9px] font-medium text-neutral-400">
+          Matching {isTitle ? "Title" : "Heading"}
+        </span>
+      )}
+    </div>
+  );
 
   return (
     <div className="text-xs">
@@ -1431,33 +1554,18 @@ export const CardControls = memo(function CardControls(props: CardControlsProps)
               subEffColor.colorSource === "match-title" ? "Match Title" : "Custom"
             }`}
           >
-            {/* Font Override */}
+            {/* Font Override (always visible; picking any font auto-switches to Custom) */}
             <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-neutral-400">Font</span>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-neutral-300 select-none">
-                  <input
-                    type="checkbox"
-                    checked={!activeSubStyle.fontFamily}
-                    onChange={(e) =>
-                      handleUpdateSubtextStyle(activeSubIdx, {
-                        fontFamily: e.target.checked ? undefined : config.fontFamily,
-                      })
-                    }
-                    className="h-3 w-3 accent-[#3771C8]"
-                  />
-                  <span>Match Card Font</span>
-                </label>
-              </div>
-              {activeSubStyle.fontFamily && (
-                <FontPicker
-                  value={activeSubStyle.fontFamily}
-                  onChange={(fontFamily) =>
-                    handleUpdateSubtextStyle(activeSubIdx, { fontFamily })
-                  }
-                  ariaLabel={`Subtext ${activeSubIdx + 1} Font Family`}
-                />
+              {renderInheritHeader("Font", isSubCustomFont, () =>
+                handleUpdateSubtextStyle(activeSubIdx, { fontFamily: undefined })
               )}
+              <FontPicker
+                value={effSubFontFamily}
+                onChange={(fontFamily) =>
+                  handleUpdateSubtextStyle(activeSubIdx, { fontFamily })
+                }
+                ariaLabel={`Subtext ${activeSubIdx + 1} Font Family`}
+              />
             </div>
 
             {/* Size + Same as Title + Bold */}
@@ -1505,84 +1613,29 @@ export const CardControls = memo(function CardControls(props: CardControlsProps)
               />
             </div>
 
-            {/* Live Match Title / Custom Color Control */}
+            {/* Live Match Title / Auto-Custom Color Control */}
             <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-neutral-400">Color</span>
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      { id: "match-title", label: "Match Title" },
-                      { id: "custom", label: "Custom" },
-                    ] as const
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() =>
-                        handleUpdateSubtextStyle(activeSubIdx, {
-                          colorSource: m.id,
-                          ...(m.id === "custom"
-                            ? {
-                                color: subEffColor.color,
-                                colorMode: subEffColor.colorMode,
-                                gradientColors: [...subEffColor.gradientColors],
-                                gradientDirection: subEffColor.gradientDirection,
-                              }
-                            : {}),
-                        })
-                      }
-                      className={`rounded border px-2 py-0.5 text-[10px] font-medium transition ${
-                        subEffColor.colorSource === m.id
-                          ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                          : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {subEffColor.colorSource === "match-title" ? (
-                <div className="flex items-center gap-2 rounded border border-white/[0.07] bg-[#161616] px-2 py-1.5 text-[10px] text-neutral-400">
-                  <span
-                    className="h-4 w-7 shrink-0 rounded border border-white/20"
-                    style={subTitlePreviewStyle}
-                  />
-                  <span>
-                    Tracking {isTitle ? "Title" : "Heading"}{" "}
-                    {subEffColor.colorMode === "gradient" ? "gradient" : subEffColor.color}
-                  </span>
-                </div>
-              ) : (
-                <ColorFillControl
-                  label="Custom Fill"
-                  colorMode={activeSubStyle.colorMode}
-                  solidColor={activeSubStyle.color}
-                  gradientColors={activeSubStyle.gradientColors}
-                  gradientDirection={activeSubStyle.gradientDirection}
-                  defaultGradientColors={config.titleGradientColors}
-                  onChangeMode={(colorMode) =>
-                    handleUpdateSubtextStyle(activeSubIdx, { colorSource: "custom", colorMode })
-                  }
-                  onChangeSolidColor={(color) =>
-                    handleUpdateSubtextStyle(activeSubIdx, { colorSource: "custom", color })
-                  }
-                  onChangeGradientColors={(gradientColors) =>
-                    handleUpdateSubtextStyle(activeSubIdx, {
-                      colorSource: "custom",
-                      gradientColors,
-                    })
-                  }
-                  onChangeGradientDirection={(gradientDirection) =>
-                    handleUpdateSubtextStyle(activeSubIdx, {
-                      colorSource: "custom",
-                      gradientDirection,
-                    })
-                  }
-                />
+              {renderInheritHeader(
+                "Color",
+                subEffColor.colorSource === "custom",
+                () => handleUpdateSubtextStyle(activeSubIdx, { colorSource: "match-title" })
               )}
+              <ColorFillControl
+                label={subEffColor.colorSource === "custom" ? "Custom Fill" : "Fill"}
+                colorMode={subEffColor.colorMode}
+                solidColor={subEffColor.color}
+                gradientColors={subEffColor.gradientColors}
+                gradientDirection={subEffColor.gradientDirection}
+                defaultGradientColors={config.titleGradientColors}
+                onChangeMode={(colorMode) => patchSubtextColorCustom({ colorMode })}
+                onChangeSolidColor={(color) => patchSubtextColorCustom({ color })}
+                onChangeGradientColors={(gradientColors) =>
+                  patchSubtextColorCustom({ gradientColors })
+                }
+                onChangeGradientDirection={(gradientDirection) =>
+                  patchSubtextColorCustom({ gradientDirection })
+                }
+              />
             </div>
 
             <SliderInput
@@ -1798,224 +1851,128 @@ export const CardControls = memo(function CardControls(props: CardControlsProps)
               />
             )}
 
-            <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Transition
-              </span>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    { id: "match-title", label: "Match Title" },
-                    { id: "custom", label: "Custom" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() =>
-                      handleUpdateSubtextStyle(activeSubIdx, { transitionMode: m.id })
-                    }
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
-                      activeSubStyle.transitionMode === m.id
-                        ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
-                        : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {activeSubStyle.transitionMode === "custom" && (
+            <div className="space-y-2 border-t border-white/[0.06] pt-2">
+              {renderInheritHeader(
+                "Transition",
+                isSubCustomTransition,
+                () => handleUpdateSubtextStyle(activeSubIdx, { transitionMode: "match-title" }),
+                "orange"
+              )}
               <TransitionDropdownControls
                 mode="card"
-                transitionEffect={activeSubStyle.transitionEffect}
-                transitionMs={activeSubStyle.transitionMs}
-                transitionOptions={activeSubStyle.transitionOptions}
+                transitionEffect={effSubTransitionEffect}
+                transitionMs={effSubTransitionMs}
+                transitionOptions={effSubTransitionOptions}
                 showEnterDelay={activeSubStyle.entryTimingMode !== "custom-delay"}
                 onChangeTransitionEffect={(transitionEffect) =>
-                  handleUpdateSubtextStyle(activeSubIdx, { transitionEffect })
+                  patchSubtextTransitionCustom({ transitionEffect })
                 }
                 onChangeTransitionMs={(transitionMs) =>
-                  handleUpdateSubtextStyle(activeSubIdx, { transitionMs })
+                  patchSubtextTransitionCustom({ transitionMs })
                 }
                 onChangeTransitionOptions={(transitionOptions) =>
-                  handleUpdateSubtextStyle(activeSubIdx, { transitionOptions })
+                  patchSubtextTransitionCustom({ transitionOptions })
                 }
               />
-            )}
-
-            <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Still / Idle Effect
-              </span>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    { id: "match-title", label: "Match Title" },
-                    { id: "custom", label: "Custom" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleUpdateSubtextStyle(activeSubIdx, { idleMode: m.id })}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
-                      activeSubStyle.idleMode === m.id
-                        ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                        : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
             </div>
 
-            {activeSubStyle.idleMode === "custom" && (
+            <div className="space-y-2 border-t border-white/[0.06] pt-2">
+              {renderInheritHeader("Still / Idle Effect", isSubCustomIdle, () =>
+                handleUpdateSubtextStyle(activeSubIdx, { idleMode: "match-title" })
+              )}
               <IdleEffectControls
                 label="Subtext Idle Effect"
-                idleEffect={activeSubStyle.idleEffect}
+                idleEffect={effSubIdleEffect}
                 onChange={(idleEffect) =>
-                  handleUpdateSubtextStyle(activeSubIdx, { idleEffect })
+                  handleUpdateSubtextStyle(activeSubIdx, { idleMode: "custom", idleEffect })
                 }
               />
-            )}
+            </div>
           </InspectorSection>
 
           <InspectorSection
             title="Stroke & Shadow"
-            badge={
-              activeSubStyle.strokeShadowMode === "custom" ? "Custom" : "Match Title"
-            }
+            badge={isSubCustomStrokeShadow ? "Custom" : "Match Title"}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Source
-              </span>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    { id: "match-title", label: "Match Title" },
-                    { id: "custom", label: "Custom" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() =>
-                      handleUpdateSubtextStyle(activeSubIdx, { strokeShadowMode: m.id })
-                    }
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
-                      (activeSubStyle.strokeShadowMode ?? "match-title") === m.id
-                        ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                        : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {activeSubStyle.strokeShadowMode === "custom" && (
-              <div className="space-y-2 rounded border border-[#383838] bg-[#181818] p-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <span className="block text-[10px] text-neutral-400">Stroke Color</span>
-                    <ColorHexInput
-                      value={activeSubStyle.outlineColor ?? config.outlineColor}
-                      fallback="#000000"
-                      onChange={(outlineColor) =>
-                        handleUpdateSubtextStyle(activeSubIdx, { outlineColor })
-                      }
-                      swatchClassName="h-6 w-7 shrink-0 rounded"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <span className="block text-[10px] text-neutral-400">Shadow Color</span>
-                    <ColorHexInput
-                      value={activeSubStyle.shadowColor ?? config.shadowColor ?? "#000000"}
-                      fallback="#000000"
-                      onChange={(shadowColor) =>
-                        handleUpdateSubtextStyle(activeSubIdx, { shadowColor })
-                      }
-                      swatchClassName="h-6 w-7 shrink-0 rounded"
-                    />
-                  </div>
-                </div>
-                <SliderInput
-                  label="Stroke Width"
-                  value={activeSubStyle.outlineWidth ?? config.outlineWidth}
-                  min={0}
-                  max={8}
-                  step={0.5}
-                  decimals={2}
-                  nudgeStep={0.5}
-                  onChange={(outlineWidth) =>
-                    handleUpdateSubtextStyle(activeSubIdx, { outlineWidth })
-                  }
-                />
-                <SliderInput
-                  label="Drop Shadow"
-                  value={activeSubStyle.shadowDepth ?? config.shadowDepth}
-                  min={0}
-                  max={8}
-                  step={0.5}
-                  decimals={2}
-                  nudgeStep={0.5}
-                  onChange={(shadowDepth) =>
-                    handleUpdateSubtextStyle(activeSubIdx, { shadowDepth })
-                  }
-                />
-              </div>
+            {renderInheritHeader("Stroke & Shadow", isSubCustomStrokeShadow, () =>
+              handleUpdateSubtextStyle(activeSubIdx, { strokeShadowMode: "match-title" })
             )}
+
+            <div className="space-y-2 rounded border border-[#383838] bg-[#181818] p-2">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <span className="block text-[10px] text-neutral-400">Stroke Color</span>
+                  <ColorHexInput
+                    value={effSubOutlineColor}
+                    fallback="#000000"
+                    onChange={(outlineColor) =>
+                      patchSubtextStrokeShadowCustom({ outlineColor })
+                    }
+                    swatchClassName="h-6 w-7 shrink-0 rounded"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="block text-[10px] text-neutral-400">Shadow Color</span>
+                  <ColorHexInput
+                    value={effSubShadowColor}
+                    fallback="#000000"
+                    onChange={(shadowColor) =>
+                      patchSubtextStrokeShadowCustom({ shadowColor })
+                    }
+                    swatchClassName="h-6 w-7 shrink-0 rounded"
+                  />
+                </div>
+              </div>
+              <SliderInput
+                label="Stroke Width"
+                value={effSubOutlineWidth}
+                min={0}
+                max={8}
+                step={0.5}
+                decimals={2}
+                nudgeStep={0.5}
+                onChange={(outlineWidth) =>
+                  patchSubtextStrokeShadowCustom({ outlineWidth })
+                }
+              />
+              <SliderInput
+                label="Drop Shadow"
+                value={effSubShadowDepth}
+                min={0}
+                max={8}
+                step={0.5}
+                decimals={2}
+                nudgeStep={0.5}
+                onChange={(shadowDepth) =>
+                  patchSubtextStrokeShadowCustom({ shadowDepth })
+                }
+              />
+            </div>
           </InspectorSection>
 
           <InspectorSection
             title="Cutout Background"
-            badge={activeSubStyle.charBgMode === "custom" ? "Custom" : "Match Title"}
+            badge={isSubCustomCharBg ? "Custom" : "Match Title"}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Source
-              </span>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    { id: "match-title", label: "Match Title" },
-                    { id: "custom", label: "Custom" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleUpdateSubtextStyle(activeSubIdx, { charBgMode: m.id })}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
-                      activeSubStyle.charBgMode === m.id
-                        ? "border-[#FF6600] bg-[#FF6600]/20 text-white"
-                        : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-white"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {activeSubStyle.charBgMode === "custom" && (
-              <CharBgControls
-                title={`Subtext #${activeSubIdx + 1} Cutout Background`}
-                config={activeSubStyle.charBackground}
-                sampleText={activeSubItem.text}
-                charBgAssets={charBgAssets}
-                onUploadCharBgImages={onUploadCharBgImages}
-                onChange={(charBackground) =>
-                  handleUpdateSubtextStyle(activeSubIdx, { charBackground })
-                }
-              />
+            {renderInheritHeader(
+              "Cutout Background",
+              isSubCustomCharBg,
+              () => handleUpdateSubtextStyle(activeSubIdx, { charBgMode: "match-title" }),
+              "orange"
             )}
+            <CharBgControls
+              title={`Subtext #${activeSubIdx + 1} Cutout Background`}
+              config={effSubCharBg}
+              sampleText={activeSubItem.text}
+              charBgAssets={charBgAssets}
+              onUploadCharBgImages={onUploadCharBgImages}
+              onChange={(charBackground) =>
+                handleUpdateSubtextStyle(activeSubIdx, {
+                  charBgMode: "custom",
+                  charBackground: cloneCharBackgroundConfig(charBackground),
+                })
+              }
+            />
           </InspectorSection>
 
           {renderTimingSection()}

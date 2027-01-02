@@ -1193,6 +1193,12 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     audioTrimStartSec={exportTrimRange.startSec}
                     audioEndSec={audioEndSec}
                     forcePinPreview={forcePinTitleCard}
+                    suppressedBySiblingPin={Boolean(
+                      !isPlaying &&
+                        forcePinEndCard &&
+                        endCard.enabled &&
+                        titleCard.behavior !== "always"
+                    )}
                     dragTitle="Drag to reposition Title Card (double-click to inspect)"
                     onPointerDown={handleTitleCardPointerDown}
                     onDoubleClick={handleTitleCardDoubleClick}
@@ -1224,6 +1230,9 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     audioTrimStartSec={exportTrimRange.startSec}
                     audioEndSec={audioEndSec}
                     forcePinPreview={forcePinEndCard}
+                    suppressedBySiblingPin={Boolean(
+                      !isPlaying && forcePinTitleCard && titleCard.enabled
+                    )}
                     dragTitle="Drag to reposition End Card (double-click to inspect)"
                     onPointerDown={handleEndCardPointerDown}
                     onDoubleClick={handleEndCardDoubleClick}

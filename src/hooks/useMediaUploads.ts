@@ -75,6 +75,26 @@ export function useMediaUploads({
     [commitEditor, onError, resetPlayback, setIsLengthLocked, setLyricsStatusMessage]
   );
 
+  const handleRemoveAudio = useCallback(() => {
+    setIsLengthLocked(false);
+    resetPlayback(0);
+    // Keep uploaded file on disk for the session so Undo can restore it cleanly
+    commitEditor((prev) => {
+      if (!prev.audioAsset) return prev;
+      return {
+        ...prev,
+        audioAsset: null,
+        exportConfig: patchExportConfig(prev.exportConfig, {
+          trimStartSec: undefined,
+          trimEndSec: undefined,
+          audioStartSec: undefined,
+          masterDurationSec: undefined,
+        }),
+      };
+    });
+    setLyricsStatusMessage("");
+  }, [commitEditor, resetPlayback, setIsLengthLocked, setLyricsStatusMessage]);
+
   const handleUploadBg = useCallback(
     async (file: File) => {
       setIsUploadingBg(true);
@@ -303,6 +323,7 @@ export function useMediaUploads({
     isUploadingBg,
     isUploadingLogo,
     handleUploadAudio,
+    handleRemoveAudio,
     handleUploadBg,
     handleRemoveBg,
     handleAddBgImageClip,

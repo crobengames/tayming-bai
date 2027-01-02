@@ -44,6 +44,8 @@ interface TitleCardOverlayProps {
   audioTrimStartSec?: number;
   audioEndSec?: number;
   forcePinPreview?: boolean;
+  /** Temporarily hides this card while the sibling card is paused-pinned for editing. */
+  suppressedBySiblingPin?: boolean;
   dragTitle?: string;
   onPointerDown: (e: React.PointerEvent) => void;
   onDoubleClick?: (e: React.MouseEvent) => void;
@@ -214,6 +216,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   audioTrimStartSec = 0,
   audioEndSec,
   forcePinPreview = false,
+  suppressedBySiblingPin = false,
   dragTitle = "Drag to reposition Title Card",
   onPointerDown,
   onDoubleClick,
@@ -240,7 +243,9 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     forcePinPreview && !isPlaying && config.enabled && !isInTimingWindow
   );
   const shouldDisplayCard = Boolean(
-    config.enabled && ((timing.shouldRender && isInTimingWindow) || isPinnedOutsideWindow)
+    !suppressedBySiblingPin &&
+      config.enabled &&
+      ((timing.shouldRender && isInTimingWindow) || isPinnedOutsideWindow)
   );
 
   const useAdvancedCanvas = useMemo(

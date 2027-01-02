@@ -809,6 +809,18 @@ export default function App() {
     }
   }, [playback.isPlaying, playback.playbackStore, masterBounds.masterDurationSec]);
 
+  const maxBgEndSec = useMemo(
+    () => resolvedBgClips.reduce((m, c) => Math.max(m, c.endSec), 0),
+    [resolvedBgClips]
+  );
+
+  // Use masterBounds when audio is present; fall back to the 30s (or extended BG) visual timeline before audio loads
+  // so End Card always anchors cleanly to the end of the timeline instead of 0:00.
+  const effectiveTimelineDurationSec =
+    masterBounds.masterDurationSec > 0
+      ? masterBounds.masterDurationSec
+      : Math.max(30, maxBgEndSec);
+
   const titleCardTiming = useMemo(
     () =>
       resolveTitleCardTiming({
@@ -816,7 +828,7 @@ export default function App() {
         text: titleCardText,
         shiftedCues: masterShiftedCues,
         clipStartSec: 0,
-        clipDurationSec: masterBounds.masterDurationSec,
+        clipDurationSec: effectiveTimelineDurationSec,
         lyricsEnabled: style.enabled !== false,
         lyricsStyleY: style.y,
       }),
@@ -824,7 +836,7 @@ export default function App() {
       titleCard,
       titleCardText,
       masterShiftedCues,
-      masterBounds.masterDurationSec,
+      effectiveTimelineDurationSec,
       style.enabled,
       style.y,
     ]
@@ -837,10 +849,10 @@ export default function App() {
         text: endCardText,
         shiftedCues: masterShiftedCues,
         clipStartSec: 0,
-        clipDurationSec: masterBounds.masterDurationSec,
+        clipDurationSec: effectiveTimelineDurationSec,
         lyricsEnabled: style.enabled !== false,
       }),
-    [endCard, endCardText, masterShiftedCues, masterBounds.masterDurationSec, style.enabled]
+    [endCard, endCardText, masterShiftedCues, effectiveTimelineDurationSec, style.enabled]
   );
 
   // Re-enable paused auto-pin preview whenever the user enters the Title or End Card tab
@@ -1034,12 +1046,14 @@ export default function App() {
                     pastedLyrics={pastedLyrics}
                     isUploadingAudio={uploads.isUploadingAudio}
                     isProcessingLyrics={lyricsJobs.isProcessingLyrics}
+                    isExportRunning={isExportRunning}
                     lyricsJob={lyricsJobs.lyricsJob}
                     lyricsStatusMessage={lyricsJobs.lyricsStatusMessage}
                     hasApiKey={hasApiKey}
                     hasCues={cues.length > 0}
                     cueCount={cues.length}
                     onUploadAudio={uploads.handleUploadAudio}
+                    onRemoveAudio={uploads.handleRemoveAudio}
                     onChangeLanguage={editorActions.handleChangeLanguage}
                     onChangeCustomLanguage={editorActions.handleChangeCustomLanguage}
                     onChangePastedLyrics={editorActions.handleChangePastedLyrics}

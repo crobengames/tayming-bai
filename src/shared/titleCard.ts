@@ -365,8 +365,7 @@ export function resolveCardBlockTimings(params: {
     const wantsEnter =
       timing.enterSec > 0 ||
       effectiveMode === "after-previous" ||
-      enterDelaySec > 0 ||
-      blk.transitionEffect !== "none";
+      enterDelaySec > 0;
     const enterSec =
       wantsEnter && blk.transitionEffect !== "none"
         ? Math.min(transSec, timing.durationSec * 0.85)
