@@ -40,6 +40,9 @@ interface TitleCardOverlayProps {
   isResizing?: boolean;
   activeFreeSubtextId?: string | null;
   zIndex: number;
+  audioStartSec?: number;
+  audioTrimStartSec?: number;
+  audioEndSec?: number;
   dragTitle?: string;
   onPointerDown: (e: React.PointerEvent) => void;
   onDoubleClick?: (e: React.MouseEvent) => void;
@@ -199,6 +202,9 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   isResizing = false,
   activeFreeSubtextId = null,
   zIndex,
+  audioStartSec = 0,
+  audioTrimStartSec = 0,
+  audioEndSec,
   dragTitle = "Drag to reposition Title Card",
   onPointerDown,
   onDoubleClick,
@@ -280,10 +286,16 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       ctx.clearRect(0, 0, stageSize.width, stageSize.height);
 
       const inSilentDeadAir =
-        evalTimeSec < 0 || (visualizerTrack ? evalTimeSec > visualizerTrack.durationSec : false);
+        evalTimeSec < audioStartSec - 0.001 ||
+        (audioEndSec !== undefined
+          ? evalTimeSec > audioEndSec + 0.001
+          : visualizerTrack
+            ? evalTimeSec > visualizerTrack.durationSec
+            : false);
+      const sourceAudioSec = audioTrimStartSec + (evalTimeSec - audioStartSec);
       const audioEnergy =
         !inSilentDeadAir && needsAudioEnergy && visualizerTrack
-          ? sampleParticleAudioEnergy(visualizerTrack, evalTimeSec, 1)
+          ? sampleParticleAudioEnergy(visualizerTrack, sourceAudioSec, 1)
           : 0;
 
       drawAdvancedCard({

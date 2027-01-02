@@ -35,6 +35,7 @@ interface CueEditorProps {
   cues: LyricCue[];
   shiftedCues?: LyricCue[];
   offsetMs: number;
+  masterTimeShiftSec?: number;
   playbackStore: PlaybackTimeStore;
   duration: number;
   outputName: string;
@@ -121,6 +122,7 @@ interface CueCardRowProps {
   isActive: boolean;
   isExpanded: boolean;
   offsetMs: number;
+  masterTimeShiftSec: number;
   defaultFontFamily: string;
   karaokeUnit: KaraokeTimingUnit;
   playbackStore: PlaybackTimeStore;
@@ -142,6 +144,7 @@ const CueCardRow = memo(function CueCardRow({
   isActive,
   isExpanded,
   offsetMs,
+  masterTimeShiftSec,
   defaultFontFamily,
   karaokeUnit,
   playbackStore,
@@ -180,7 +183,9 @@ const CueCardRow = memo(function CueCardRow({
       <div className="mb-1.5 flex items-center justify-between gap-1">
         <button
           type="button"
-          onClick={() => onSeek(Math.max(0, cue.startSec + offsetMs / 1000))}
+          onClick={() =>
+            onSeek(Math.max(0, round3(cue.startSec + offsetMs / 1000 + masterTimeShiftSec)))
+          }
           className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold ${
             isActive
               ? "bg-[#FF6600] text-black"
@@ -306,6 +311,7 @@ const CueCardRow = memo(function CueCardRow({
         <CueWordTimingDrawer
           cue={cue}
           offsetMs={offsetMs}
+          masterTimeShiftSec={masterTimeShiftSec}
           karaokeUnit={karaokeUnit}
           playbackStore={playbackStore}
           onUpdateWords={handleWordsChange}
@@ -321,6 +327,7 @@ export const CueEditor = memo(function CueEditor({
   cues,
   shiftedCues: providedShiftedCues,
   offsetMs,
+  masterTimeShiftSec = 0,
   playbackStore,
   duration,
   outputName,
@@ -356,8 +363,8 @@ export const CueEditor = memo(function CueEditor({
   cuesRef.current = cues;
 
   const getRawAtPlayhead = useCallback(
-    () => Math.max(0, round3(playbackStore.getTime() - offsetMs / 1000)),
-    [playbackStore, offsetMs]
+    () => Math.max(0, round3(playbackStore.getTime() - masterTimeShiftSec - offsetMs / 1000)),
+    [playbackStore, masterTimeShiftSec, offsetMs]
   );
 
   const updateCue = useCallback(
@@ -589,6 +596,7 @@ export const CueEditor = memo(function CueEditor({
               isActive={activeCueId === cue.id}
               isExpanded={expandedCueId === cue.id}
               offsetMs={offsetMs}
+              masterTimeShiftSec={masterTimeShiftSec}
               defaultFontFamily={defaultFontFamily}
               karaokeUnit={karaokeUnit}
               playbackStore={playbackStore}

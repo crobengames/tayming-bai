@@ -15,6 +15,7 @@ import type { PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 interface CueWordTimingDrawerProps {
   cue: LyricCue;
   offsetMs: number;
+  masterTimeShiftSec?: number;
   karaokeUnit: KaraokeTimingUnit;
   playbackStore: PlaybackTimeStore;
   onUpdateWords: (words: LyricWordTiming[] | undefined) => void;
@@ -82,6 +83,7 @@ function TokenTimeInput({
 export const CueWordTimingDrawer = memo(function CueWordTimingDrawer({
   cue,
   offsetMs,
+  masterTimeShiftSec = 0,
   karaokeUnit,
   playbackStore,
   onUpdateWords,
@@ -101,8 +103,8 @@ export const CueWordTimingDrawer = memo(function CueWordTimingDrawer({
   const [tapBuffer, setTapBuffer] = useState<LyricWordTiming[]>([]);
 
   const getRawAtPlayhead = useCallback(
-    () => Math.max(0, round3(playbackStore.getTime() - offsetMs / 1000)),
-    [playbackStore, offsetMs]
+    () => Math.max(0, round3(playbackStore.getTime() - masterTimeShiftSec - offsetMs / 1000)),
+    [playbackStore, masterTimeShiftSec, offsetMs]
   );
 
   const commitTokens = useCallback(
@@ -141,7 +143,10 @@ export const CueWordTimingDrawer = memo(function CueWordTimingDrawer({
     setTapBuffer(tokens.map((t) => ({ ...t })));
     setTapIndex(0);
     setTapActive(true);
-    const prerollSec = Math.max(0, round3(cue.startSec + offsetMs / 1000 - 1.0));
+    const prerollSec = Math.max(
+      0,
+      round3(cue.startSec + offsetMs / 1000 + masterTimeShiftSec - 1.0)
+    );
     if (onPlayFrom) {
       onPlayFrom(prerollSec);
     } else {
@@ -298,7 +303,9 @@ export const CueWordTimingDrawer = memo(function CueWordTimingDrawer({
             >
               <button
                 type="button"
-                onClick={() => onSeek(Math.max(0, tok.startSec + offsetMs / 1000))}
+                onClick={() =>
+                  onSeek(Math.max(0, round3(tok.startSec + offsetMs / 1000 + masterTimeShiftSec)))
+                }
                 className="min-w-0 flex-1 truncate text-left font-medium hover:text-[#FF6600]"
                 title="Jump playhead to this token"
               >

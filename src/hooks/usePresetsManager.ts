@@ -26,6 +26,7 @@ import { DEFAULT_DRAFT } from "./useProjectDraft";
 
 interface UsePresetsManagerParams {
   getEditor: () => EditorSnapshot;
+  getTargetDurationSec?: () => number | undefined;
   commitEditor: (updater: (prev: EditorSnapshot) => EditorSnapshot) => void;
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
@@ -181,9 +182,10 @@ export function usePresetsManager(params: UsePresetsManagerParams) {
       paramsRef.current.onError("");
       try {
         const loaded = await fetchPresetById(id);
+        const targetDur = paramsRef.current.getTargetDurationSec?.();
         paramsRef.current.commitEditor((prev) => ({
           ...prev,
-          ...applyPresetToState(prev, loaded, options),
+          ...applyPresetToState(prev, loaded, options, targetDur),
         }));
         paramsRef.current.onNotice(`Applied "${loaded.preset.name}"`);
       } catch (err) {

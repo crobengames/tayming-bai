@@ -285,6 +285,8 @@ async function runBrowserMp4Export(
       clipStartSec: 0,
       clipAudioDurationSec: audioClipDurationSec,
       lyricsEnabled: payload.style.enabled !== false,
+      audioStartSec: payload.exportConfig.audioStartSec,
+      masterDurationSec: payload.exportConfig.masterDurationSec,
     });
     const clippedCues =
       deadAir.introDeadAirSec > 0

@@ -105,6 +105,15 @@ export const DEFAULT_DRAFT: ProjectDraft = {
 
 function normalizeDraftView(raw?: Partial<AspectViewBase> | null): AspectViewBase {
   const normalizedBg = normalizeBackgroundConfig(raw?.background);
+  const normalizedClips = normalizedBg.clips?.map((c) => ({
+    ...c,
+    mode:
+      c.mode === "image" && c.imageAssetId
+        ? ("image" as const)
+        : c.mode === "image"
+          ? ("color" as const)
+          : c.mode,
+  }));
   const background: BackgroundConfig = {
     ...normalizedBg,
     mode:
@@ -113,6 +122,7 @@ function normalizeDraftView(raw?: Partial<AspectViewBase> | null): AspectViewBas
         : normalizedBg.mode === "image"
           ? "color"
           : normalizedBg.mode,
+    ...(normalizedClips ? { clips: normalizedClips } : {}),
   };
   const normalizedLogo = normalizeLogoConfig(raw?.logo);
   const logo: LogoConfig = {

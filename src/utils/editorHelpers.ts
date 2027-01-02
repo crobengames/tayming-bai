@@ -49,9 +49,9 @@ export function buildViewsFromDraft(
   draftViews: AspectViewsMap<AspectViewBase>
 ): AspectViewsSnapshotMap {
   return {
-    "16:9": { ...draftViews["16:9"], bgAsset: null, logoAsset: null, charBgAssets: {} },
-    "9:16": { ...draftViews["9:16"], bgAsset: null, logoAsset: null, charBgAssets: {} },
-    "1:1": { ...draftViews["1:1"], bgAsset: null, logoAsset: null, charBgAssets: {} },
+    "16:9": { ...draftViews["16:9"], bgAsset: null, bgAssets: {}, logoAsset: null, charBgAssets: {} },
+    "9:16": { ...draftViews["9:16"], bgAsset: null, bgAssets: {}, logoAsset: null, charBgAssets: {} },
+    "1:1": { ...draftViews["1:1"], bgAsset: null, bgAssets: {}, logoAsset: null, charBgAssets: {} },
   };
 }
 
@@ -77,11 +77,17 @@ export function buildViewsFromLoadedProject(
     const rawEndCard = savedView ? savedView.endCard : project.endCard;
     const rawLayerOrder = savedView ? savedView.layerOrder : project.layerOrder;
 
+    const mergedBgAssets = { ...(assets.bgAssets ?? {}) };
+    if (assets.bgAsset) {
+      mergedBgAssets[assets.bgAsset.id] = assets.bgAsset;
+    }
+
     result[ratio] = {
       customized: savedView
         ? Boolean(savedView.customized)
         : ratio === project.exportConfig.aspectRatio,
       bgAsset: assets.bgAsset,
+      bgAssets: mergedBgAssets,
       logoAsset: assets.logoAsset,
       charBgAssets: assets.charBgAssets ? { ...assets.charBgAssets } : {},
       background: {
@@ -248,6 +254,8 @@ export const TITLE_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardConfig> = ne
   "subtextStyles",
   "subtextSequenceGapMs",
   "introDeadAirSec",
+  "customStartSec",
+  "customEndSec",
 ]);
 
 export const TITLE_CARD_TEXT_CONTINUOUS_KEYS: ReadonlySet<keyof TitleCardText> = new Set([
@@ -285,6 +293,8 @@ export const END_CARD_CONTINUOUS_KEYS: ReadonlySet<keyof EndCardConfig> = new Se
   "subtextStyles",
   "subtextSequenceGapMs",
   "outroDeadAirSec",
+  "customStartSec",
+  "customEndSec",
 ]);
 
 export const EXPORT_CONTINUOUS_KEYS: ReadonlySet<keyof ExportConfig> = new Set([
@@ -295,6 +305,8 @@ export const EXPORT_CONTINUOUS_KEYS: ReadonlySet<keyof ExportConfig> = new Set([
   "year",
   "trimStartSec",
   "trimEndSec",
+  "audioStartSec",
+  "masterDurationSec",
   "fadeInSec",
   "fadeOutSec",
 ]);

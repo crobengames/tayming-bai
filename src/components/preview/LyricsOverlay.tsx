@@ -63,6 +63,9 @@ interface LyricsOverlayProps {
   charBgImages?: Readonly<Record<string, HTMLImageElement>>;
   isDragging: boolean;
   zIndex?: number;
+  audioStartSec?: number;
+  audioTrimStartSec?: number;
+  audioEndSec?: number;
   titleCardWindow?: { startSec: number; endSec: number } | null;
   endCardWindow?: { startSec: number; endSec: number; holdAtEnd?: boolean } | null;
   onPointerDown: (e: React.PointerEvent) => void;
@@ -175,6 +178,9 @@ interface AdvancedLyricsCanvasOverlayProps {
   visualizerTrack: VisualizerTrackData | null;
   charBgImages?: Readonly<Record<string, HTMLImageElement>>;
   zIndex?: number;
+  audioStartSec?: number;
+  audioTrimStartSec?: number;
+  audioEndSec?: number;
   ringClass: string;
   titleCardWindow: { startSec: number; endSec: number } | null;
   endCardWindow: { startSec: number; endSec: number; holdAtEnd?: boolean } | null;
@@ -211,6 +217,9 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
   visualizerTrack,
   charBgImages,
   zIndex,
+  audioStartSec = 0,
+  audioTrimStartSec = 0,
+  audioEndSec,
   ringClass,
   titleCardWindow,
   endCardWindow,
@@ -318,9 +327,13 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
       const scaledOutline = Math.max(0, style.outlineWidth * scaleFactor);
       const scaledShadow = Math.max(0, style.shadowDepth * scaleFactor);
       const letterSpacing = (style.letterSpacingPx ?? 0) * scaleFactor;
+      const inAudioWindow =
+        evalTimeSec >= audioStartSec - 0.001 &&
+        (audioEndSec === undefined || evalTimeSec <= audioEndSec + 0.001);
+      const sourceAudioSec = audioTrimStartSec + (evalTimeSec - audioStartSec);
       const audioEnergy =
-        needsBeatEnergy && visualizerTrack
-          ? sampleParticleAudioEnergy(visualizerTrack, evalTimeSec, 1)
+        inAudioWindow && needsBeatEnergy && visualizerTrack
+          ? sampleParticleAudioEnergy(visualizerTrack, sourceAudioSec, 1)
           : 0;
 
       if (activeCountdown) {
@@ -1281,6 +1294,9 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   charBgImages,
   isDragging,
   zIndex,
+  audioStartSec = 0,
+  audioTrimStartSec = 0,
+  audioEndSec,
   titleCardWindow = null,
   endCardWindow = null,
   onPointerDown,
@@ -1639,6 +1655,9 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         visualizerTrack={visualizerTrack}
         charBgImages={charBgImages}
         zIndex={zIndex}
+        audioStartSec={audioStartSec}
+        audioTrimStartSec={audioTrimStartSec}
+        audioEndSec={audioEndSec}
         ringClass={ringClass}
         titleCardWindow={titleCardWindow}
         endCardWindow={endCardWindow}

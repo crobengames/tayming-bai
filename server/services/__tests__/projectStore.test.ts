@@ -507,4 +507,123 @@ describe("projectStore", () => {
       if (prevExportEnv) process.env.TAYMING_EXPORT_DIR = prevExportEnv;
     }
   });
+
+  it("persists multi-background clip images, remaps IDs on load, and cleans up orphaned clips", async () => {
+    const img1Path = path.join(TEST_FIXTURE_DIR, "clip-one.jpg");
+    const img2Path = path.join(TEST_FIXTURE_DIR, "clip-two.jpg");
+    writeFileSync(img1Path, Buffer.from("FAKE_CLIP_ONE"));
+    writeFileSync(img2Path, Buffer.from("FAKE_CLIP_TWO"));
+
+    const up1 = await registerUploadedAsset(
+      {
+        path: img1Path,
+        originalname: "clip-one.jpg",
+        mimetype: "image/jpeg",
+        size: 13,
+      } as Express.Multer.File,
+      "image"
+    );
+    const up2 = await registerUploadedAsset(
+      {
+        path: img2Path,
+        originalname: "clip-two.jpg",
+        mimetype: "image/jpeg",
+        size: 13,
+      } as Express.Multer.File,
+      "image"
+    );
+
+    const multiBg = {
+      ...DEFAULT_BACKGROUND_CONFIG,
+      mode: "image" as const,
+      imageAssetId: up1.id,
+      clips: [
+        {
+          ...DEFAULT_BACKGROUND_CONFIG,
+          id: "bgc_1",
+          mode: "image" as const,
+          imageAssetId: up1.id,
+          startSec: 0,
+          endSec: 15,
+          transitionOut: "crossfade" as const,
+          transitionOutMs: 800,
+        },
+        {
+          ...DEFAULT_BACKGROUND_CONFIG,
+          id: "bgc_2",
+          mode: "image" as const,
+          imageAssetId: up2.id,
+          startSec: 15,
+          endSec: 30,
+          transitionOut: "cut" as const,
+          transitionOutMs: 500,
+        },
+      ],
+    };
+
+    const saved = await saveProject({
+      name: "Multi BG Project",
+      languageCode: "ceb",
+      customLanguage: "",
+      pastedLyrics: "",
+      cues: [],
+      background: multiBg,
+      logo: { ...DEFAULT_LOGO_CONFIG },
+      style: { ...DEFAULT_LYRICS_STYLE },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG },
+      exportConfig: {
+        ...DEFAULT_EXPORT_CONFIG,
+        aspectRatio: "16:9",
+        audioStartSec: 3.5,
+        masterDurationSec: 35,
+      },
+    });
+
+    const loaded = await loadProject(saved.project.id);
+    expect(loaded.project.exportConfig.audioStartSec).toBe(3.5);
+    expect(loaded.project.exportConfig.masterDurationSec).toBe(35);
+
+    const loadedClips = loaded.project.views?.["16:9"].background.clips ?? [];
+    expect(loadedClips).toHaveLength(2);
+    expect(loadedClips[0].transitionOut).toBe("crossfade");
+    expect(loadedClips[0].transitionOutMs).toBe(800);
+
+    const bgAssets = loaded.viewAssets?.["16:9"].bgAssets ?? {};
+    const c1Asset = loadedClips[0].imageAssetId ? bgAssets[loadedClips[0].imageAssetId] : undefined;
+    const c2Asset = loadedClips[1].imageAssetId ? bgAssets[loadedClips[1].imageAssetId] : undefined;
+    expect(c1Asset?.originalName).toBe("clip-one.jpg");
+    expect(c2Asset?.originalName).toBe("clip-two.jpg");
+
+    const clip2FileName = loaded.project.views?.["16:9"].media?.backgroundClipImages?.[up2.id]?.fileName;
+
+    // Update removing clip 2 -> orphaned clip 2 file should be cleaned from disk
+    await saveProject(
+      {
+        name: "Multi BG Project",
+        languageCode: "ceb",
+        customLanguage: "",
+        pastedLyrics: "",
+        cues: [],
+        background: {
+          ...DEFAULT_BACKGROUND_CONFIG,
+          mode: "image",
+          imageAssetId: c1Asset?.id,
+          clips: [loadedClips[0]],
+        },
+        logo: { ...DEFAULT_LOGO_CONFIG },
+        style: { ...DEFAULT_LYRICS_STYLE },
+        visualizer: { ...DEFAULT_VISUALIZER_CONFIG },
+        exportConfig: { ...DEFAULT_EXPORT_CONFIG, aspectRatio: "16:9" },
+      },
+      saved.project.id
+    );
+
+    if (clip2FileName) {
+      expect(
+        existsSync(path.join(TEST_ROOT, saved.project.id, "media", clip2FileName))
+      ).toBe(false);
+    }
+
+    expect(await deleteProject(saved.project.id)).toBe(true);
+  });
 });

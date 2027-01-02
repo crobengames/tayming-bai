@@ -52,6 +52,8 @@ export function useMediaUploads({
             outputName: cleanName || "tayming-bai-video",
             trimStartSec: undefined,
             trimEndSec: undefined,
+            audioStartSec: undefined,
+            masterDurationSec: undefined,
           }),
         }));
         setLyricsStatusMessage(
@@ -75,6 +77,7 @@ export function useMediaUploads({
         commitActiveView((prevView) => ({
           ...prevView,
           bgAsset: asset,
+          bgAssets: { ...(prevView.bgAssets ?? {}), [asset.id]: asset },
           background: {
             ...prevView.background,
             mode: "image",

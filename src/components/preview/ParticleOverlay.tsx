@@ -2,6 +2,7 @@ import { memo, useEffect, useRef } from "react";
 import type { ParticlesConfig } from "../../shared/types";
 import {
   computeFadeGainAtTime,
+  masterTimeToSourceAudioTime,
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../../shared/exportTiming";
@@ -91,7 +92,6 @@ export const ParticleOverlay = memo(function ParticleOverlay({
       trimRange: activeTrim,
       fadeConfig: activeFade,
       introDeadAirSec: introPad,
-      outroDeadAirSec: outroPad,
       previewZoom: activeZoom,
     } = liveParamsRef.current;
 
@@ -118,16 +118,23 @@ export const ParticleOverlay = memo(function ParticleOverlay({
     surfaceRef.current = surface;
 
     let audioEnergy = 0;
+    const audioStartSec = Math.max(0, introPad);
+    const audioEndSec = audioStartSec + activeTrim.clipDurationSec;
     const inSilentDeadAir =
-      (introPad > 0.001 && timeSec < activeTrim.startSec - 0.001) ||
-      (outroPad > 0.001 && timeSec > activeTrim.endSec + 0.001);
+      activeTrim.clipDurationSec <= 0.001 ||
+      timeSec < audioStartSec - 0.001 ||
+      timeSec > audioEndSec + 0.001;
     if (!inSilentDeadAir && allowAudioEnergy && audioLoaded && track && cfg.audioReactivity > 0.001) {
+      const sourceSec = masterTimeToSourceAudioTime(timeSec, {
+        audioStartSec,
+        trimStartSec: activeTrim.startSec,
+      });
       const { audioGain } = computeFadeGainAtTime({
-        timeSec,
+        timeSec: sourceSec,
         trimRange: activeTrim,
         fade: activeFade,
       });
-      audioEnergy = sampleParticleAudioEnergy(track, timeSec, audioGain);
+      audioEnergy = sampleParticleAudioEnergy(track, sourceSec, audioGain);
     }
 
     drawParticlesToCanvas({

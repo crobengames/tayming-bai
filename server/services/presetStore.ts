@@ -42,6 +42,7 @@ import {
   fillMissingAspectViews,
   mountViewsMedia,
   normalizeSavedView,
+  persistBgClipAssetsAsync,
   persistCharBgAssetsAsync,
   persistMediaSlotAsync,
 } from "./viewMediaStore.js";
@@ -267,13 +268,20 @@ export async function savePreset(
       const logoAsset = includeLogoImage ? getAsset(viewPayload.logo.assetId) : undefined;
       const prevMedia = existingPreset?.views?.[ratio]?.media;
 
-      const [bgMeta, logoMeta, charBgImages] = await Promise.all([
+      const [bgMeta, bgClipImages, logoMeta, charBgImages] = await Promise.all([
         persistMediaSlotAsync(
           mediaDir,
           `background_${suffix}`,
           bgAsset,
           prevMedia?.backgroundImage,
           includeBgImage && Boolean(bgAsset || viewPayload.background.imageAssetId)
+        ),
+        persistBgClipAssetsAsync(
+          mediaDir,
+          suffix,
+          viewPayload.background,
+          prevMedia?.backgroundClipImages,
+          includeBgImage
         ),
         persistMediaSlotAsync(
           mediaDir,
@@ -287,7 +295,21 @@ export async function savePreset(
 
       partialSaved[ratio] = normalizeSavedView({
         customized: viewPayload.customized,
-        background: viewPayload.background,
+        background: includeBgImage
+          ? viewPayload.background
+          : {
+              ...viewPayload.background,
+              imageAssetId: undefined,
+              ...(viewPayload.background.clips
+                ? {
+                    clips: viewPayload.background.clips.map((c) => ({
+                      ...c,
+                      imageAssetId: undefined,
+                      mode: "color" as const,
+                    })),
+                  }
+                : {}),
+            },
         particles: viewPayload.particles,
         logo: viewPayload.logo,
         style: viewPayload.style,
@@ -296,9 +318,10 @@ export async function savePreset(
         endCard: viewPayload.endCard,
         layerOrder: viewPayload.layerOrder,
         media:
-          bgMeta || logoMeta || charBgImages
+          bgMeta || bgClipImages || logoMeta || charBgImages
             ? {
                 ...(bgMeta ? { backgroundImage: bgMeta } : {}),
+                ...(bgClipImages ? { backgroundClipImages: bgClipImages } : {}),
                 ...(logoMeta ? { logoImage: logoMeta } : {}),
                 ...(charBgImages ? { charBgImages } : {}),
               }

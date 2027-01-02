@@ -40,6 +40,12 @@ export interface CommitOptions {
 
 export function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): boolean {
   if (Object.is(a, b)) return true;
+  const aBgIds = Object.keys(a.bgAssets ?? {});
+  const bBgIds = Object.keys(b.bgAssets ?? {});
+  if (aBgIds.length !== bBgIds.length) return false;
+  for (const id of aBgIds) {
+    if (a.bgAssets?.[id]?.id !== b.bgAssets?.[id]?.id) return false;
+  }
   return (
     a.customized === b.customized &&
     a.bgAsset?.id === b.bgAsset?.id &&

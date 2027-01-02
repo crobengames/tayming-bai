@@ -7,6 +7,7 @@ export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type VideoResolution = "720p" | "1080p";
 export type BackgroundFit = "cover" | "contain" | "blur-fill";
 export type BackgroundOverlayMode = "none" | "dim" | "vignette";
+export type BackgroundClipTransition = "cut" | "crossfade";
 export type BackgroundEffect =
   | "original"
   | "desaturate"
@@ -126,7 +127,7 @@ export interface MediaAsset {
   height?: number;
 }
 
-export interface BackgroundConfig {
+export interface BackgroundVisualFields {
   mode: "color" | "image";
   imageVisible: boolean;
   color: string;
@@ -152,6 +153,19 @@ export interface BackgroundConfig {
   rotation: number; // -180..180 degrees
 }
 
+export interface BackgroundClip extends BackgroundVisualFields {
+  id: string;
+  startSec: number;
+  endSec: number;
+  transitionOut: BackgroundClipTransition;
+  transitionOutMs: number; // 0..2000
+}
+
+export interface BackgroundConfig extends BackgroundVisualFields {
+  /** Optional multi-background clip sequence on Master Time (undefined = single legacy background). */
+  clips?: BackgroundClip[];
+}
+
 export interface LogoConfig {
   enabled: boolean;
   assetId?: string;
@@ -172,6 +186,10 @@ export interface ExportConfig {
   year?: string;
   trimStartSec?: number;
   trimEndSec?: number;
+  /** Optional NLE Master Time offset (seconds >= 0) where the Audio clip begins (shifts synced lyrics with it). */
+  audioStartSec?: number;
+  /** Optional explicit NLE Master Timeline duration in seconds (extends past audio end for outro cards/backgrounds). */
+  masterDurationSec?: number;
   /** Legacy single-checkbox fade edges flag (kept for backwards compatibility) */
   trimFadeEdges?: boolean;
   fadeInEnabled?: boolean;
@@ -213,6 +231,8 @@ export interface SavedProjectView {
   layerOrder?: OverlayLayerId[];
   media?: {
     backgroundImage?: SavedMediaMeta;
+    /** Multi-background clip images keyed by saved clip imageAssetId -> saved file metadata inside media/. */
+    backgroundClipImages?: Record<string, SavedMediaMeta>;
     logoImage?: SavedMediaMeta;
     /** Keyed by original assetId -> saved file metadata inside media/. */
     charBgImages?: Record<string, SavedMediaMeta>;
@@ -233,6 +253,8 @@ export interface SaveProjectViewPayload {
 
 export interface LoadedProjectViewAssets {
   bgAsset: MediaAsset | null;
+  /** Multi-background clip assets keyed by MediaAsset.id. */
+  bgAssets?: Record<string, MediaAsset>;
   logoAsset: MediaAsset | null;
   charBgAssets?: Record<string, MediaAsset>;
 }
@@ -530,6 +552,16 @@ export function normalizeExportConfig(raw?: Partial<ExportConfig> | null): Expor
     trimEndSec:
       typeof src.trimEndSec === "number" && Number.isFinite(src.trimEndSec)
         ? Math.max(0, src.trimEndSec)
+        : undefined,
+    audioStartSec:
+      typeof src.audioStartSec === "number" && Number.isFinite(src.audioStartSec)
+        ? Math.max(0, Math.min(3600, src.audioStartSec))
+        : undefined,
+    masterDurationSec:
+      typeof src.masterDurationSec === "number" &&
+      Number.isFinite(src.masterDurationSec) &&
+      src.masterDurationSec > 0
+        ? Math.max(0.5, Math.min(7200, src.masterDurationSec))
         : undefined,
     trimFadeEdges: Boolean(src.trimFadeEdges),
     fadeInEnabled: typeof src.fadeInEnabled === "boolean" ? src.fadeInEnabled : false,

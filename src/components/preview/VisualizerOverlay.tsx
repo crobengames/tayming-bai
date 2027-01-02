@@ -2,6 +2,7 @@ import { memo, useEffect, useRef } from "react";
 import type { EndCardConfig, TitleCardConfig, VisualizerConfig } from "../../shared/types";
 import {
   computeFadeGainAtTime,
+  masterTimeToSourceAudioTime,
   type ExportTrimRange,
   type ResolvedExportFadeConfig,
 } from "../../shared/exportTiming";
@@ -124,7 +125,6 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       trimRange: activeTrim,
       fadeConfig: activeFade,
       introDeadAirSec: introPad,
-      outroDeadAirSec: outroPad,
       titleCard: activeTitleCard,
       titleCardTiming: activeTitleTiming,
       endCard: activeEndCard,
@@ -192,19 +192,26 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
     } else if (!track) {
       fillSilentVisualizerFrame(frame);
     } else {
-      const timeSec = store.getTime();
+      const masterSec = store.getTime();
+      const audioStartSec = Math.max(0, introPad);
+      const audioEndSec = audioStartSec + activeTrim.clipDurationSec;
       const inSilentDeadAir =
-        (introPad > 0.001 && timeSec < activeTrim.startSec - 0.001) ||
-        (outroPad > 0.001 && timeSec > activeTrim.endSec + 0.001);
+        activeTrim.clipDurationSec <= 0.001 ||
+        masterSec < audioStartSec - 0.001 ||
+        masterSec > audioEndSec + 0.001;
       if (inSilentDeadAir) {
         fillSilentVisualizerFrame(frame);
       } else {
+        const sourceSec = masterTimeToSourceAudioTime(masterSec, {
+          audioStartSec,
+          trimStartSec: activeTrim.startSec,
+        });
         const { audioGain } = computeFadeGainAtTime({
-          timeSec,
+          timeSec: sourceSec,
           trimRange: activeTrim,
           fade: activeFade,
         });
-        sampleVisualizerFrameAtTime(track, timeSec, frame, audioGain);
+        sampleVisualizerFrameAtTime(track, sourceSec, frame, audioGain);
       }
     }
 

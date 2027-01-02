@@ -15,13 +15,17 @@ import {
 } from "./shared/aspectViews";
 import {
   DEFAULT_CUSTOM_EXPORT_LENGTH_SEC,
+  resolveClipCues,
   resolveExportTrimRange,
+  resolveMasterTimeline,
+  type MasterTimelineBounds,
 } from "./shared/exportTiming";
 import { applyOffset } from "./shared/subtitles";
 import {
   resolveEndCardTiming,
   resolveExportDeadAir,
   resolveTitleCardTiming,
+  shiftCuesByDelay,
 } from "./shared/titleCard";
 import type { BrowserCapabilities } from "./runtime/environment";
 import { buildViewsFromDraft, patchExportConfig } from "./utils/editorHelpers";
@@ -33,7 +37,7 @@ import {
   useTimelineSnapPreference,
 } from "./hooks/useProjectDraft";
 import { useEditorHistory, type CommitOptions } from "./hooks/useEditorHistory";
-import { useAudioPlayback, type PlaybackDeadAirBounds } from "./hooks/useAudioPlayback";
+import { useAudioPlayback } from "./hooks/useAudioPlayback";
 import { useAudioVisualizerData } from "./hooks/useAudioVisualizerData";
 import { useAudioWaveform } from "./hooks/useAudioWaveform";
 import { useAvailableFonts } from "./hooks/useAvailableFonts";
@@ -157,6 +161,7 @@ export default function App() {
   const activeView = views[exportConfig.aspectRatio];
   const {
     bgAsset,
+    bgAssets,
     logoAsset,
     charBgAssets,
     background,
@@ -201,12 +206,18 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [saveSuccessNotice]);
 
-  // Playback engine & audio analysis
-  const deadAirRef = useRef<PlaybackDeadAirBounds>({ introDeadAirSec: 0, outroDeadAirSec: 0 });
+  // Playback engine & audio analysis (Master Timeline Timebase)
+  const masterBoundsRef = useRef<MasterTimelineBounds>(
+    resolveMasterTimeline({
+      trimRange: resolveExportTrimRange({ totalDurationSec: 0 }),
+      introDeadAirSec: 0,
+      outroDeadAirSec: 0,
+    })
+  );
   const playback = useAudioPlayback({
     audioAsset,
     exportConfig,
-    deadAirRef,
+    masterBoundsRef,
     onError: setToastError,
   });
 
@@ -249,9 +260,14 @@ export default function App() {
 
   // Presets & Exports & Projects managers
   const getEditor = useCallback(() => editorRef.current, []);
+  const getTargetDurationSec = useCallback(() => {
+    const dur = masterBoundsRef.current.masterDurationSec;
+    return dur > 0 ? dur : undefined;
+  }, []);
 
   const presetsMgr = usePresetsManager({
     getEditor,
+    getTargetDurationSec,
     commitEditor,
     onNotice: setSaveSuccessNotice,
     onError: setToastError,
@@ -557,20 +573,19 @@ export default function App() {
   );
 
   const hasAnyBgImage = Boolean(
-    views["16:9"].bgAsset || views["9:16"].bgAsset || views["1:1"].bgAsset
+    views["16:9"].bgAsset ||
+      views["9:16"].bgAsset ||
+      views["1:1"].bgAsset ||
+      Object.keys(views["16:9"].bgAssets ?? {}).length > 0 ||
+      Object.keys(views["9:16"].bgAssets ?? {}).length > 0 ||
+      Object.keys(views["1:1"].bgAssets ?? {}).length > 0
   );
   const hasAnyLogoImage = Boolean(
     views["16:9"].logoAsset || views["9:16"].logoAsset || views["1:1"].logoAsset
   );
   const hasApiKey = Boolean(serverConfig.hasEnvApiKey || settings.apiKey.trim());
 
-  // Timing & Dead Air calculations
-  const shiftedCuesForTiming = useMemo(
-    () =>
-      applyOffset(cues, exportConfig.offsetMs, playback.duration > 0 ? playback.duration : undefined),
-    [cues, exportConfig.offsetMs, playback.duration]
-  );
-
+  // Master Timeline Timebase & Dead Air calculations (identical coordinate frame to Export!)
   const activeTrimRange = useMemo(
     () =>
       resolveExportTrimRange({
@@ -581,6 +596,27 @@ export default function App() {
     [exportConfig.trimStartSec, exportConfig.trimEndSec, playback.duration]
   );
 
+  const audioClipCues = useMemo(() => {
+    if (playback.duration <= 0) {
+      return applyOffset(cues, exportConfig.offsetMs);
+    }
+    return resolveClipCues({
+      cues,
+      offsetMs: exportConfig.offsetMs,
+      maxDurationSec: playback.duration,
+      ...(activeTrimRange.isTrimmed
+        ? { trimStartSec: activeTrimRange.startSec, trimEndSec: activeTrimRange.endSec }
+        : {}),
+    });
+  }, [
+    cues,
+    exportConfig.offsetMs,
+    playback.duration,
+    activeTrimRange.isTrimmed,
+    activeTrimRange.startSec,
+    activeTrimRange.endSec,
+  ]);
+
   const exportDeadAir = useMemo(
     () =>
       resolveExportDeadAir({
@@ -588,68 +624,73 @@ export default function App() {
         titleCardText,
         endCard,
         endCardText,
-        shiftedCues: shiftedCuesForTiming,
-        clipStartSec: activeTrimRange.startSec,
+        shiftedCues: audioClipCues,
+        clipStartSec: 0,
         clipAudioDurationSec: activeTrimRange.clipDurationSec,
         lyricsEnabled: style.enabled !== false,
+        audioStartSec: exportConfig.audioStartSec,
+        masterDurationSec: exportConfig.masterDurationSec,
       }),
     [
       titleCard,
       titleCardText,
       endCard,
       endCardText,
-      shiftedCuesForTiming,
-      activeTrimRange.startSec,
+      audioClipCues,
       activeTrimRange.clipDurationSec,
       style.enabled,
+      exportConfig.audioStartSec,
+      exportConfig.masterDurationSec,
     ]
   );
-  deadAirRef.current = {
-    introDeadAirSec: exportDeadAir.introDeadAirSec,
-    outroDeadAirSec: exportDeadAir.outroDeadAirSec,
-  };
+
+  const masterBounds = useMemo(
+    () =>
+      resolveMasterTimeline({
+        trimRange: activeTrimRange,
+        introDeadAirSec: exportDeadAir.introDeadAirSec,
+        outroDeadAirSec: exportDeadAir.outroDeadAirSec,
+      }),
+    [activeTrimRange, exportDeadAir.introDeadAirSec, exportDeadAir.outroDeadAirSec]
+  );
+  masterBoundsRef.current = masterBounds;
+
+  const masterShiftedCues = useMemo(
+    () =>
+      masterBounds.audioStartSec > 0
+        ? shiftCuesByDelay(audioClipCues, masterBounds.audioStartSec)
+        : audioClipCues,
+    [audioClipCues, masterBounds.audioStartSec]
+  );
+
+  const cueMasterTimeShiftSec = masterBounds.audioStartSec - activeTrimRange.startSec;
 
   useEffect(() => {
     if (playback.isPlaying) return;
     const t = playback.playbackStore.getTime();
-    const minAllowed = Math.min(0, activeTrimRange.startSec - exportDeadAir.introDeadAirSec);
-    const maxAllowed = Math.max(
-      playback.duration,
-      activeTrimRange.endSec + exportDeadAir.outroDeadAirSec
-    );
-    if (t < minAllowed - 0.005) {
-      playback.playbackStore.setTime(minAllowed);
-    } else if (playback.duration > 0 && t > maxAllowed + 0.005) {
-      playback.playbackStore.setTime(maxAllowed);
+    if (t < 0) {
+      playback.playbackStore.setTime(0);
+    } else if (masterBounds.masterDurationSec > 0 && t > masterBounds.masterDurationSec + 0.005) {
+      playback.playbackStore.setTime(masterBounds.masterDurationSec);
     }
-  }, [
-    playback.isPlaying,
-    playback.playbackStore,
-    playback.duration,
-    activeTrimRange.startSec,
-    activeTrimRange.endSec,
-    exportDeadAir.introDeadAirSec,
-    exportDeadAir.outroDeadAirSec,
-  ]);
+  }, [playback.isPlaying, playback.playbackStore, masterBounds.masterDurationSec]);
 
   const titleCardTiming = useMemo(
     () =>
       resolveTitleCardTiming({
         config: titleCard,
         text: titleCardText,
-        shiftedCues: shiftedCuesForTiming,
-        clipStartSec: activeTrimRange.startSec - exportDeadAir.introDeadAirSec,
-        clipDurationSec: exportDeadAir.totalOutputSec,
+        shiftedCues: masterShiftedCues,
+        clipStartSec: 0,
+        clipDurationSec: masterBounds.masterDurationSec,
         lyricsEnabled: style.enabled !== false,
         lyricsStyleY: style.y,
       }),
     [
       titleCard,
       titleCardText,
-      shiftedCuesForTiming,
-      activeTrimRange.startSec,
-      exportDeadAir.introDeadAirSec,
-      exportDeadAir.totalOutputSec,
+      masterShiftedCues,
+      masterBounds.masterDurationSec,
       style.enabled,
       style.y,
     ]
@@ -660,20 +701,12 @@ export default function App() {
       resolveEndCardTiming({
         config: endCard,
         text: endCardText,
-        shiftedCues: shiftedCuesForTiming,
-        clipStartSec: activeTrimRange.startSec - exportDeadAir.introDeadAirSec,
-        clipDurationSec: exportDeadAir.totalOutputSec,
+        shiftedCues: masterShiftedCues,
+        clipStartSec: 0,
+        clipDurationSec: masterBounds.masterDurationSec,
         lyricsEnabled: style.enabled !== false,
       }),
-    [
-      endCard,
-      endCardText,
-      shiftedCuesForTiming,
-      activeTrimRange.startSec,
-      exportDeadAir.introDeadAirSec,
-      exportDeadAir.totalOutputSec,
-      style.enabled,
-    ]
+    [endCard, endCardText, masterShiftedCues, masterBounds.masterDurationSec, style.enabled]
   );
 
   return (
@@ -826,8 +859,9 @@ export default function App() {
                 {leftTab === "lyrics" && (
                   <CueEditor
                     cues={cues}
-                    shiftedCues={shiftedCuesForTiming}
+                    shiftedCues={masterShiftedCues}
                     offsetMs={exportConfig.offsetMs}
+                    masterTimeShiftSec={cueMasterTimeShiftSec}
                     playbackStore={playback.playbackStore}
                     duration={playback.duration}
                     outputName={exportConfig.outputName}
@@ -863,6 +897,7 @@ export default function App() {
         <PreviewCanvas
           audioAsset={audioAsset}
           bgAsset={bgAsset}
+          bgAssets={bgAssets}
           logoAsset={logoAsset}
           charBgAssets={charBgAssets}
           background={background}
@@ -883,6 +918,8 @@ export default function App() {
           waveformPeaks={waveformPeaks}
           isWaveformLoading={isWaveformLoading}
           cues={cues}
+          masterShiftedCues={masterShiftedCues}
+          masterBounds={masterBounds}
           offsetMs={exportConfig.offsetMs}
           exportTrimStartSec={exportConfig.trimStartSec}
           exportTrimEndSec={exportConfig.trimEndSec}

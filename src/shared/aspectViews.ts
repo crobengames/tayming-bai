@@ -56,6 +56,8 @@ export interface AspectViewBase {
 
 export interface AspectViewSnapshot extends AspectViewBase {
   bgAsset: MediaAsset | null;
+  /** Multi-background clip image assets keyed by MediaAsset.id. */
+  bgAssets?: Record<string, MediaAsset>;
   logoAsset: MediaAsset | null;
   charBgAssets?: Record<string, MediaAsset>;
 }
@@ -66,10 +68,17 @@ export type AspectViewsSnapshotMap = AspectViewsMap<AspectViewSnapshot>;
 export function cloneVisualFields<T extends AspectViewBase>(view: T): Omit<T, "customized"> {
   const { customized: _customized, ...rest } = view;
   const maybeCharBgAssets = (view as Partial<AspectViewSnapshot>).charBgAssets;
+  const maybeBgAssets = (view as Partial<AspectViewSnapshot>).bgAssets;
   return {
     ...rest,
+    ...(maybeBgAssets ? { bgAssets: { ...maybeBgAssets } } : {}),
     ...(maybeCharBgAssets ? { charBgAssets: { ...maybeCharBgAssets } } : {}),
-    background: { ...view.background },
+    background: {
+      ...view.background,
+      ...(Array.isArray(view.background.clips)
+        ? { clips: view.background.clips.map((c) => ({ ...c })) }
+        : {}),
+    },
     particles: {
       ...view.particles,
       gradientColors: [...view.particles.gradientColors],
@@ -170,6 +179,7 @@ function createDefaultAspectViewSnapshot(customized = false): AspectViewSnapshot
   return {
     ...createDefaultAspectViewBase(customized),
     bgAsset: null,
+    bgAssets: {},
     logoAsset: null,
     charBgAssets: {},
   };

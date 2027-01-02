@@ -3,10 +3,13 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_EXPORT_CONFIG,
   DEFAULT_LOGO_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
 } from "../../../src/shared/types.js";
+import { createInitialAspectViewsSnapshot } from "../../../src/shared/aspectViews.js";
+import { applyPresetToState } from "../../../src/shared/presets.js";
 import { registerUploadedAsset, resetMediaStoreCache } from "../mediaStore.js";
 import {
   deletePreset,
@@ -257,5 +260,102 @@ describe("presetStore", () => {
     } finally {
       process.env.TAYMING_PRESETS_DIR = TEST_ROOT;
     }
+  });
+
+  it("bundles multi-background clip images in a preset and rescales clip timing to target song duration", async () => {
+    const imgAPath = path.join(TEST_FIXTURE_DIR, "preset-clip-a.jpg");
+    const imgBPath = path.join(TEST_FIXTURE_DIR, "preset-clip-b.jpg");
+    writeFileSync(imgAPath, Buffer.from("PRESET_CLIP_A"));
+    writeFileSync(imgBPath, Buffer.from("PRESET_CLIP_B"));
+
+    const upA = await registerUploadedAsset(
+      {
+        path: imgAPath,
+        originalname: "preset-clip-a.jpg",
+        mimetype: "image/jpeg",
+        size: 13,
+      } as Express.Multer.File,
+      "image"
+    );
+    const upB = await registerUploadedAsset(
+      {
+        path: imgBPath,
+        originalname: "preset-clip-b.jpg",
+        mimetype: "image/jpeg",
+        size: 13,
+      } as Express.Multer.File,
+      "image"
+    );
+
+    const view169 = {
+      customized: true,
+      background: {
+        ...DEFAULT_BACKGROUND_CONFIG,
+        mode: "image" as const,
+        imageAssetId: upA.id,
+        clips: [
+          {
+            ...DEFAULT_BACKGROUND_CONFIG,
+            id: "pc_1",
+            mode: "image" as const,
+            imageAssetId: upA.id,
+            startSec: 0,
+            endSec: 50,
+            transitionOut: "crossfade" as const,
+            transitionOutMs: 700,
+          },
+          {
+            ...DEFAULT_BACKGROUND_CONFIG,
+            id: "pc_2",
+            mode: "image" as const,
+            imageAssetId: upB.id,
+            startSec: 50,
+            endSec: 100,
+            transitionOut: "cut" as const,
+            transitionOutMs: 500,
+          },
+        ],
+      },
+      logo: { ...DEFAULT_LOGO_CONFIG },
+      style: { ...DEFAULT_LYRICS_STYLE },
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG },
+    };
+
+    const saved = await savePreset({
+      name: "Multi-BG Scenic",
+      resolution: "1080p",
+      aspectRatio: "16:9",
+      includeBackgroundImage: true,
+      includeLogoImage: false,
+      views: {
+        "16:9": view169,
+        "9:16": { ...view169, customized: false },
+        "1:1": { ...view169, customized: false },
+      },
+    });
+
+    const loaded = await loadPreset(saved.preset.id);
+    const applied = applyPresetToState(
+      {
+        exportConfig: { ...DEFAULT_EXPORT_CONFIG },
+        views: createInitialAspectViewsSnapshot(),
+      },
+      loaded,
+      undefined,
+      200 // apply 100s preset onto a 200s song
+    );
+
+    const appliedView = applied.views["16:9"];
+    expect(appliedView.background.clips).toHaveLength(2);
+    expect(appliedView.background.clips?.[0].startSec).toBe(0);
+    expect(appliedView.background.clips?.[0].endSec).toBe(100);
+    expect(appliedView.background.clips?.[1].startSec).toBe(100);
+    expect(appliedView.background.clips?.[1].endSec).toBe(200);
+    const id0 = appliedView.background.clips?.[0].imageAssetId;
+    const id1 = appliedView.background.clips?.[1].imageAssetId;
+    expect(id0 && appliedView.bgAssets?.[id0]?.originalName).toBe("preset-clip-a.jpg");
+    expect(id1 && appliedView.bgAssets?.[id1]?.originalName).toBe("preset-clip-b.jpg");
+
+    expect(await deletePreset(saved.preset.id)).toBe(true);
   });
 });

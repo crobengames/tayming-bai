@@ -459,6 +459,8 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
     clipStartSec: 0,
     clipAudioDurationSec: audioClipDurationSec,
     lyricsEnabled,
+    audioStartSec: params.exportConfig.audioStartSec,
+    masterDurationSec: params.exportConfig.masterDurationSec,
   });
   const introDeadAirSec = deadAir.introDeadAirSec;
   const outroDeadAirSec = deadAir.outroDeadAirSec;

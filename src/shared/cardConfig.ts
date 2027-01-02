@@ -22,8 +22,8 @@ import {
   type TextTransitionOptions,
 } from "./textEffects.js";
 
-export type TitleCardBehavior = "auto" | "manual" | "always";
-export type EndCardBehavior = "auto" | "manual";
+export type TitleCardBehavior = "auto" | "manual" | "always" | "custom";
+export type EndCardBehavior = "auto" | "manual" | "custom";
 export type TitleCardTransition = CardTransitionEffect;
 export type CardSubtextEntryOrder = "together" | "sequential";
 export type SubtextEntryTimingMode =
@@ -156,6 +156,10 @@ export interface TitleCardConfig extends CardVisualStyleConfig {
   introDeadAirMode?: CardDeadAirMode; // default "none"
   /** Fixed silent intro duration in seconds (0.5..15) when introDeadAirMode === "fixed". */
   introDeadAirSec?: number;
+  /** Custom Master Time start (seconds >= 0) when behavior === "custom" (set by NLE timeline drag/resize). */
+  customStartSec?: number;
+  /** Custom Master Time end (seconds > customStartSec) when behavior === "custom". */
+  customEndSec?: number;
 }
 
 export interface EndCardConfig extends CardVisualStyleConfig {
@@ -171,6 +175,10 @@ export interface EndCardConfig extends CardVisualStyleConfig {
   outroDeadAirMode?: CardDeadAirMode; // default "none"
   /** Fixed silent outro duration in seconds (0.5..15) when outroDeadAirMode === "fixed". */
   outroDeadAirSec?: number;
+  /** Custom Master Time start (seconds >= 0) when behavior === "custom" (set by NLE timeline drag/resize). */
+  customStartSec?: number;
+  /** Custom Master Time end (seconds > customStartSec) when behavior === "custom". */
+  customEndSec?: number;
 }
 
 export const DEFAULT_TITLE_CARD_TEXT: TitleCardText = {
@@ -764,9 +772,21 @@ export function normalizeTitleCardConfig(
 ): TitleCardConfig {
   const src = raw ?? {};
   const behavior: TitleCardBehavior =
-    src.behavior === "manual" || src.behavior === "always" || src.behavior === "auto"
+    src.behavior === "manual" ||
+    src.behavior === "always" ||
+    src.behavior === "auto" ||
+    src.behavior === "custom"
       ? src.behavior
       : DEFAULT_TITLE_CARD_CONFIG.behavior;
+
+  const customStartSec =
+    typeof src.customStartSec === "number" && Number.isFinite(src.customStartSec)
+      ? Number(Math.max(0, src.customStartSec).toFixed(3))
+      : undefined;
+  const customEndSec =
+    typeof src.customEndSec === "number" && Number.isFinite(src.customEndSec)
+      ? Number(Math.max((customStartSec ?? 0) + 0.25, src.customEndSec).toFixed(3))
+      : undefined;
 
   return {
     ...normalizeCardVisualFields(src),
@@ -790,6 +810,8 @@ export function normalizeTitleCardConfig(
         3.0
       ).toFixed(2)
     ),
+    ...(customStartSec !== undefined ? { customStartSec } : {}),
+    ...(customEndSec !== undefined ? { customEndSec } : {}),
   };
 }
 
@@ -798,9 +820,18 @@ export function normalizeEndCardConfig(
 ): EndCardConfig {
   const src = raw ?? {};
   const behavior: EndCardBehavior =
-    src.behavior === "manual" || src.behavior === "auto"
+    src.behavior === "manual" || src.behavior === "auto" || src.behavior === "custom"
       ? src.behavior
       : DEFAULT_END_CARD_CONFIG.behavior;
+
+  const customStartSec =
+    typeof src.customStartSec === "number" && Number.isFinite(src.customStartSec)
+      ? Number(Math.max(0, src.customStartSec).toFixed(3))
+      : undefined;
+  const customEndSec =
+    typeof src.customEndSec === "number" && Number.isFinite(src.customEndSec)
+      ? Number(Math.max((customStartSec ?? 0) + 0.25, src.customEndSec).toFixed(3))
+      : undefined;
 
   return {
     ...normalizeCardVisualFields(src),
@@ -824,5 +855,7 @@ export function normalizeEndCardConfig(
         3.0
       ).toFixed(2)
     ),
+    ...(customStartSec !== undefined ? { customStartSec } : {}),
+    ...(customEndSec !== undefined ? { customEndSec } : {}),
   };
 }

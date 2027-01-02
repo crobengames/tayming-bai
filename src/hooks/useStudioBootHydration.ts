@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import {
+  collectViewBgAssetIds,
   collectViewCharBgAssetIds,
   type AppServerConfig,
   type ExportLocationInfo,
@@ -148,6 +149,11 @@ export function useStudioBootHydration({
           if (projectRes.viewAssets) {
             for (const ratio of ASPECT_RATIOS) {
               registerAsset(projectRes.viewAssets[ratio]?.bgAsset);
+              for (const bgClipAsset of Object.values(
+                projectRes.viewAssets[ratio]?.bgAssets ?? {}
+              )) {
+                registerAsset(bgClipAsset);
+              }
               registerAsset(projectRes.viewAssets[ratio]?.logoAsset);
               for (const cbAsset of Object.values(
                 projectRes.viewAssets[ratio]?.charBgAssets ?? {}
@@ -164,8 +170,8 @@ export function useStudioBootHydration({
         }
         for (const ratio of ASPECT_RATIOS) {
           const v = initialDraft.views[ratio];
-          if (v.background.imageAssetId && !metaById.has(v.background.imageAssetId)) {
-            missingIds.add(v.background.imageAssetId);
+          for (const bgId of collectViewBgAssetIds(v.background)) {
+            if (!metaById.has(bgId)) missingIds.add(bgId);
           }
           if (v.logo.assetId && !metaById.has(v.logo.assetId)) {
             missingIds.add(v.logo.assetId);
@@ -214,6 +220,15 @@ export function useStudioBootHydration({
             const restoredLogo =
               (draftLogoId ? metaById.get(draftLogoId) : null) ?? fallbackProjectLogo ?? null;
 
+            const restoredBgAssets: Record<string, MediaAsset> = {
+              ...(projectViewAssets?.bgAssets ?? {}),
+            };
+            if (restoredBg) restoredBgAssets[restoredBg.id] = restoredBg;
+            for (const bgId of collectViewBgAssetIds(prevView.background)) {
+              const found = metaById.get(bgId);
+              if (found) restoredBgAssets[bgId] = found;
+            }
+
             const restoredCharBgAssets: Record<string, MediaAsset> = {
               ...(projectViewAssets?.charBgAssets ?? {}),
             };
@@ -222,16 +237,39 @@ export function useStudioBootHydration({
               if (found) restoredCharBgAssets[cbId] = found;
             }
 
+            const restoredClips = prevView.background.clips?.map((clip) => {
+              const hasClipAsset = Boolean(clip.imageAssetId && restoredBgAssets[clip.imageAssetId]);
+              return {
+                ...clip,
+                imageAssetId: hasClipAsset ? clip.imageAssetId : undefined,
+                mode: hasClipAsset ? clip.mode : ("color" as const),
+              };
+            });
+
             nextViews[ratio] = {
               ...prevView,
               bgAsset: restoredBg,
+              bgAssets: restoredBgAssets,
               logoAsset: restoredLogo,
               charBgAssets: restoredCharBgAssets,
               background: restoredBg
-                ? { ...prevView.background, imageAssetId: restoredBg.id }
+                ? {
+                    ...prevView.background,
+                    imageAssetId: restoredBg.id,
+                    ...(restoredClips ? { clips: restoredClips } : {}),
+                  }
                 : prevView.background.mode === "image"
-                  ? { ...prevView.background, mode: "color", imageAssetId: undefined }
-                  : { ...prevView.background, imageAssetId: undefined },
+                  ? {
+                      ...prevView.background,
+                      mode: "color",
+                      imageAssetId: undefined,
+                      ...(restoredClips ? { clips: restoredClips } : {}),
+                    }
+                  : {
+                      ...prevView.background,
+                      imageAssetId: undefined,
+                      ...(restoredClips ? { clips: restoredClips } : {}),
+                    },
               logo: restoredLogo
                 ? { ...prevView.logo, assetId: restoredLogo.id }
                 : { ...prevView.logo, enabled: false, assetId: undefined },

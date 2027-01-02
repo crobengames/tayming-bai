@@ -172,6 +172,10 @@ export function resolveExportDeadAir(params: {
   clipStartSec: number;
   clipAudioDurationSec: number;
   lyricsEnabled: boolean;
+  /** Explicit NLE Audio clip start on Master Time (overrides automatic Title Card intro dead air when set). */
+  audioStartSec?: number;
+  /** Explicit NLE Master Timeline duration (extends outro dead air when longer than audio + card dead air). */
+  masterDurationSec?: number;
 }): ResolvedExportDeadAir {
   const {
     titleCard,
@@ -182,6 +186,8 @@ export function resolveExportDeadAir(params: {
     clipStartSec,
     clipAudioDurationSec,
     lyricsEnabled,
+    audioStartSec,
+    masterDurationSec,
   } = params;
 
   const safeStart = Math.max(0, Number.isFinite(clipStartSec) ? clipStartSec : 0);
@@ -264,6 +270,22 @@ export function resolveExportDeadAir(params: {
       } else if (safeAudioDur > 0 && safeAudioDur < desiredSec) {
         outroDeadAirSec = round3(Math.max(0, Math.min(30, desiredSec - safeAudioDur)));
       }
+    }
+  }
+
+  if (typeof audioStartSec === "number" && Number.isFinite(audioStartSec) && audioStartSec >= 0) {
+    introDeadAirSec = round3(Math.max(0, Math.min(3600, audioStartSec)));
+  }
+
+  if (
+    typeof masterDurationSec === "number" &&
+    Number.isFinite(masterDurationSec) &&
+    masterDurationSec > 0
+  ) {
+    const audioEnd = round3(introDeadAirSec + safeAudioDur);
+    const minTotal = round3(audioEnd + outroDeadAirSec);
+    if (masterDurationSec > minTotal) {
+      outroDeadAirSec = round3(masterDurationSec - audioEnd);
     }
   }
 
@@ -449,6 +471,7 @@ export function resolveTitleCardTiming(params: {
 
   let skipped = false;
   let skipReason: "intro-too-short" | undefined;
+  let startRelSec = 0;
   let durationSec = 0;
   let overlapsLyrics = false;
 
@@ -457,6 +480,26 @@ export function resolveTitleCardTiming(params: {
     overlapsLyrics =
       firstCueRelSec !== null &&
       (lyricsStyleY === undefined || Math.abs(config.y - lyricsStyleY) < 0.24);
+  } else if (config.behavior === "custom") {
+    const fallbackDur = Math.min(safeClipDur, Math.max(0.5, config.manualDurationSec));
+    const rawStart =
+      typeof config.customStartSec === "number" && Number.isFinite(config.customStartSec)
+        ? config.customStartSec
+        : 0;
+    const rawEnd =
+      typeof config.customEndSec === "number" && Number.isFinite(config.customEndSec)
+        ? config.customEndSec
+        : rawStart + fallbackDur;
+    startRelSec = round3(Math.max(0, Math.min(Math.max(0, safeClipDur - 0.25), rawStart)));
+    const clampedEnd = round3(Math.max(startRelSec + 0.25, Math.min(safeClipDur, rawEnd)));
+    durationSec = round3(Math.max(0, clampedEnd - startRelSec));
+    if (lyricsEnabled) {
+      const winStart = safeStart + startRelSec;
+      const winEnd = winStart + durationSec;
+      overlapsLyrics = shiftedCues.some(
+        (c) => c.endSec > winStart + 0.05 && c.startSec < winEnd - 0.05
+      );
+    }
   } else if (config.behavior === "manual") {
     durationSec = round3(Math.min(safeClipDur, Math.max(0.5, config.manualDurationSec)));
     overlapsLyrics = firstCueRelSec !== null && durationSec > firstCueRelSec - 0.05;
@@ -482,12 +525,17 @@ export function resolveTitleCardTiming(params: {
 
   const transSec = config.transitionEffect === "none" ? 0 : Math.max(0, config.transitionMs) / 1000;
   const enterSec =
-    config.animateIn && durationSec > 0
+    (config.animateIn || (config.behavior === "custom" && startRelSec > 0.05)) && durationSec > 0
       ? round3(Math.min(transSec, durationSec * 0.45))
       : 0;
   const exitSec =
     config.behavior !== "always" && durationSec > 0
-      ? round3(Math.min(transSec, durationSec * (config.animateIn ? 0.45 : 0.85)))
+      ? round3(
+          Math.min(
+            transSec,
+            durationSec * (enterSec > 0 ? 0.45 : 0.85)
+          )
+        )
       : 0;
 
   const shouldRender = Boolean(config.enabled && hasContent && !skipped && durationSec >= 0.05);
@@ -499,8 +547,8 @@ export function resolveTitleCardTiming(params: {
     skipReason,
     availableIntroSec,
     firstCueRelSec,
-    startSec: round3(safeStart),
-    endSec: round3(safeStart + durationSec),
+    startSec: round3(safeStart + startRelSec),
+    endSec: round3(safeStart + startRelSec + durationSec),
     durationSec,
     enterSec,
     exitSec,
@@ -554,7 +602,27 @@ export function resolveEndCardTiming(params: {
   let durationSec = 0;
   let overlapsLyrics = false;
 
-  if (config.behavior === "manual") {
+  if (config.behavior === "custom") {
+    const fallbackDur = Math.min(safeClipDur, Math.max(0.5, config.manualDurationSec));
+    const rawStart =
+      typeof config.customStartSec === "number" && Number.isFinite(config.customStartSec)
+        ? config.customStartSec
+        : Math.max(0, safeClipDur - fallbackDur);
+    const rawEnd =
+      typeof config.customEndSec === "number" && Number.isFinite(config.customEndSec)
+        ? config.customEndSec
+        : Math.min(safeClipDur, rawStart + fallbackDur);
+    startRelSec = round3(Math.max(0, Math.min(Math.max(0, safeClipDur - 0.25), rawStart)));
+    const clampedEnd = round3(Math.max(startRelSec + 0.25, Math.min(safeClipDur, rawEnd)));
+    durationSec = round3(Math.max(0, clampedEnd - startRelSec));
+    if (lyricsEnabled) {
+      const winStart = safeStart + startRelSec;
+      const winEnd = winStart + durationSec;
+      overlapsLyrics = shiftedCues.some(
+        (c) => c.endSec > winStart + 0.05 && c.startSec < winEnd - 0.05
+      );
+    }
+  } else if (config.behavior === "manual") {
     durationSec = round3(Math.min(safeClipDur, Math.max(0.5, config.manualDurationSec)));
     startRelSec = round3(Math.max(0, safeClipDur - durationSec));
     overlapsLyrics = lastCueRelEndSec !== null && startRelSec < lastCueRelEndSec + 0.05;
@@ -582,14 +650,16 @@ export function resolveEndCardTiming(params: {
     }
   }
 
+  const reachesEnd = startRelSec + durationSec >= safeClipDur - 0.05;
+  const shouldExit = config.animateOut || (config.behavior === "custom" && !reachesEnd);
   const transSec =
     config.transitionEffect === "none" ? 0 : Math.max(0, config.transitionMs) / 1000;
   const enterSec =
     durationSec > 0
-      ? round3(Math.min(transSec, durationSec * (config.animateOut ? 0.45 : 0.85)))
+      ? round3(Math.min(transSec, durationSec * (shouldExit ? 0.45 : 0.85)))
       : 0;
   const exitSec =
-    config.animateOut && durationSec > 0 ? round3(Math.min(transSec, durationSec * 0.45)) : 0;
+    shouldExit && durationSec > 0 ? round3(Math.min(transSec, durationSec * 0.45)) : 0;
 
   const shouldRender = Boolean(config.enabled && hasContent && !skipped && durationSec >= 0.05);
 
@@ -606,7 +676,7 @@ export function resolveEndCardTiming(params: {
     enterSec,
     exitSec,
     overlapsLyrics,
-    holdAtEndBoundary: !config.animateOut,
+    holdAtEndBoundary: !shouldExit,
   };
 }
 

@@ -6,6 +6,7 @@ import {
   normalizeTitleCardConfig,
   normalizeTitleCardText,
   normalizeVisualizerConfig,
+  rescaleBackgroundClipsToDuration,
   type AspectRatio,
   type BackgroundConfig,
   type EndCardConfig,
@@ -14,6 +15,7 @@ import {
   type LoadedPresetViewAssets,
   type LogoConfig,
   type LyricsStyleConfig,
+  type MediaAsset,
   type OverlayLayerId,
   type ParticlesConfig,
   type PresetApplyOptions,
@@ -58,9 +60,13 @@ export function buildPresetSummary(
 ): PresetSummary {
   const activeView = preset.views[preset.aspectRatio] ?? preset.views["16:9"];
   const customizedRatios = ASPECT_RATIOS.filter((ratio) => preset.views[ratio]?.customized);
-  const hasBackgroundImage = ASPECT_RATIOS.some((ratio) =>
-    Boolean(preset.views[ratio]?.media?.backgroundImage)
-  );
+  const hasBackgroundImage = ASPECT_RATIOS.some((ratio) => {
+    const media = preset.views[ratio]?.media;
+    return Boolean(
+      media?.backgroundImage ||
+        (media?.backgroundClipImages && Object.keys(media.backgroundClipImages).length > 0)
+    );
+  });
   const hasLogoImage = ASPECT_RATIOS.some((ratio) =>
     Boolean(preset.views[ratio]?.media?.logoImage)
   );
@@ -89,10 +95,17 @@ function mergePresetViewIntoSnapshot(
   currentView: AspectViewSnapshot,
   presetView: SavedPresetView,
   presetAssets: LoadedPresetViewAssets,
-  options: PresetApplyOptions
+  options: PresetApplyOptions,
+  targetDurationSec?: number
 ): AspectViewSnapshot {
   let nextBgAsset = currentView.bgAsset;
-  let nextBackground: BackgroundConfig = { ...currentView.background };
+  let nextBgAssets: Record<string, MediaAsset> = { ...(currentView.bgAssets ?? {}) };
+  let nextBackground: BackgroundConfig = {
+    ...currentView.background,
+    ...(currentView.background.clips
+      ? { clips: currentView.background.clips.map((c) => ({ ...c })) }
+      : {}),
+  };
   let nextParticles: ParticlesConfig = {
     ...currentView.particles,
     gradientColors: [...currentView.particles.gradientColors],
@@ -179,28 +192,77 @@ function mergePresetViewIntoSnapshot(
   if (options.applyBackground) {
     const normalizedBg = normalizeBackgroundConfig(presetView.background);
     const presetBgAsset = presetAssets.bgAsset;
+    const presetBgAssetsMap = presetAssets.bgAssets ?? {};
+    const hasBundledMultiBg = Object.keys(presetBgAssetsMap).length > 0;
 
-    if (presetBgAsset && options.applyBundledImages) {
-      nextBgAsset = presetBgAsset;
+    // Proportionally rescale multi-BG clips when applying preset to a song of different length
+    const rescaledClips =
+      Array.isArray(normalizedBg.clips) && normalizedBg.clips.length > 0
+        ? typeof targetDurationSec === "number" &&
+          Number.isFinite(targetDurationSec) &&
+          targetDurationSec > 0
+          ? rescaleBackgroundClipsToDuration(normalizedBg.clips, targetDurationSec)
+          : normalizedBg.clips.map((c) => ({ ...c }))
+        : undefined;
+
+    if ((presetBgAsset || hasBundledMultiBg) && options.applyBundledImages) {
+      nextBgAssets = { ...presetBgAssetsMap };
+      if (presetBgAsset) {
+        nextBgAssets[presetBgAsset.id] = presetBgAsset;
+      }
+      const firstClipId = rescaledClips?.[0]?.imageAssetId;
+      nextBgAsset =
+        presetBgAsset ?? (firstClipId ? nextBgAssets[firstClipId] ?? null : null);
       nextBackground = {
         ...normalizedBg,
-        imageAssetId: presetBgAsset.id,
+        imageAssetId: nextBgAsset?.id,
+        ...(rescaledClips
+          ? {
+              clips: rescaledClips.map((c, idx) => ({
+                ...c,
+                imageAssetId:
+                  c.imageAssetId && nextBgAssets[c.imageAssetId]
+                    ? c.imageAssetId
+                    : idx === 0 && nextBgAsset && c.mode === "image"
+                      ? nextBgAsset.id
+                      : undefined,
+                mode:
+                  c.mode === "image" &&
+                  ((c.imageAssetId && nextBgAssets[c.imageAssetId]) ||
+                    (idx === 0 && nextBgAsset))
+                    ? "image"
+                    : "color",
+              })),
+            }
+          : {}),
       };
-    } else if (presetBgAsset && !options.applyBundledImages) {
+    } else if ((presetBgAsset || hasBundledMultiBg) && !options.applyBundledImages) {
       // User explicitly opted to keep current images while applying background styling
       nextBgAsset = currentView.bgAsset;
+      nextBgAssets = { ...(currentView.bgAssets ?? {}) };
       nextBackground = {
         ...normalizedBg,
         imageAssetId: currentView.bgAsset?.id,
         mode: currentView.bgAsset ? currentView.background.mode : "color",
+        clips: undefined,
       };
     } else {
-      // Preset has no bundled background image: preserve current image if any
+      // Preset has no bundled background images (e.g. multi-color sequence or solid color preset)
       nextBgAsset = currentView.bgAsset;
+      nextBgAssets = { ...(currentView.bgAssets ?? {}) };
       nextBackground = {
         ...normalizedBg,
         imageAssetId: currentView.bgAsset?.id,
         mode: currentView.bgAsset ? normalizedBg.mode : "color",
+        ...(rescaledClips
+          ? {
+              clips: rescaledClips.map((c) => ({
+                ...c,
+                mode: "color",
+                imageAssetId: undefined,
+              })),
+            }
+          : {}),
       };
     }
   }
@@ -224,6 +286,7 @@ function mergePresetViewIntoSnapshot(
   return {
     customized: currentView.customized,
     bgAsset: nextBgAsset,
+    bgAssets: nextBgAssets,
     logoAsset: nextLogoAsset,
     charBgAssets: nextCharBgAssets,
     background: nextBackground,
@@ -250,7 +313,8 @@ interface PresetTargetState {
 export function applyPresetToState(
   current: PresetTargetState,
   loaded: LoadedPresetResponse,
-  rawOptions?: Partial<PresetApplyOptions>
+  rawOptions?: Partial<PresetApplyOptions>,
+  targetDurationSec?: number
 ): PresetTargetState {
   const options: PresetApplyOptions = {
     ...DEFAULT_PRESET_APPLY_OPTIONS,
@@ -286,7 +350,13 @@ export function applyPresetToState(
     const sourceAssets = viewAssets?.[activeRatio] ?? { bgAsset: null, logoAsset: null };
 
     const nextViews = updateActiveAspectView(current.views, activeRatio, (prevView) =>
-      mergePresetViewIntoSnapshot(prevView, sourcePresetView, sourceAssets, options)
+      mergePresetViewIntoSnapshot(
+        prevView,
+        sourcePresetView,
+        sourceAssets,
+        options,
+        targetDurationSec
+      )
     );
 
     return {
@@ -305,7 +375,13 @@ export function applyPresetToState(
     const currentView = current.views[ratio];
     const presetView = preset.views[ratio] ?? preset.views[preset.aspectRatio];
     const presetAssets = viewAssets?.[ratio] ?? { bgAsset: null, logoAsset: null };
-    const merged = mergePresetViewIntoSnapshot(currentView, presetView, presetAssets, options);
+    const merged = mergePresetViewIntoSnapshot(
+      currentView,
+      presetView,
+      presetAssets,
+      options,
+      targetDurationSec
+    );
     nextViews[ratio] = {
       ...merged,
       customized: isFullVisualApply

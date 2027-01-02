@@ -365,6 +365,75 @@ export function clipCuesToRange(
     .filter((cue): cue is LyricCue => cue !== null);
 }
 
+export interface MasterTimelineBounds {
+  /** Audio trim range in Source Audio Time [0..fullDurationSec]. */
+  trimRange: ExportTrimRange;
+  /** Master Time offset (seconds >= 0) where the Audio clip begins. */
+  audioStartSec: number;
+  /** Active length of the Audio clip (= trimRange.clipDurationSec). */
+  audioClipDurationSec: number;
+  /** Master Time end of the Audio clip (= audioStartSec + audioClipDurationSec). */
+  audioEndSec: number;
+  /** Silent outro padding after audioEndSec (seconds >= 0). */
+  outroDeadAirSec: number;
+  /** Total Master Timeline duration in seconds (audioStartSec + audioClipDurationSec + outroDeadAirSec). */
+  masterDurationSec: number;
+}
+
+/**
+ * Single source of truth resolving Master Timeline coordinates shared by
+ * Preview, NLE Timeline, Server FFmpeg Export, and Browser WebCodecs Export.
+ */
+export function resolveMasterTimeline(params: {
+  trimRange: ExportTrimRange;
+  introDeadAirSec: number;
+  outroDeadAirSec: number;
+}): MasterTimelineBounds {
+  const { trimRange } = params;
+  const audioStartSec = round3(Math.max(0, Number.isFinite(params.introDeadAirSec) ? params.introDeadAirSec : 0));
+  const audioClipDurationSec = round3(Math.max(0, trimRange.clipDurationSec));
+  const audioEndSec = round3(audioStartSec + audioClipDurationSec);
+  const outroDeadAirSec = round3(Math.max(0, Number.isFinite(params.outroDeadAirSec) ? params.outroDeadAirSec : 0));
+  const masterDurationSec = round3(audioEndSec + outroDeadAirSec);
+
+  return {
+    trimRange,
+    audioStartSec,
+    audioClipDurationSec,
+    audioEndSec,
+    outroDeadAirSec,
+    masterDurationSec,
+  };
+}
+
+/** Maps a Master Timeline timestamp (seconds) into the Audio element's Source Audio Time. */
+export function masterTimeToSourceAudioTime(
+  masterSec: number,
+  bounds: Pick<MasterTimelineBounds, "audioStartSec"> & { trimStartSec: number }
+): number {
+  return round3(bounds.trimStartSec + (masterSec - bounds.audioStartSec));
+}
+
+/** Maps a Source Audio Time timestamp (seconds) onto the Master Timeline. */
+export function sourceAudioTimeToMasterTime(
+  sourceSec: number,
+  bounds: Pick<MasterTimelineBounds, "audioStartSec"> & { trimStartSec: number }
+): number {
+  return round3(bounds.audioStartSec + (sourceSec - bounds.trimStartSec));
+}
+
+/** Returns true when `masterSec` falls inside the active Audio clip range `[audioStartSec, audioEndSec]`. */
+export function isMasterTimeInAudioRange(
+  masterSec: number,
+  bounds: Pick<MasterTimelineBounds, "audioStartSec" | "audioEndSec">
+): boolean {
+  if (bounds.audioEndSec <= bounds.audioStartSec + 0.001) return false;
+  return (
+    masterSec >= bounds.audioStartSec - 0.001 &&
+    masterSec <= bounds.audioEndSec + 0.001
+  );
+}
+
 /**
  * Unified cue preparation pipeline for export & overlay renderers:
  * sanitizes, applies global timing offset, clips to optional [trimStartSec, trimEndSec],

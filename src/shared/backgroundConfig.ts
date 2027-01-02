@@ -1,12 +1,15 @@
 import type {
+  BackgroundClip,
+  BackgroundClipTransition,
   BackgroundConfig,
   BackgroundEffect,
   BackgroundFit,
   BackgroundMirrorMode,
   BackgroundOverlayMode,
+  BackgroundVisualFields,
   LogoConfig,
 } from "./types.js";
-import { clampNumber, normalizeHexColor } from "./colorUtils.js";
+import { clampNumber, normalizeHexColor, round3 } from "./colorUtils.js";
 
 export const LOGO_POS_MIN = -0.5;
 export const LOGO_POS_MAX = 1.5;
@@ -86,9 +89,9 @@ export function isBackgroundImageVisible(
   return Boolean(hasBgAsset && background.mode === "image" && background.imageVisible !== false);
 }
 
-export function normalizeBackgroundConfig(
-  raw?: Partial<BackgroundConfig> | null
-): BackgroundConfig {
+export function normalizeBackgroundVisualFields(
+  raw?: Partial<BackgroundVisualFields> | null
+): BackgroundVisualFields {
   const src = raw ?? {};
   const fit: BackgroundFit =
     typeof src.fit === "string" && VALID_FITS.has(src.fit) ? (src.fit as BackgroundFit) : "cover";
@@ -209,6 +212,42 @@ export function normalizeBackgroundConfig(
         DEFAULT_BACKGROUND_EXTRAS.rotation
       )
     ),
+  };
+}
+
+export function normalizeBackgroundConfig(
+  raw?: Partial<BackgroundConfig> | null
+): BackgroundConfig {
+  const base = normalizeBackgroundVisualFields(raw);
+  const rawClips = raw?.clips;
+  if (!Array.isArray(rawClips) || rawClips.length === 0) {
+    return base;
+  }
+
+  const normalizedClips: BackgroundClip[] = rawClips.map((c, idx) => {
+    const visual = normalizeBackgroundVisualFields(c);
+    const startSec = round3(Math.max(0, Number.isFinite(c?.startSec) ? Number(c.startSec) : 0));
+    const endSec = round3(
+      Math.max(startSec + 0.25, Number.isFinite(c?.endSec) ? Number(c.endSec) : startSec + 5)
+    );
+    const transitionOut: BackgroundClipTransition =
+      c?.transitionOut === "crossfade" ? "crossfade" : "cut";
+    const transitionOutMs = Math.round(
+      clampNumber(c?.transitionOutMs ?? 500, 0, 2000, 500)
+    );
+    return {
+      ...visual,
+      id: typeof c?.id === "string" && c.id.trim() ? c.id.trim() : `bgc_${idx}`,
+      startSec,
+      endSec,
+      transitionOut,
+      transitionOutMs,
+    };
+  });
+
+  return {
+    ...base,
+    clips: normalizedClips,
   };
 }
 
