@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   FileAudio,
   FileText,
   Loader2,
   Music,
-  PanelLeftClose,
   Sparkles,
   Upload,
   Wand2,
@@ -34,6 +34,7 @@ interface MediaPanelProps {
   lyricsStatusMessage: string;
   hasApiKey: boolean;
   hasCues: boolean;
+  cueCount?: number;
   onUploadAudio: (file: File) => void;
   onChangeLanguage: (code: string) => void;
   onChangeCustomLanguage: (value: string) => void;
@@ -45,7 +46,7 @@ interface MediaPanelProps {
   onImportSubtitleText: (text: string) => void;
   onDropError: (message: string) => void;
   onOpenSettings: () => void;
-  onCollapseSidebar?: () => void;
+  onViewLyrics?: () => void;
 }
 
 export const MediaPanel = memo(function MediaPanel({
@@ -59,6 +60,7 @@ export const MediaPanel = memo(function MediaPanel({
   lyricsStatusMessage,
   hasApiKey,
   hasCues,
+  cueCount,
   onUploadAudio,
   onChangeLanguage,
   onChangeCustomLanguage,
@@ -70,7 +72,7 @@ export const MediaPanel = memo(function MediaPanel({
   onImportSubtitleText,
   onDropError,
   onOpenSettings,
-  onCollapseSidebar,
+  onViewLyrics,
 }: MediaPanelProps) {
   const [sourceTab, setSourceTab] = useState<LyricsSourceTab>("paste");
   const [importText, setImportText] = useState("");
@@ -126,28 +128,8 @@ export const MediaPanel = memo(function MediaPanel({
   );
 
   return (
-    <aside className="flex h-full min-h-0 flex-col bg-[#1d1d1d]">
-      {/* Compact Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#191919] px-3">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-          Inputs
-        </span>
-        {onCollapseSidebar && (
-          <button
-            type="button"
-            onClick={onCollapseSidebar}
-            className="rounded p-1 text-neutral-400 transition hover:bg-white/[0.06] hover:text-white"
-            title="Collapse Inputs sidebar"
-            aria-label="Collapse Inputs sidebar"
-          >
-            <PanelLeftClose className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-
-      {/* Scrollable Body: Audio Track + Lyrics Source only */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        {/* 1. Audio Track */}
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+      {/* 1. Audio Track */}
         <section
           {...audioDrop.dropProps}
           className={`relative shrink-0 rounded-lg border bg-[#242424] p-3 transition-colors ${
@@ -488,12 +470,23 @@ export const MediaPanel = memo(function MediaPanel({
           )}
 
           {!isProcessingLyrics && lyricsStatusMessage && (
-            <div className="mt-2 rounded border border-white/[0.08] bg-[#1a1a1a] px-2.5 py-1.5 text-[11px] text-neutral-300">
-              {lyricsStatusMessage}
+            <div className="mt-2 space-y-1.5 rounded border border-white/[0.08] bg-[#1a1a1a] px-2.5 py-2 text-[11px] text-neutral-300">
+              <div>{lyricsStatusMessage}</div>
+              {hasCues && onViewLyrics && (
+                <button
+                  type="button"
+                  onClick={onViewLyrics}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#FF6600] transition hover:text-amber-300"
+                >
+                  <span>
+                    View {cueCount && cueCount > 0 ? `${cueCount} ` : ""}in Lyrics
+                  </span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              )}
             </div>
           )}
         </section>
-      </div>
-    </aside>
+    </div>
   );
 });

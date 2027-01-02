@@ -727,11 +727,11 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 type="button"
                 onClick={onOpenLeftSidebar}
                 className="flex items-center gap-1 rounded-md border border-white/[0.12] bg-[#202020]/95 px-2 py-1 text-[11px] font-medium text-neutral-200 shadow transition hover:border-[#3771C8] hover:text-white"
-                title="Expand Inputs sidebar"
-                aria-label="Expand Inputs sidebar"
+                title="Expand Content sidebar"
+                aria-label="Expand Content sidebar"
               >
                 <PanelLeftOpen className="h-3.5 w-3.5 text-[#3771C8]" />
-                <span>Inputs</span>
+                <span>Content</span>
               </button>
             )}
             <LayerVisibilityBar

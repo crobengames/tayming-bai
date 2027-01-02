@@ -61,7 +61,7 @@ function TokenTimeInput({
           e.currentTarget.blur();
         }
       }}
-      className={`w-14 rounded border bg-[#161616] px-1 py-0.5 text-center font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none ${
+      className={`w-[54px] rounded border bg-[#161616] px-1 py-0.5 text-center font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none ${
         draft.hasError ? "border-red-500/80" : "border-[#3c3c3c]"
       }`}
       title={title}
@@ -296,7 +296,7 @@ export const CueWordTimingDrawer = memo(function CueWordTimingDrawer({
               </button>
 
               {!tapActive && (
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-0.5">
                   <TokenTimeInput
                     valueSec={tok.startSec}
                     title="Token start time"

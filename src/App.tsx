@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Film, ListMusic, Palette, PanelRightClose } from "lucide-react";
+import { Film, ListMusic, Music, Palette, PanelLeftClose, PanelRightClose } from "lucide-react";
 import {
   DEFAULT_GEMINI_MODEL,
   type AppServerConfig,
@@ -60,10 +60,15 @@ import { SettingsModal } from "./components/SettingsModal";
 import { StudioHeader } from "./components/StudioHeader";
 import { StylePanel, type StyleSubTab } from "./components/StylePanel";
 
-type RightTab = "lyrics" | "style" | "export";
+type LeftTab = "inputs" | "lyrics";
+type RightTab = "style" | "export";
 
-const RIGHT_TABS: Array<{ id: RightTab; label: string; icon: typeof ListMusic }> = [
+const LEFT_TABS: Array<{ id: LeftTab; label: string; icon: typeof Music }> = [
+  { id: "inputs", label: "Inputs", icon: Music },
   { id: "lyrics", label: "Lyrics", icon: ListMusic },
+];
+
+const RIGHT_TABS: Array<{ id: RightTab; label: string; icon: typeof Palette }> = [
   { id: "style", label: "Style", icon: Palette },
   { id: "export", label: "Export", icon: Film },
 ];
@@ -83,7 +88,8 @@ export default function App() {
   const [browserBannerDismissed, setBrowserBannerDismissed] = useState(false);
   const { settings, setSettings } = useClientSettings(serverConfig.defaultModel);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [rightTab, setRightTab] = useState<RightTab>("lyrics");
+  const [leftTab, setLeftTab] = useState<LeftTab>("inputs");
+  const [rightTab, setRightTab] = useState<RightTab>("style");
   const [styleSubTab, setStyleSubTab] = useState<StyleSubTab>("lyrics");
   const [toastError, setToastError] = useState("");
   const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
@@ -206,15 +212,16 @@ export default function App() {
   const { peaks: waveformPeaks, isLoading: isWaveformLoading } = useAudioWaveform(audioAsset);
   const { track: visualizerTrack } = useAudioVisualizerData(audioAsset);
 
-  // Gemini lyrics jobs
+  // Gemini lyrics jobs (never auto-switch tabs; cue count badge + inline link signal readiness)
   const handleCuesReady = useCallback(
     (nextCues: LyricCue[]) => {
       commitEditor((prev) => ({ ...prev, cues: nextCues }));
-      setRightTab("lyrics");
-      sidebarLayout.openRight();
     },
-    [commitEditor, sidebarLayout.openRight]
+    [commitEditor]
   );
+
+  const handleOpenLeftInputs = useCallback(() => setLeftTab("inputs"), []);
+  const handleOpenLeftLyrics = useCallback(() => setLeftTab("lyrics"), []);
 
   const lyricsJobs = useLyricsJobs({
     audioAsset,
@@ -730,47 +737,111 @@ export default function App() {
 
       {/* Main 3-Pane Collapsible & Drag-Resizable Studio */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left: Clean Inputs Sidebar (Audio + Lyrics Source) */}
+        {/* Left: Collapsible & Resizable Content Sidebar (Inputs | Lyrics) */}
         {sidebarLayout.leftOpen && (
           <>
-            <div
-              className="h-full min-h-0 shrink-0"
+            <aside
+              className="flex h-full min-h-0 shrink-0 flex-col bg-[#1d1d1d]"
               style={{ width: `${sidebarLayout.leftWidth}px` }}
             >
-              <MediaPanel
-                audioAsset={audioAsset}
-                languageCode={languageCode}
-                customLanguage={customLanguage}
-                pastedLyrics={pastedLyrics}
-                isUploadingAudio={uploads.isUploadingAudio}
-                isProcessingLyrics={lyricsJobs.isProcessingLyrics}
-                lyricsJob={lyricsJobs.lyricsJob}
-                lyricsStatusMessage={lyricsJobs.lyricsStatusMessage}
-                hasApiKey={hasApiKey}
-                hasCues={cues.length > 0}
-                onUploadAudio={uploads.handleUploadAudio}
-                onChangeLanguage={editorActions.handleChangeLanguage}
-                onChangeCustomLanguage={editorActions.handleChangeCustomLanguage}
-                onChangePastedLyrics={editorActions.handleChangePastedLyrics}
-                onGenerateLyrics={handleGenerateLyrics}
-                onAlignLyrics={handleAlignLyrics}
-                onCancelLyrics={lyricsJobs.handleCancelLyrics}
-                onImportSubtitleFile={lyricsJobs.handleImportSubtitleFile}
-                onImportSubtitleText={handleImportSubtitleText}
-                onDropError={setToastError}
-                onOpenSettings={handleOpenSettings}
-                onCollapseSidebar={sidebarLayout.toggleLeft}
-              />
-            </div>
+              <div className="flex h-9 shrink-0 items-center border-b border-white/[0.08] bg-[#191919] text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={sidebarLayout.toggleLeft}
+                  className="mx-1.5 rounded p-1 text-neutral-400 transition hover:bg-white/[0.06] hover:text-white"
+                  title="Collapse Content sidebar"
+                  aria-label="Collapse Content sidebar"
+                >
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                </button>
+                <div className="grid h-full flex-1 grid-cols-2">
+                  {LEFT_TABS.map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setLeftTab(id)}
+                      className={`flex items-center justify-center gap-1.5 border-b-2 transition ${
+                        leftTab === id
+                          ? "border-[#FF6600] bg-[#222222] text-white"
+                          : "border-transparent text-neutral-400 hover:text-neutral-200"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{label}</span>
+                      {id === "lyrics" && cues.length > 0 && (
+                        <span
+                          className={`rounded-full px-1.5 py-px font-mono text-[10px] leading-tight ${
+                            leftTab === "lyrics"
+                              ? "bg-[#FF6600]/20 text-amber-200"
+                              : "bg-white/[0.08] text-neutral-300"
+                          }`}
+                        >
+                          {cues.length}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
+                {leftTab === "inputs" && (
+                  <MediaPanel
+                    audioAsset={audioAsset}
+                    languageCode={languageCode}
+                    customLanguage={customLanguage}
+                    pastedLyrics={pastedLyrics}
+                    isUploadingAudio={uploads.isUploadingAudio}
+                    isProcessingLyrics={lyricsJobs.isProcessingLyrics}
+                    lyricsJob={lyricsJobs.lyricsJob}
+                    lyricsStatusMessage={lyricsJobs.lyricsStatusMessage}
+                    hasApiKey={hasApiKey}
+                    hasCues={cues.length > 0}
+                    cueCount={cues.length}
+                    onUploadAudio={uploads.handleUploadAudio}
+                    onChangeLanguage={editorActions.handleChangeLanguage}
+                    onChangeCustomLanguage={editorActions.handleChangeCustomLanguage}
+                    onChangePastedLyrics={editorActions.handleChangePastedLyrics}
+                    onGenerateLyrics={handleGenerateLyrics}
+                    onAlignLyrics={handleAlignLyrics}
+                    onCancelLyrics={lyricsJobs.handleCancelLyrics}
+                    onImportSubtitleFile={lyricsJobs.handleImportSubtitleFile}
+                    onImportSubtitleText={handleImportSubtitleText}
+                    onDropError={setToastError}
+                    onOpenSettings={handleOpenSettings}
+                    onViewLyrics={handleOpenLeftLyrics}
+                  />
+                )}
+                {leftTab === "lyrics" && (
+                  <CueEditor
+                    cues={cues}
+                    offsetMs={exportConfig.offsetMs}
+                    playbackStore={playback.playbackStore}
+                    duration={playback.duration}
+                    outputName={exportConfig.outputName}
+                    lyricsVisible={style.enabled !== false}
+                    defaultFontFamily={style.fontFamily}
+                    karaokeUnit={style.karaokeUnit ?? "syllable"}
+                    hasAudio={Boolean(audioAsset)}
+                    isProcessingLyrics={lyricsJobs.isProcessingLyrics}
+                    onChangeCues={editorActions.handleChangeCues}
+                    onSeek={playback.handleSeek}
+                    onPlayFrom={playback.handlePlayFrom}
+                    onAlignWords={handleAlignWords}
+                    onGoToInputs={handleOpenLeftInputs}
+                  />
+                )}
+              </div>
+            </aside>
 
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize Inputs sidebar"
+              aria-label="Resize Content sidebar"
               data-resizing={sidebarLayout.resizingSide === "left"}
               onPointerDown={sidebarLayout.handleLeftSplitterPointerDown}
               onDoubleClick={sidebarLayout.resetLeftWidth}
-              title="Drag to resize Inputs sidebar (double-click to reset)"
+              title="Drag to resize Content sidebar (double-click to reset)"
               className="sidebar-splitter"
             />
           </>
@@ -881,7 +952,7 @@ export default function App() {
               style={{ width: `${sidebarLayout.rightWidth}px` }}
             >
               <div className="flex h-9 shrink-0 items-center border-b border-white/[0.08] bg-[#191919] text-xs font-medium">
-                <div className="grid flex-1 grid-cols-3 h-full">
+                <div className="grid h-full flex-1 grid-cols-2">
                   {RIGHT_TABS.map(({ id, label, icon: Icon }) => (
                     <button
                       key={id}
@@ -910,24 +981,6 @@ export default function App() {
               </div>
 
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-                {rightTab === "lyrics" && (
-                  <CueEditor
-                    cues={cues}
-                    offsetMs={exportConfig.offsetMs}
-                    playbackStore={playback.playbackStore}
-                    duration={playback.duration}
-                    outputName={exportConfig.outputName}
-                    lyricsVisible={style.enabled !== false}
-                    defaultFontFamily={style.fontFamily}
-                    karaokeUnit={style.karaokeUnit ?? "syllable"}
-                    hasAudio={Boolean(audioAsset)}
-                    isProcessingLyrics={lyricsJobs.isProcessingLyrics}
-                    onChangeCues={editorActions.handleChangeCues}
-                    onSeek={playback.handleSeek}
-                    onPlayFrom={playback.handlePlayFrom}
-                    onAlignWords={handleAlignWords}
-                  />
-                )}
                 {rightTab === "style" && (
                   <StylePanel
                     activeSubTab={styleSubTab}
