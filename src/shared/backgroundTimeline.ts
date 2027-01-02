@@ -481,14 +481,134 @@ function buildEqualSplitClips(
   return created;
 }
 
+interface BackgroundClipSideDropTarget {
+  clipIndex: number;
+  clipId: string;
+  indicatorTimeSec: number;
+  highlightStartSec: number;
+  highlightEndSec: number;
+}
+
+export type BackgroundDropTarget =
+  | {
+      kind: "replace-blank";
+      indicatorTimeSec: number;
+      rangeStartSec: number;
+      rangeEndSec: number;
+    }
+  | ({ kind: "insert-before" } & BackgroundClipSideDropTarget)
+  | ({ kind: "insert-after" } & BackgroundClipSideDropTarget)
+  | {
+      kind: "gap";
+      indicatorTimeSec: number;
+      insertIndex: number;
+    };
+
+/**
+ * Resolves where dropped background image(s) will land for a given cursor time on the BG track:
+ * - Single untouched full-length solid-color background (or empty track): replaces the blank background across the full timeline.
+ * - Hovering the left half of an existing clip (`dropTime < midpoint`): places dropped image(s) to the left of that clip.
+ * - Hovering the right half of an existing clip (`dropTime >= midpoint`): places dropped image(s) to the right of that clip.
+ * - Hovering an explicit empty gap: inserts into that gap.
+ */
+export function resolveBackgroundDropTarget(
+  clips: readonly BackgroundClip[],
+  dropTimeSec: number,
+  masterDurationSec: number
+): BackgroundDropTarget {
+  const safeMaster = round3(
+    Number.isFinite(masterDurationSec) && masterDurationSec > 0
+      ? Math.max(MIN_BACKGROUND_CLIP_SEC, masterDurationSec)
+      : DEFAULT_BACKGROUND_FALLBACK_DURATION_SEC
+  );
+  const safeDrop = round3(Math.max(0, Number.isFinite(dropTimeSec) ? dropTimeSec : 0));
+
+  const isSingleFullUntouchedColor =
+    clips.length === 1 &&
+    clips[0].mode === "color" &&
+    !clips[0].imageAssetId &&
+    clips[0].startSec <= 0.05 &&
+    clips[0].endSec >= safeMaster - 0.05;
+
+  if (clips.length === 0 || isSingleFullUntouchedColor) {
+    const rangeEnd = round3(Math.max(safeMaster, clips[0]?.endSec ?? safeMaster));
+    return {
+      kind: "replace-blank",
+      indicatorTimeSec: 0,
+      rangeStartSec: 0,
+      rangeEndSec: rangeEnd,
+    };
+  }
+
+  let hostIdx = clips.findIndex((c) => safeDrop >= c.startSec && safeDrop < c.endSec);
+  if (hostIdx === -1) {
+    hostIdx = clips.findIndex(
+      (c) => safeDrop >= c.startSec - 0.01 && safeDrop <= c.endSec + 0.01
+    );
+  }
+
+  if (hostIdx !== -1) {
+    const host = clips[hostIdx];
+    const mid = round3((host.startSec + host.endSec) / 2);
+    if (safeDrop < mid) {
+      return {
+        kind: "insert-before",
+        clipIndex: hostIdx,
+        clipId: host.id,
+        indicatorTimeSec: host.startSec,
+        highlightStartSec: host.startSec,
+        highlightEndSec: mid,
+      };
+    }
+    return {
+      kind: "insert-after",
+      clipIndex: hostIdx,
+      clipId: host.id,
+      indicatorTimeSec: host.endSec,
+      highlightStartSec: mid,
+      highlightEndSec: host.endSec,
+    };
+  }
+
+  let insertIndex = clips.findIndex((c) => c.startSec > safeDrop);
+  if (insertIndex === -1) insertIndex = clips.length;
+  return {
+    kind: "gap",
+    indicatorTimeSec: safeDrop,
+    insertIndex,
+  };
+}
+
+/**
+ * Computes the destination index when dragging an existing BG clip horizontally across sibling clips.
+ * Crossing onto the left half of an earlier clip places it to that clip's left; crossing onto the
+ * right half of a later clip places it to that clip's right.
+ */
+export function computeBgClipReorderTargetIndex(
+  clips: readonly BackgroundClip[],
+  origIdx: number,
+  cursorSec: number
+): number {
+  let targetIdx = origIdx;
+  for (let i = 0; i < clips.length; i++) {
+    const mid = (clips[i].startSec + clips[i].endSec) / 2;
+    if (i < origIdx && cursorSec < mid) {
+      targetIdx = i;
+      break;
+    }
+    if (i > origIdx && cursorSec >= mid) {
+      targetIdx = i;
+    }
+  }
+  return targetIdx;
+}
+
 /**
  * Inserts one or more dropped image clips onto the BG timeline at `dropTimeSec`:
- * - If the track holds only a single untouched solid-color clip and drop is near 0:00 (< 0.5s),
- *   replaces it across the full timeline divided equally among the dropped clips.
- * - If dropped inside an existing clip, splits its remaining duration (dropTime -> clip.endSec)
- *   equally across all dropped clips (without destroying existing image clips near start).
- * - If dropped inside an explicit gap (before first clip, between clips, or after last clip),
- *   fills from dropTime to the next clip (or masterDurationSec) equally.
+ * - On an empty track or single untouched full-length solid-color clip, replaces it across the full timeline.
+ * - On the left half of an existing clip, places the dropped image(s) immediately to its left, sharing that clip's time range equally.
+ * - On the right half of an existing clip, places the dropped image(s) immediately to its right, sharing that clip's time range equally.
+ * - Inside an explicit empty gap (before first clip, between clips, or after last clip), fills that gap equally.
  */
 export function insertBackgroundClipsAtTime(
   clips: readonly BackgroundClip[],
@@ -506,101 +626,128 @@ export function insertBackgroundClipsAtTime(
       : DEFAULT_BACKGROUND_FALLBACK_DURATION_SEC
   );
   const safeDrop = round3(Math.max(0, Number.isFinite(dropTimeSec) ? dropTimeSec : 0));
+  const target = resolveBackgroundDropTarget(clips, safeDrop, safeMaster);
 
-  // Untouched single solid-color clip + drop near start -> fill full timeline
-  const isSingleUntouchedColor =
-    clips.length === 1 &&
-    clips[0].mode === "color" &&
-    !clips[0].imageAssetId &&
-    clips[0].startSec <= 0.05;
-
-  if (clips.length === 0 || (isSingleUntouchedColor && safeDrop < 0.5)) {
+  if (target.kind === "replace-blank") {
     const base = clips[0];
-    const rangeEnd = Math.max(safeMaster, base?.endSec ?? safeMaster);
-    const created = buildEqualSplitClips(base, overridesList, 0, rangeEnd);
+    const created = buildEqualSplitClips(
+      base,
+      overridesList,
+      target.rangeStartSec,
+      target.rangeEndSec
+    );
     return { clips: created, addedClipIds: created.map((c) => c.id) };
   }
 
   const next = clips.map(cloneBackgroundClip);
-  const hostIdx = next.findIndex((c) => safeDrop >= c.startSec - 0.01 && safeDrop <= c.endSec + 0.01);
 
-  if (hostIdx !== -1) {
+  if (target.kind === "insert-before" || target.kind === "insert-after") {
+    const hostIdx = target.clipIndex;
     const host = next[hostIdx];
     const trailingTrans = {
       transitionOut: host.transitionOut,
       transitionOutMs: host.transitionOutMs,
     };
+    const totalSlots = overridesList.length + 1;
+    const minNeeded = round3(totalSlots * MIN_BACKGROUND_CLIP_SEC);
+    const hostSpan = round3(host.endSec - host.startSec);
 
-    // Case 1: Comfortably inside host clip -> split host at safeDrop, fill [safeDrop, host.endSec]
-    if (
-      safeDrop >= host.startSec + MIN_BACKGROUND_CLIP_SEC - 0.01 &&
-      host.endSec - safeDrop >= MIN_BACKGROUND_CLIP_SEC
-    ) {
-      const splitAt = round3(Math.max(host.startSec + MIN_BACKGROUND_CLIP_SEC, safeDrop));
-      const updatedHost: BackgroundClip = {
-        ...cloneBackgroundClip(host),
-        endSec: splitAt,
-        transitionOut: "cut",
-      };
-      const inserted = buildEqualSplitClips(host, overridesList, splitAt, host.endSec, trailingTrans);
-      next.splice(hostIdx, 1, updatedHost, ...inserted);
-      return { clips: next, addedClipIds: inserted.map((c) => c.id) };
-    }
+    let rangeStart = host.startSec;
+    let rangeEnd = host.endSec;
 
-    // Case 2: Dropped right at start of a solid color clip -> replace that color clip's span
-    if (safeDrop < host.startSec + MIN_BACKGROUND_CLIP_SEC && host.mode === "color" && !host.imageAssetId) {
-      const inserted = buildEqualSplitClips(host, overridesList, host.startSec, host.endSec, trailingTrans);
-      next.splice(hostIdx, 1, ...inserted);
-      return { clips: next, addedClipIds: inserted.map((c) => c.id) };
-    }
+    if (target.kind === "insert-before") {
+      if (hostSpan < minNeeded) {
+        const prevClip = hostIdx > 0 ? next[hostIdx - 1] : undefined;
+        const minRangeStart = prevClip ? prevClip.endSec : 0;
+        const deficit = round3(minNeeded - hostSpan);
+        const borrowLeft = Math.min(deficit, Math.max(0, round3(rangeStart - minRangeStart)));
+        rangeStart = round3(rangeStart - borrowLeft);
+        if (rangeEnd - rangeStart < minNeeded) {
+          rangeEnd = round3(rangeStart + minNeeded);
+        }
+      }
 
-    // Case 3: Dropped right at start of an existing image clip -> share its span without deleting it
-    if (safeDrop < host.startSec + MIN_BACKGROUND_CLIP_SEC) {
-      const totalSlots = overridesList.length + 1;
-      const span = Math.max(totalSlots * MIN_BACKGROUND_CLIP_SEC, host.endSec - host.startSec);
-      const insertedEnd = round3(host.startSec + (span * overridesList.length) / totalSlots);
-      const inserted = buildEqualSplitClips(host, overridesList, host.startSec, insertedEnd);
+      const effectiveSpan = round3(rangeEnd - rangeStart);
+      const insertedEnd = round3(
+        Math.min(
+          rangeEnd - MIN_BACKGROUND_CLIP_SEC,
+          Math.max(
+            rangeStart + overridesList.length * MIN_BACKGROUND_CLIP_SEC,
+            rangeStart + (effectiveSpan * overridesList.length) / totalSlots
+          )
+        )
+      );
+      const inserted = buildEqualSplitClips(host, overridesList, rangeStart, insertedEnd);
       const shiftedHost: BackgroundClip = {
         ...cloneBackgroundClip(host),
         startSec: inserted[inserted.length - 1].endSec,
-        endSec: round3(Math.max(inserted[inserted.length - 1].endSec + MIN_BACKGROUND_CLIP_SEC, host.endSec)),
+        endSec: round3(
+          Math.max(inserted[inserted.length - 1].endSec + MIN_BACKGROUND_CLIP_SEC, rangeEnd)
+        ),
       };
       next.splice(hostIdx, 1, ...inserted, shiftedHost);
+
+      let prevEnd = shiftedHost.endSec;
+      for (let i = hostIdx + overridesList.length + 1; i < next.length; i++) {
+        if (next[i].startSec < prevEnd) {
+          const dur = Math.max(MIN_BACKGROUND_CLIP_SEC, round3(next[i].endSec - next[i].startSec));
+          next[i] = { ...next[i], startSec: prevEnd, endSec: round3(prevEnd + dur) };
+        }
+        prevEnd = next[i].endSec;
+      }
       return { clips: next, addedClipIds: inserted.map((c) => c.id) };
     }
 
-    // Case 4: Dropped right near host.endSec -> fill trailing gap if available, else divide host
-    const afterClip = next[hostIdx + 1];
-    const gapLimit = afterClip ? afterClip.startSec : safeMaster;
-    if (gapLimit - host.endSec >= MIN_BACKGROUND_CLIP_SEC) {
-      const inserted = buildEqualSplitClips(host, overridesList, host.endSec, gapLimit);
-      next.splice(hostIdx + 1, 0, ...inserted);
-      return { clips: next, addedClipIds: inserted.map((c) => c.id) };
+    // target.kind === "insert-after"
+    if (hostSpan < minNeeded) {
+      const afterClip = hostIdx < next.length - 1 ? next[hostIdx + 1] : undefined;
+      const maxFreeRight = afterClip ? afterClip.startSec : Math.max(safeMaster, host.endSec);
+      const deficit = round3(minNeeded - hostSpan);
+      const borrowRight = Math.min(deficit, Math.max(0, round3(maxFreeRight - rangeEnd)));
+      rangeEnd = round3(rangeEnd + borrowRight);
+      if (rangeEnd - rangeStart < minNeeded) {
+        rangeEnd = round3(rangeStart + minNeeded);
+      }
     }
 
-    const totalSlots = overridesList.length + 1;
-    const span = host.endSec - host.startSec;
+    const effectiveSpan = round3(rangeEnd - rangeStart);
     const hostNewEnd = round3(
-      Math.max(host.startSec + MIN_BACKGROUND_CLIP_SEC, host.startSec + span / totalSlots)
+      Math.max(
+        rangeStart + MIN_BACKGROUND_CLIP_SEC,
+        Math.min(
+          rangeEnd - overridesList.length * MIN_BACKGROUND_CLIP_SEC,
+          rangeStart + effectiveSpan / totalSlots
+        )
+      )
     );
     const updatedHost: BackgroundClip = {
       ...cloneBackgroundClip(host),
       endSec: hostNewEnd,
       transitionOut: "cut",
     };
-    const inserted = buildEqualSplitClips(host, overridesList, hostNewEnd, host.endSec, trailingTrans);
+    const inserted = buildEqualSplitClips(host, overridesList, hostNewEnd, rangeEnd, trailingTrans);
     next.splice(hostIdx, 1, updatedHost, ...inserted);
+
+    let prevEnd = inserted[inserted.length - 1].endSec;
+    for (let i = hostIdx + overridesList.length + 1; i < next.length; i++) {
+      if (next[i].startSec < prevEnd) {
+        const dur = Math.max(MIN_BACKGROUND_CLIP_SEC, round3(next[i].endSec - next[i].startSec));
+        next[i] = { ...next[i], startSec: prevEnd, endSec: round3(prevEnd + dur) };
+      }
+      prevEnd = next[i].endSec;
+    }
     return { clips: next, addedClipIds: inserted.map((c) => c.id) };
   }
 
   // Dropped in an explicit gap (before first clip, between clips, or after last clip)
-  let insertIdx = next.findIndex((c) => c.startSec > safeDrop);
-  if (insertIdx === -1) insertIdx = next.length;
-
+  const insertIdx = target.insertIndex;
   const prevClip = insertIdx > 0 ? next[insertIdx - 1] : undefined;
   const nextClip = insertIdx < next.length ? next[insertIdx] : undefined;
   const gapStart = round3(Math.max(prevClip ? prevClip.endSec : 0, safeDrop));
-  const defaultSpan = Math.max(overridesList.length * 3, overridesList.length * MIN_BACKGROUND_CLIP_SEC);
+  const defaultSpan = Math.max(
+    overridesList.length * 3,
+    overridesList.length * MIN_BACKGROUND_CLIP_SEC
+  );
   const gapEnd = nextClip
     ? nextClip.startSec
     : safeMaster - gapStart >= MIN_BACKGROUND_CLIP_SEC
@@ -609,7 +756,12 @@ export function insertBackgroundClipsAtTime(
   const effectiveStart =
     gapEnd - gapStart >= overridesList.length * MIN_BACKGROUND_CLIP_SEC
       ? gapStart
-      : round3(Math.max(prevClip ? prevClip.endSec : 0, gapEnd - overridesList.length * MIN_BACKGROUND_CLIP_SEC));
+      : round3(
+          Math.max(
+            prevClip ? prevClip.endSec : 0,
+            gapEnd - overridesList.length * MIN_BACKGROUND_CLIP_SEC
+          )
+        );
 
   const inserted = buildEqualSplitClips(prevClip ?? nextClip, overridesList, effectiveStart, gapEnd);
   next.splice(insertIdx, 0, ...inserted);

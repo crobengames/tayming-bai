@@ -14,9 +14,11 @@ import {
   DEFAULT_BACKGROUND_TRANSITION_MS,
   MIN_BACKGROUND_CLIP_SEC,
   canSplitBackgroundClipAtTime,
+  computeBgClipReorderTargetIndex,
   computeClipCrossfadeSec,
   moveResizeBackgroundClip,
   reorderBackgroundClips,
+  resolveBackgroundDropTarget,
   type BackgroundClip,
   type EndCardConfig,
   type ExportConfig,
@@ -809,19 +811,9 @@ export const NleTimeline = memo(function NleTimeline({
 
         if (mode === "move") {
           if (baseClips.length > 1) {
-            // Reorder when dragged across a sibling clip's midpoint
+            // Reorder when dragged across a sibling clip's midpoint (left half -> left, right half -> right)
             const cursorSec = clientXToMasterTime(ev.clientX);
-            let targetIdx = origIdx;
-            for (let i = 0; i < baseClips.length; i++) {
-              const mid = (baseClips[i].startSec + baseClips[i].endSec) / 2;
-              if (i < origIdx && cursorSec < mid) {
-                targetIdx = i;
-                break;
-              }
-              if (i > origIdx && cursorSec > mid) {
-                targetIdx = i;
-              }
-            }
+            const targetIdx = computeBgClipReorderTargetIndex(baseClips, origIdx, cursorSec);
             if (targetIdx !== origIdx) {
               const reordered = reorderBackgroundClips(baseClips, origIdx, targetIdx);
               setSnapGuideSec(null);
@@ -1174,6 +1166,11 @@ export const NleTimeline = memo(function NleTimeline({
   );
 
   const isZoomed = viewport.zoom > WAVEFORM_MIN_ZOOM + 1e-4;
+
+  const fileDropTarget = useMemo(() => {
+    if (fileDropTimeSec === null) return null;
+    return resolveBackgroundDropTarget(bgClips, fileDropTimeSec, timelineDurationSec);
+  }, [bgClips, fileDropTimeSec, timelineDurationSec]);
 
   const renderTrackLockButton = (
     track: keyof TimelineTrackLocks,
@@ -1667,30 +1664,76 @@ export const NleTimeline = memo(function NleTimeline({
             })}
 
             {/* Live Image Drop Target Indicator on BG Track */}
-            {fileDropTimeSec !== null && (
-              <>
-                <div
-                  aria-hidden="true"
-                  style={{ left: `${timeToPct(fileDropTimeSec)}%` }}
-                  className={`pointer-events-none absolute top-0 bottom-0 z-20 w-0.5 ${
-                    trackLocks.background ? "bg-red-400" : "bg-[#3771C8] shadow-[0_0_8px_#3771C8]"
-                  }`}
-                />
-                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-                  <span
-                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold shadow-lg ${
-                      trackLocks.background
-                        ? "border-red-500/70 bg-black/90 text-red-200"
-                        : "border-[#3771C8]/80 bg-black/90 text-sky-200"
-                    }`}
-                  >
-                    {trackLocks.background
-                      ? "BG track is locked — unlock to drop images"
-                      : `Drop image(s) to insert at ${formatTimestamp(fileDropTimeSec)}`}
-                  </span>
-                </div>
-              </>
-            )}
+            {fileDropTimeSec !== null && fileDropTarget && (() => {
+              const indicatorPct = Math.max(
+                0,
+                Math.min(100, timeToPct(fileDropTarget.indicatorTimeSec))
+              );
+              const barTranslateX =
+                indicatorPct <= 0.5 ? "0%" : indicatorPct >= 99.5 ? "-100%" : "-50%";
+
+              const halfHighlight =
+                !trackLocks.background &&
+                (fileDropTarget.kind === "insert-before" ||
+                  fileDropTarget.kind === "insert-after")
+                  ? (() => {
+                      const left = Math.max(0, timeToPct(fileDropTarget.highlightStartSec));
+                      const right = Math.min(100, timeToPct(fileDropTarget.highlightEndSec));
+                      const width = Math.max(0, right - left);
+                      return width > 0 ? { left, width } : null;
+                    })()
+                  : null;
+
+              const badgeText = trackLocks.background
+                ? "BG track is locked — unlock to drop images"
+                : fileDropTarget.kind === "replace-blank"
+                  ? "Drop image(s) to set background"
+                  : fileDropTarget.kind === "insert-before"
+                    ? `Insert left of #${fileDropTarget.clipIndex + 1}`
+                    : fileDropTarget.kind === "insert-after"
+                      ? `Insert right of #${fileDropTarget.clipIndex + 1}`
+                      : `Drop image(s) to insert at ${formatTimestamp(fileDropTarget.indicatorTimeSec)}`;
+
+              return (
+                <>
+                  {halfHighlight && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        left: `${halfHighlight.left}%`,
+                        width: `${halfHighlight.width}%`,
+                      }}
+                      className="pointer-events-none absolute top-[3px] bottom-[3px] z-[18] rounded border border-[#5a94eb]/80 bg-[#3771C8]/25"
+                    />
+                  )}
+                  {(trackLocks.background || fileDropTarget.kind !== "replace-blank") && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        left: `${indicatorPct}%`,
+                        transform: `translateX(${barTranslateX})`,
+                      }}
+                      className={`pointer-events-none absolute top-0 bottom-0 z-20 ${
+                        trackLocks.background
+                          ? "w-0.5 bg-red-400"
+                          : "w-[3px] bg-[#5a94eb] shadow-[0_0_8px_#3771C8]"
+                      }`}
+                    />
+                  )}
+                  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                    <span
+                      className={`rounded border px-2 py-0.5 text-[10px] font-semibold shadow-lg ${
+                        trackLocks.background
+                          ? "border-red-500/70 bg-black/90 text-red-200"
+                          : "border-[#3771C8]/80 bg-black/90 text-sky-200"
+                      }`}
+                    >
+                      {badgeText}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
             {renderTrackResizeHandle("background", "BG")}
           </div>
 

@@ -141,6 +141,7 @@ export {
   canSplitBackgroundClipAtTime,
   cloneBackgroundClip,
   collectViewBgAssetIds,
+  computeBgClipReorderTargetIndex,
   computeClipCrossfadeSec,
   createBackgroundClipFromConfig,
   createBackgroundClipId,
@@ -155,11 +156,13 @@ export {
   reorderBackgroundClips,
   rescaleBackgroundClipsToDuration,
   resolveBackgroundClips,
+  resolveBackgroundDropTarget,
   setBackgroundClipDuration,
   splitBackgroundClipAtTime,
   stripClipsFromBackground,
   syncBackgroundFromClips,
   updateBackgroundClip,
+  type BackgroundDropTarget,
   type EvaluatedBackgroundFrame,
 } from "./backgroundTimeline.js";
 

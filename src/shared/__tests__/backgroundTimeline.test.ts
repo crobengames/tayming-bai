@@ -6,6 +6,7 @@ import {
   addBackgroundClip,
   canSplitBackgroundClipAtTime,
   collectViewBgAssetIds,
+  computeBgClipReorderTargetIndex,
   computeClipCrossfadeSec,
   createBackgroundClipFromConfig,
   evaluateBackgroundAtTime,
@@ -18,6 +19,7 @@ import {
   reorderBackgroundClips,
   rescaleBackgroundClipsToDuration,
   resolveBackgroundClips,
+  resolveBackgroundDropTarget,
   setBackgroundClipDuration,
   splitBackgroundClipAtTime,
   syncBackgroundFromClips,
@@ -216,25 +218,64 @@ describe("backgroundTimeline", () => {
     expect(evaluateBackgroundAtTime([shortClip], 10.0, 10)?.primary.id).toBe("c1");
   });
 
-  it("inserts dropped images sequentially with untouched color fill and rolling duration edits", () => {
+  it("replaces untouched blank solid-color BG on first drop anywhere and places subsequent drops left/right by clip half", () => {
     const blank = resolveBackgroundClips(DEFAULT_BACKGROUND_CONFIG, 30);
-    // Drop 2 images near 0:00 on untouched color clip -> fills 0..30s equally (0..15, 15..30)
-    const dropped = insertBackgroundClipsAtTime(
-      blank,
-      [
-        { mode: "image", imageVisible: true, imageAssetId: "a" },
-        { mode: "image", imageVisible: true, imageAssetId: "b" },
-      ],
-      30,
-      0.1
-    );
-    expect(dropped.clips).toHaveLength(2);
-    expect(dropped.clips[0]).toMatchObject({ imageAssetId: "a", startSec: 0, endSec: 15 });
-    expect(dropped.clips[1]).toMatchObject({ imageAssetId: "b", startSec: 15, endSec: 30 });
 
-    // Drop 2 more images at 20s inside clip 2 -> splits remaining [20..30] into [20..25], [25..30]
-    const droppedMid = insertBackgroundClipsAtTime(
-      dropped.clips,
+    // Dropping anywhere (even t = 22s) on untouched full-length solid color replaces full [0..30]
+    expect(resolveBackgroundDropTarget(blank, 22, 30)).toEqual({
+      kind: "replace-blank",
+      indicatorTimeSec: 0,
+      rangeStartSec: 0,
+      rangeEndSec: 30,
+    });
+    const firstDrop = insertBackgroundClipsAtTime(
+      blank,
+      [{ mode: "image", imageVisible: true, imageAssetId: "a" }],
+      30,
+      22
+    );
+    expect(firstDrop.clips).toHaveLength(1);
+    expect(firstDrop.clips[0]).toMatchObject({ imageAssetId: "a", startSec: 0, endSec: 30 });
+
+    // Dropping onto LEFT half of existing image "a" [0..30] (t = 5s) -> places "left_img" to the LEFT
+    expect(resolveBackgroundDropTarget(firstDrop.clips, 5, 30)).toMatchObject({
+      kind: "insert-before",
+      clipIndex: 0,
+      indicatorTimeSec: 0,
+      highlightStartSec: 0,
+      highlightEndSec: 15,
+    });
+    const droppedLeft = insertBackgroundClipsAtTime(
+      firstDrop.clips,
+      [{ mode: "image", imageVisible: true, imageAssetId: "left_img" }],
+      30,
+      5
+    );
+    expect(droppedLeft.clips).toHaveLength(2);
+    expect(droppedLeft.clips[0]).toMatchObject({ imageAssetId: "left_img", startSec: 0, endSec: 15 });
+    expect(droppedLeft.clips[1]).toMatchObject({ imageAssetId: "a", startSec: 15, endSec: 30 });
+
+    // Dropping onto RIGHT half of existing image "a" [0..30] (t = 22s) -> places "right_img" to the RIGHT
+    expect(resolveBackgroundDropTarget(firstDrop.clips, 22, 30)).toMatchObject({
+      kind: "insert-after",
+      clipIndex: 0,
+      indicatorTimeSec: 30,
+      highlightStartSec: 15,
+      highlightEndSec: 30,
+    });
+    const droppedRight = insertBackgroundClipsAtTime(
+      firstDrop.clips,
+      [{ mode: "image", imageVisible: true, imageAssetId: "right_img" }],
+      30,
+      22
+    );
+    expect(droppedRight.clips).toHaveLength(2);
+    expect(droppedRight.clips[0]).toMatchObject({ imageAssetId: "a", startSec: 0, endSec: 15 });
+    expect(droppedRight.clips[1]).toMatchObject({ imageAssetId: "right_img", startSec: 15, endSec: 30 });
+
+    // Multi-image drop onto LEFT half of clip #2 ("right_img" [15..30], mid=22.5) at t = 20s -> leaves clip #1 untouched
+    const multiLeft = insertBackgroundClipsAtTime(
+      droppedRight.clips,
       [
         { mode: "image", imageVisible: true, imageAssetId: "c" },
         { mode: "image", imageVisible: true, imageAssetId: "d" },
@@ -242,20 +283,70 @@ describe("backgroundTimeline", () => {
       30,
       20
     );
-    expect(droppedMid.clips).toHaveLength(4);
-    expect(droppedMid.clips[1]).toMatchObject({ imageAssetId: "b", startSec: 15, endSec: 20 });
-    expect(droppedMid.clips[2]).toMatchObject({ imageAssetId: "c", startSec: 20, endSec: 25 });
-    expect(droppedMid.clips[3]).toMatchObject({ imageAssetId: "d", startSec: 25, endSec: 30 });
+    expect(multiLeft.clips).toHaveLength(4);
+    expect(multiLeft.clips[0]).toMatchObject({ imageAssetId: "a", startSec: 0, endSec: 15 });
+    expect(multiLeft.clips[1]).toMatchObject({ imageAssetId: "c", startSec: 15, endSec: 20 });
+    expect(multiLeft.clips[2]).toMatchObject({ imageAssetId: "d", startSec: 20, endSec: 25 });
+    expect(multiLeft.clips[3]).toMatchObject({ imageAssetId: "right_img", startSec: 25, endSec: 30 });
+
+    // Multi-image drop onto RIGHT half of clip #2 ("right_img" [15..30], mid=22.5) at t = 25s
+    const multiRight = insertBackgroundClipsAtTime(
+      droppedRight.clips,
+      [
+        { mode: "image", imageVisible: true, imageAssetId: "c" },
+        { mode: "image", imageVisible: true, imageAssetId: "d" },
+      ],
+      30,
+      25
+    );
+    expect(multiRight.clips).toHaveLength(4);
+    expect(multiRight.clips[0]).toMatchObject({ imageAssetId: "a", startSec: 0, endSec: 15 });
+    expect(multiRight.clips[1]).toMatchObject({ imageAssetId: "right_img", startSec: 15, endSec: 20 });
+    expect(multiRight.clips[2]).toMatchObject({ imageAssetId: "c", startSec: 20, endSec: 25 });
+    expect(multiRight.clips[3]).toMatchObject({ imageAssetId: "d", startSec: 25, endSec: 30 });
 
     // Fine duration edit on clip 0 rolls shared seam with clip 1
-    const rolled = setBackgroundClipDuration(dropped.clips, dropped.clips[0].id, 12.5, 30);
+    const rolled = setBackgroundClipDuration(droppedRight.clips, droppedRight.clips[0].id, 12.5, 30);
     expect(rolled[0].endSec).toBe(12.5);
     expect(rolled[1].startSec).toBe(12.5);
 
-    // Shortening the last clip trims its endSec so the remainder falls back to color
+    // Shortening the last clip trims its endSec so the remainder falls back to color, and gap drop fills tail
     const trimmedTail = setBackgroundClipDuration(rolled, rolled[1].id, 10, 30);
     expect(trimmedTail[1].startSec).toBe(12.5);
     expect(trimmedTail[1].endSec).toBe(22.5);
+    expect(resolveBackgroundDropTarget(trimmedTail, 25, 30)).toEqual({
+      kind: "gap",
+      indicatorTimeSec: 25,
+      insertIndex: 2,
+    });
+    const gapFill = insertBackgroundClipsAtTime(
+      trimmedTail,
+      [{ mode: "image", imageVisible: true, imageAssetId: "tail" }],
+      30,
+      25
+    );
+    expect(gapFill.clips).toHaveLength(3);
+    expect(gapFill.clips[2]).toMatchObject({ imageAssetId: "tail", startSec: 25, endSec: 30 });
+  });
+
+  it("computes internal BG clip drag reorder index consistently by sibling left/right half", () => {
+    const clips = [
+      createBackgroundClipFromConfig({ mode: "image", imageAssetId: "a" }, 0, 10, { id: "a" }),
+      createBackgroundClipFromConfig({ mode: "image", imageAssetId: "b" }, 10, 20, { id: "b" }),
+      createBackgroundClipFromConfig({ mode: "image", imageAssetId: "c" }, 20, 30, { id: "c" }),
+    ];
+
+    // Dragging clip #0 ("a") across #1 ("b", mid 15) and #2 ("c", mid 25)
+    expect(computeBgClipReorderTargetIndex(clips, 0, 12)).toBe(0); // left half of b -> stays left of b
+    expect(computeBgClipReorderTargetIndex(clips, 0, 15)).toBe(1); // right half of b -> right of b
+    expect(computeBgClipReorderTargetIndex(clips, 0, 22)).toBe(1); // left half of c -> left of c
+    expect(computeBgClipReorderTargetIndex(clips, 0, 26)).toBe(2); // right half of c -> right of c
+
+    // Dragging clip #2 ("c") back across #1 ("b", mid 15) and #0 ("a", mid 5)
+    expect(computeBgClipReorderTargetIndex(clips, 2, 18)).toBe(2); // right half of b -> stays right of b
+    expect(computeBgClipReorderTargetIndex(clips, 2, 12)).toBe(1); // left half of b -> left of b
+    expect(computeBgClipReorderTargetIndex(clips, 2, 8)).toBe(1); // right half of a -> right of a
+    expect(computeBgClipReorderTargetIndex(clips, 2, 3)).toBe(0); // left half of a -> left of a
   });
 });
 
