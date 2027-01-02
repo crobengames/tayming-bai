@@ -14,9 +14,7 @@ import {
   type ParticlesConfig,
 } from "./particleConfig.js";
 import {
-  createVisualizerFrame,
-  sampleVisualizerFrameAtTime,
-  type VisualizerFrame,
+  sampleVisualizerBassEnergy,
   type VisualizerTrackData,
 } from "./visualizerEngine.js";
 
@@ -243,26 +241,34 @@ function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
 
-function interpolateMultiStopRgb(
-  stops: readonly [number, number, number][],
-  t: number
-): [number, number, number] {
-  if (stops.length === 0) return [255, 255, 255];
-  if (stops.length === 1) return stops[0];
-  const clamped = clamp01(t);
-  const scaled = clamped * (stops.length - 1);
-  const idx = Math.min(stops.length - 2, Math.floor(scaled));
-  const frac = scaled - idx;
-  const a = stops[idx];
-  const b = stops[idx + 1];
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * frac),
-    Math.round(a[1] + (b[1] - a[1]) * frac),
-    Math.round(a[2] + (b[2] - a[2]) * frac),
-  ];
+interface CachedParticleColors {
+  key: string;
+  paletteRgb: [number, number, number][];
+  primaryRgb: [number, number, number];
+  gradientRgb: [number, number, number][];
 }
 
-function resolveParticleRgb(
+let cachedParticleColors: CachedParticleColors | null = null;
+
+function getCachedParticleColors(config: ParticlesConfig): CachedParticleColors {
+  const gradKey = config.gradientColors.join(",");
+  const key = `${config.effect}|${config.color}|${gradKey}`;
+  if (cachedParticleColors && cachedParticleColors.key === key) {
+    return cachedParticleColors;
+  }
+  const paletteHex = PARTICLE_PRESET_PALETTES[config.effect];
+  const entry: CachedParticleColors = {
+    key,
+    paletteRgb: paletteHex.map((hex) => parseHexRgb(hex, "#ffffff")),
+    primaryRgb: parseHexRgb(config.color, "#ffffff"),
+    gradientRgb: config.gradientColors.map((hex) => parseHexRgb(hex, "#ffffff")),
+  };
+  cachedParticleColors = entry;
+  return entry;
+}
+
+function writeParticleRgb(
+  target: EvaluatedParticle,
   config: ParticlesConfig,
   paletteRgb: readonly [number, number, number][],
   primaryRgb: readonly [number, number, number],
@@ -270,15 +276,13 @@ function resolveParticleRgb(
   colorMix: number,
   x: number,
   y: number
-): [number, number, number] {
+): void {
   if (config.colorMode === "solid") {
-    // Subtle deterministic luminance lift/dim (±10%) so solid mode stays lively
     const lift = 0.9 + colorMix * 0.2;
-    return [
-      Math.min(255, Math.round(primaryRgb[0] * lift)),
-      Math.min(255, Math.round(primaryRgb[1] * lift)),
-      Math.min(255, Math.round(primaryRgb[2] * lift)),
-    ];
+    target.r = Math.min(255, Math.round(primaryRgb[0] * lift));
+    target.g = Math.min(255, Math.round(primaryRgb[1] * lift));
+    target.b = Math.min(255, Math.round(primaryRgb[2] * lift));
+    return;
   }
   if (config.colorMode === "gradient") {
     const t =
@@ -287,13 +291,36 @@ function resolveParticleRgb(
         : config.gradientDirection === "vertical"
           ? y
           : colorMix;
-    return interpolateMultiStopRgb(gradientRgb, t);
+    const len = gradientRgb.length;
+    if (len === 0) {
+      target.r = 255;
+      target.g = 255;
+      target.b = 255;
+      return;
+    }
+    if (len === 1) {
+      target.r = gradientRgb[0][0];
+      target.g = gradientRgb[0][1];
+      target.b = gradientRgb[0][2];
+      return;
+    }
+    const clamped = clamp01(t);
+    const scaled = clamped * (len - 1);
+    const idx = Math.min(len - 2, Math.floor(scaled));
+    const frac = scaled - idx;
+    const a = gradientRgb[idx];
+    const b = gradientRgb[idx + 1];
+    target.r = Math.round(a[0] + (b[0] - a[0]) * frac);
+    target.g = Math.round(a[1] + (b[1] - a[1]) * frac);
+    target.b = Math.round(a[2] + (b[2] - a[2]) * frac);
+    return;
   }
   const idx = Math.min(paletteRgb.length - 1, Math.floor(colorMix * paletteRgb.length));
-  return paletteRgb[idx];
+  const c = paletteRgb[idx];
+  target.r = c[0];
+  target.g = c[1];
+  target.b = c[2];
 }
-
-const audioScratchFrame: VisualizerFrame = createVisualizerFrame();
 
 /**
  * Samples a smooth normalized audio energy value in [0, 1] at `timeSec` from an existing
@@ -305,18 +332,7 @@ export function sampleParticleAudioEnergy(
   audioGain = 1
 ): number {
   if (!track || track.frameCount <= 0 || audioGain <= 0.001) return 0;
-  sampleVisualizerFrameAtTime(track, timeSec, audioScratchFrame, audioGain);
-  const bins = audioScratchFrame.bins;
-  // Emphasize bass + lower-mid bins (0..13) for rhythmic beat response
-  const bassCount = Math.min(14, bins.length);
-  let weightedSum = 0;
-  let weightTotal = 0;
-  for (let i = 0; i < bassCount; i++) {
-    const w = 1.6 - (i / bassCount) * 0.8;
-    weightedSum += bins[i] * w;
-    weightTotal += w;
-  }
-  const avg = weightTotal > 0 ? weightedSum / weightTotal : 0;
+  const avg = sampleVisualizerBassEnergy(track, timeSec, audioGain);
   return clamp01(Math.pow(avg, 0.85) * 1.15);
 }
 
@@ -342,10 +358,7 @@ export function evaluateParticlesFrame(
   const safeTime = Number.isFinite(timeSec) ? Math.max(0, timeSec) : 0;
   const safeEnergy = clamp01(audioEnergy) * config.audioReactivity;
 
-  const paletteHex = PARTICLE_PRESET_PALETTES[config.effect];
-  const paletteRgb = paletteHex.map((hex) => parseHexRgb(hex, "#ffffff"));
-  const primaryRgb = parseHexRgb(config.color, "#ffffff");
-  const gradientRgb = config.gradientColors.map((hex) => parseHexRgb(hex, "#ffffff"));
+  const { paletteRgb, primaryRgb, gradientRgb } = getCachedParticleColors(config);
 
   const speedMult = config.speed;
   const sizeMult = config.size;
@@ -1121,36 +1134,21 @@ export function evaluateParticlesFrame(
       }
     }
 
-    const [r, g, b] =
-      rgbOverride ??
-      resolveParticleRgb(
-        config,
-        paletteRgb,
-        primaryRgb,
-        gradientRgb,
-        colorMixOverride ?? d.colorMix,
-        x,
-        y
-      );
-
-    const existing = out[i];
-    if (existing) {
-      existing.x = x;
-      existing.y = y;
-      existing.radiusRefPx = radiusRefPx;
-      existing.lengthRefPx = lengthRefPx;
-      existing.angle = angle;
-      existing.flipScale = flipScale;
-      existing.softness = softness;
-      existing.alpha = alpha;
-      existing.variantCode = variantCode;
-      existing.r = r;
-      existing.g = g;
-      existing.b = b;
-      existing.shape = shape;
-      existing.additive = additive;
+    let slot = out[i];
+    if (slot) {
+      slot.x = x;
+      slot.y = y;
+      slot.radiusRefPx = radiusRefPx;
+      slot.lengthRefPx = lengthRefPx;
+      slot.angle = angle;
+      slot.flipScale = flipScale;
+      slot.softness = softness;
+      slot.alpha = alpha;
+      slot.variantCode = variantCode;
+      slot.shape = shape;
+      slot.additive = additive;
     } else {
-      out[i] = {
+      slot = {
         x,
         y,
         radiusRefPx,
@@ -1160,16 +1158,117 @@ export function evaluateParticlesFrame(
         softness,
         alpha,
         variantCode,
-        r,
-        g,
-        b,
+        r: 255,
+        g: 255,
+        b: 255,
         shape,
         additive,
       };
+      out[i] = slot;
+    }
+
+    if (rgbOverride) {
+      slot.r = rgbOverride[0];
+      slot.g = rgbOverride[1];
+      slot.b = rgbOverride[2];
+    } else {
+      writeParticleRgb(
+        slot,
+        config,
+        paletteRgb,
+        primaryRgb,
+        gradientRgb,
+        colorMixOverride ?? d.colorMix,
+        x,
+        y
+      );
     }
   }
 
   return out;
+}
+
+export interface HeatWarpFrameParams {
+  safeStrength: number;
+  phase1: number;
+  phase2: number;
+  phase3: number;
+  t1: number;
+  t2: number;
+  t3: number;
+}
+
+/** Precomputes frame-constant phase & time terms for zero-allocation heat warp evaluation. */
+export function createHeatWarpFrameParams(
+  timeSec: number,
+  seed: number,
+  strength: number
+): HeatWarpFrameParams {
+  const safeStrength = clamp01(strength);
+  const baseOmega = TWO_PI / HEAT_WARP_LOOP_SEC;
+  return {
+    safeStrength,
+    phase1: ((mixSeed(seed, 17) & 0xffff) / 65536) * TWO_PI,
+    phase2: ((mixSeed(seed, 43) & 0xffff) / 65536) * TWO_PI,
+    phase3: ((mixSeed(seed, 89) & 0xffff) / 65536) * TWO_PI,
+    t1: timeSec * baseOmega * 2.0,
+    t2: timeSec * baseOmega * 3.0,
+    t3: timeSec * baseOmega * 5.0,
+  };
+}
+
+/**
+ * Evaluates normalized heat-haze displacement `(dxNorm, dyNorm)` directly into a pair of
+ * Float32Arrays (zero per-pixel object allocations) using precomputed frame parameters.
+ */
+export function fillHeatWarpGrid(
+  dxGrid: Float32Array,
+  dyGrid: Float32Array,
+  gridW: number,
+  gridH: number,
+  params: HeatWarpFrameParams
+): void {
+  const { safeStrength, phase1, phase2, phase3, t1, t2, t3 } = params;
+  if (safeStrength <= 0.001) {
+    dxGrid.fill(0);
+    dyGrid.fill(0);
+    return;
+  }
+
+  const maxGx = Math.max(1, gridW - 1);
+  const maxGy = Math.max(1, gridH - 1);
+  for (let gy = 0; gy < gridH; gy++) {
+    const normY = gy / maxGy;
+    const verticalWeight = 0.45 + 0.55 * clamp01(normY * 1.15);
+    const edgeY = Math.sin(normY * Math.PI);
+    const y15 = normY * 15.0 + t1 + phase1;
+    const y29 = normY * 29.0 + t2 + phase2;
+    const y46 = normY * 46.0 + t3 + phase3;
+    const y12 = normY * 12.0 + t1 + phase2;
+    const y24 = normY * 24.0 + t2 + phase3;
+    const y38 = normY * 38.0 + t3 + phase1;
+    const rowOff = gy * gridW;
+
+    for (let gx = 0; gx < gridW; gx++) {
+      const normX = gx / maxGx;
+      const edgeX = Math.sin(normX * Math.PI);
+      const envelope = verticalWeight * (0.25 + 0.75 * Math.pow(edgeX * edgeY, 0.35));
+
+      const waveX =
+        Math.sin(y15 + normX * 4.5) * 0.52 +
+        Math.sin(y29 - normX * 9.0) * 0.32 +
+        Math.cos(y46 + normX * 13.0) * 0.16;
+
+      const waveY =
+        Math.cos(y12 - normX * 6.0) * 0.55 +
+        Math.sin(y24 + normX * 11.0) * 0.3 +
+        Math.cos(y38 - normX * 7.0) * 0.15;
+
+      const idx = rowOff + gx;
+      dxGrid[idx] = waveX * 0.011 * safeStrength * envelope;
+      dyGrid[idx] = waveY * 0.0055 * safeStrength * envelope;
+    }
+  }
 }
 
 /**
@@ -1189,15 +1288,11 @@ export function computeHeatWarpOffset(
     return { dxNorm: 0, dyNorm: 0 };
   }
 
-  const phase1 = ((mixSeed(seed, 17) & 0xffff) / 65536) * TWO_PI;
-  const phase2 = ((mixSeed(seed, 43) & 0xffff) / 65536) * TWO_PI;
-  const phase3 = ((mixSeed(seed, 89) & 0xffff) / 65536) * TWO_PI;
-
-  // Angular frequencies locked to integer multiples of 2π / HEAT_WARP_LOOP_SEC for seamless looping
-  const baseOmega = TWO_PI / HEAT_WARP_LOOP_SEC;
-  const t1 = timeSec * baseOmega * 2.0; // 2 cycles per 4s
-  const t2 = timeSec * baseOmega * 3.0; // 3 cycles per 4s
-  const t3 = timeSec * baseOmega * 5.0; // 5 cycles per 4s
+  const { phase1, phase2, phase3, t1, t2, t3 } = createHeatWarpFrameParams(
+    timeSec,
+    seed,
+    safeStrength
+  );
 
   // Heat rises stronger from the lower/mid part of the frame and softens gently at the very top
   const verticalWeight = 0.45 + 0.55 * clamp01(normY * 1.15);

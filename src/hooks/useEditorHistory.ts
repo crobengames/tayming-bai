@@ -37,12 +37,40 @@ export interface CommitOptions {
   coalesceWindowMs?: number;
 }
 
-function shallowOrJsonEqual(a: unknown, b: unknown): boolean {
+/**
+ * Zero-allocation recursive structural equality comparator for plain JSON-like editor configs.
+ * Short-circuits on the first differing primitive instead of serializing full JSON strings.
+ */
+function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (a == null || b == null || typeof a !== "object" || typeof b !== "object") {
     return false;
   }
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let definedCountA = 0;
+  for (const key in objA) {
+    if (!Object.prototype.hasOwnProperty.call(objA, key)) continue;
+    const valA = objA[key];
+    if (valA === undefined) continue;
+    definedCountA++;
+    if (!deepEqual(valA, objB[key])) return false;
+  }
+  let definedCountB = 0;
+  for (const key in objB) {
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) continue;
+    if (objB[key] !== undefined) definedCountB++;
+  }
+  return definedCountA === definedCountB;
 }
 
 export function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot): boolean {
@@ -51,14 +79,14 @@ export function areAspectViewsEqual(a: AspectViewSnapshot, b: AspectViewSnapshot
     a.customized === b.customized &&
     a.bgAsset?.id === b.bgAsset?.id &&
     a.logoAsset?.id === b.logoAsset?.id &&
-    shallowOrJsonEqual(a.background, b.background) &&
-    shallowOrJsonEqual(a.particles, b.particles) &&
-    shallowOrJsonEqual(a.logo, b.logo) &&
-    shallowOrJsonEqual(a.style, b.style) &&
-    shallowOrJsonEqual(a.visualizer, b.visualizer) &&
-    shallowOrJsonEqual(a.titleCard, b.titleCard) &&
-    shallowOrJsonEqual(a.endCard, b.endCard) &&
-    shallowOrJsonEqual(a.layerOrder, b.layerOrder)
+    deepEqual(a.background, b.background) &&
+    deepEqual(a.particles, b.particles) &&
+    deepEqual(a.logo, b.logo) &&
+    deepEqual(a.style, b.style) &&
+    deepEqual(a.visualizer, b.visualizer) &&
+    deepEqual(a.titleCard, b.titleCard) &&
+    deepEqual(a.endCard, b.endCard) &&
+    deepEqual(a.layerOrder, b.layerOrder)
   );
 }
 
@@ -69,10 +97,10 @@ function areEditorSnapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean 
     a.pastedLyrics !== b.pastedLyrics ||
     a.languageCode !== b.languageCode ||
     a.customLanguage !== b.customLanguage ||
-    !shallowOrJsonEqual(a.titleCardText, b.titleCardText) ||
-    !shallowOrJsonEqual(a.endCardText, b.endCardText) ||
-    !shallowOrJsonEqual(a.cues, b.cues) ||
-    !shallowOrJsonEqual(a.exportConfig, b.exportConfig)
+    !deepEqual(a.titleCardText, b.titleCardText) ||
+    !deepEqual(a.endCardText, b.endCardText) ||
+    !deepEqual(a.cues, b.cues) ||
+    !deepEqual(a.exportConfig, b.exportConfig)
   ) {
     return false;
   }

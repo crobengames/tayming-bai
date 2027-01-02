@@ -271,6 +271,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   const stageRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const staticBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticBgRevisionRef = useRef(0);
   const heatWarpScratchRef = useRef<HeatWarpScratch | null>(null);
   const [loadedBgImg, setLoadedBgImg] = useState<HTMLImageElement | null>(null);
   const loadedCharBgImages = useCharBgImageLoader(charBgAssets);
@@ -455,11 +456,13 @@ export const PreviewCanvas = memo(function PreviewCanvas({
           staticCanvas.height = h;
         }
         renderBackgroundToCanvas(staticCanvas, loadedBgImg, background);
+        staticBgRevisionRef.current += 1;
         const ctx = canvas.getContext("2d");
         if (ctx) {
           heatWarpScratchRef.current = drawHeatWarpedBackgroundToCanvas({
             targetCtx: ctx,
             sourceCanvas: staticCanvas,
+            sourceRevision: staticBgRevisionRef.current,
             targetWidth: w,
             targetHeight: h,
             timeSec: playbackStore.getTime(),
@@ -500,6 +503,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
       heatWarpScratchRef.current = drawHeatWarpedBackgroundToCanvas({
         targetCtx: ctx,
         sourceCanvas: staticCanvas,
+        sourceRevision: staticBgRevisionRef.current,
         targetWidth: canvas.width,
         targetHeight: canvas.height,
         timeSec,

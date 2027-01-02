@@ -381,7 +381,9 @@ export function analyzePcmForVisualizer(
     fft1024(re, im);
 
     for (let k = 0; k < fftHalf; k++) {
-      mag[k] = Math.hypot(re[k], im[k]) * invFftScale;
+      const r = re[k];
+      const imv = im[k];
+      mag[k] = Math.sqrt(r * r + imv * imv) * invFftScale;
     }
 
     // 1a. Smooth 48 bands + falling peaks
@@ -699,6 +701,44 @@ export function sampleVisualizerFrameAtTime(
   }
 
   return out;
+}
+
+/**
+ * Fast low/mid-band bass energy sampler reading only the first 14 frequency bins
+ * directly from `track.frames` (avoids unpacking all 944 floats of a full VisualizerFrame).
+ */
+export function sampleVisualizerBassEnergy(
+  track: VisualizerTrackData,
+  timeSec: number,
+  gain: number = 1
+): number {
+  const safeGain = Number.isFinite(gain) ? Math.max(0, Math.min(1, gain)) : 1;
+  if (track.frameCount <= 0 || safeGain <= 0.001) return 0;
+
+  const fPos = Math.max(0, Math.min(track.frameCount - 1, timeSec * track.fps));
+  const f0 = Math.floor(fPos);
+  const f1 = Math.min(track.frameCount - 1, f0 + 1);
+  const frac = fPos - f0;
+  const invFrac = 1 - frac;
+
+  const base0 = f0 * VIZ_FRAME_BYTES + OFF_BINS;
+  const base1 = f1 * VIZ_FRAME_BYTES + OFF_BINS;
+  const data = track.frames;
+  const scaleUnit = safeGain / 255;
+
+  const bassCount = Math.min(14, VIZ_BINS_COUNT);
+  let weightedSum = 0;
+  let weightTotal = 0;
+  const interp = f0 !== f1 && frac >= 0.001;
+  for (let i = 0; i < bassCount; i++) {
+    const w = 1.6 - (i / bassCount) * 0.8;
+    const binVal = interp
+      ? (data[base0 + i] * invFrac + data[base1 + i] * frac) * scaleUnit
+      : data[base0 + i] * scaleUnit;
+    weightedSum += binVal * w;
+    weightTotal += w;
+  }
+  return weightTotal > 0 ? weightedSum / weightTotal : 0;
 }
 
 const DEFAULT_VIZ_CARD_CROSSFADE_SEC = 0.3;

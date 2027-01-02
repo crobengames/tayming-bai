@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import {
   normalizeTitleCardText,
   type LoadedPresetResponse,
@@ -86,31 +86,34 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
   paramsRef.current = params;
 
   const { editor } = params;
-  const currentFingerprint = useMemo(
-    () =>
-      buildProjectFingerprint({
-        cues: editor.cues,
-        pastedLyrics: editor.pastedLyrics,
-        languageCode: editor.languageCode,
-        customLanguage: editor.customLanguage,
-        titleCardText: editor.titleCardText,
-        endCardText: editor.endCardText,
-        exportConfig: editor.exportConfig,
-        audioId: editor.audioAsset?.id ?? null,
-        views: editor.views,
-      }),
-    [
-      editor.cues,
-      editor.pastedLyrics,
-      editor.languageCode,
-      editor.customLanguage,
-      editor.titleCardText,
-      editor.endCardText,
-      editor.exportConfig,
-      editor.audioAsset?.id,
-      editor.views,
-    ]
-  );
+  const hasSavedProject = Boolean(activeProjectId && lastSavedFingerprint);
+  const deferredEditor = useDeferredValue(editor);
+
+  const currentFingerprint = useMemo(() => {
+    if (!hasSavedProject) return null;
+    return buildProjectFingerprint({
+      cues: deferredEditor.cues,
+      pastedLyrics: deferredEditor.pastedLyrics,
+      languageCode: deferredEditor.languageCode,
+      customLanguage: deferredEditor.customLanguage,
+      titleCardText: deferredEditor.titleCardText,
+      endCardText: deferredEditor.endCardText,
+      exportConfig: deferredEditor.exportConfig,
+      audioId: deferredEditor.audioAsset?.id ?? null,
+      views: deferredEditor.views,
+    });
+  }, [
+    hasSavedProject,
+    deferredEditor.cues,
+    deferredEditor.pastedLyrics,
+    deferredEditor.languageCode,
+    deferredEditor.customLanguage,
+    deferredEditor.titleCardText,
+    deferredEditor.endCardText,
+    deferredEditor.exportConfig,
+    deferredEditor.audioAsset?.id,
+    deferredEditor.views,
+  ]);
 
   const isDirty = useMemo(() => {
     if (!activeProjectId || !lastSavedFingerprint) {

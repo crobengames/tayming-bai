@@ -1,11 +1,10 @@
-import { memo } from "react";
+import { memo, useCallback, useSyncExternalStore } from "react";
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import type { ExportFadeMode, LyricCue, MediaAsset } from "../../shared/types";
 import { resolveRestartTargetSec, type ExportTrimRange } from "../../shared/exportTiming";
-import { findActiveCueIndex } from "../../shared/subtitles";
 import type { FadeConfigPatch, TrimRangePatch } from "../../shared/waveform";
 import { useEditableDraft } from "../../hooks/useEditableDraft";
-import { usePlaybackTime, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
+import { useActiveCueIndex, type PlaybackTimeStore } from "../../hooks/usePlaybackTimeStore";
 import { WaveformSeekBar } from "../WaveformSeekBar";
 
 interface TransportBarProps {
@@ -87,14 +86,21 @@ export const TransportBar = memo(function TransportBar({
   onToggleMute,
   onChangeOffset,
 }: TransportBarProps) {
-  const currentTime = usePlaybackTime(playbackStore);
-  const activeIdx = findActiveCueIndex(shiftedCues, currentTime);
-  const restartTargetsTrimStart =
-    resolveRestartTargetSec({
-      currentTimeSec: currentTime,
-      trimRange: exportTrimRange,
-      stoppedAtTrimEnd: isStoppedAtTrimEnd,
-    }) > 0.01;
+  const activeIdx = useActiveCueIndex(playbackStore, shiftedCues);
+  const getRestartTargetSnapshot = useCallback(
+    () =>
+      resolveRestartTargetSec({
+        currentTimeSec: playbackStore.getTime(),
+        trimRange: exportTrimRange,
+        stoppedAtTrimEnd: isStoppedAtTrimEnd,
+      }) > 0.01,
+    [playbackStore, exportTrimRange, isStoppedAtTrimEnd]
+  );
+  const restartTargetsTrimStart = useSyncExternalStore(
+    playbackStore.subscribe,
+    getRestartTargetSnapshot,
+    getRestartTargetSnapshot
+  );
 
   // Draft-backed text input so typing "-" for negative lyric offsets works smoothly
   const offsetDraft = useEditableDraft<number>({
@@ -118,7 +124,7 @@ export const TransportBar = memo(function TransportBar({
         isWaveformLoading={isWaveformLoading}
         shiftedCues={shiftedCues}
         activeCueIdx={activeIdx}
-        currentTime={currentTime}
+        playbackStore={playbackStore}
         duration={duration}
         isPlaying={isPlaying}
         exportTrimStartSec={exportTrimStartSec}

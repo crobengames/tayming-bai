@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Magnet, Maximize2, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import {
   DEFAULT_FADE_DURATION_SEC,
@@ -34,6 +34,7 @@ import {
   type TrimRangePatch,
   type WaveformViewport,
 } from "../shared/waveform";
+import { usePlaybackTime, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { FadeControls } from "./FadeControls";
 import { WaveformCanvas } from "./WaveformCanvas";
 import { WaveformFadeOverlay } from "./WaveformFadeOverlay";
@@ -44,7 +45,7 @@ interface WaveformSeekBarProps {
   isWaveformLoading?: boolean;
   shiftedCues: LyricCue[];
   activeCueIdx: number;
-  currentTime: number;
+  playbackStore: PlaybackTimeStore;
   duration: number;
   isPlaying: boolean;
   exportTrimStartSec?: number;
@@ -83,13 +84,87 @@ function formatZoomLabel(zoom: number): string {
   return Number.isInteger(rounded) ? `${rounded}x` : `${rounded.toFixed(1)}x`;
 }
 
-export function WaveformSeekBar({
+/** Isolated 60fps leaf readout so WaveformSeekBar does not re-render on every playback tick. */
+const SeekTimeReadout = memo(function SeekTimeReadout({
+  playbackStore,
+  overrideTimeSec,
+}: {
+  playbackStore: PlaybackTimeStore;
+  overrideTimeSec: number | null;
+}) {
+  const storeTime = usePlaybackTime(playbackStore);
+  const displayTime = overrideTimeSec !== null ? overrideTimeSec : storeTime;
+  return (
+    <span
+      className={`font-mono text-xs ${
+        displayTime < -0.005 ? "text-blue-300" : "text-neutral-200"
+      }`}
+    >
+      {displayTime < -0.005 ? `-${formatTimestamp(-displayTime)}` : formatTimestamp(displayTime)}
+    </span>
+  );
+});
+
+/** Isolated 60fps playhead vertical needle. */
+const WaveformPlayheadLine = memo(function WaveformPlayheadLine({
+  playbackStore,
+  overrideTimeSec,
+  viewport,
+  duration,
+  snappedToPlayhead,
+}: {
+  playbackStore: PlaybackTimeStore;
+  overrideTimeSec: number | null;
+  viewport: WaveformViewport;
+  duration: number;
+  snappedToPlayhead: boolean;
+}) {
+  const storeTime = usePlaybackTime(playbackStore);
+  const displayTime = overrideTimeSec !== null ? overrideTimeSec : storeTime;
+  const playheadViewportRatio = timeToViewportRatio(displayTime, viewport, duration);
+  if (playheadViewportRatio < -0.005 || playheadViewportRatio > 1.005) return null;
+  return (
+    <div
+      className={`pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 -translate-x-1/2 bg-[#FF6600] transition-shadow ${
+        snappedToPlayhead
+          ? "shadow-[0_0_10px_#FF6600,0_0_4px_#ffffff]"
+          : "shadow-[0_0_6px_rgba(255,102,0,0.65)]"
+      }`}
+      style={{ left: `${Math.max(0, Math.min(100, playheadViewportRatio * 100))}%` }}
+    >
+      <div className="absolute top-0 left-1/2 h-1.5 w-2 -translate-x-1/2 rounded-b-[2px] bg-[#FF6600]" />
+    </div>
+  );
+});
+
+/** Isolated 60fps playhead indicator inside the zoomed pan scrollbar. */
+const ZoomScrollbarPlayhead = memo(function ZoomScrollbarPlayhead({
+  playbackStore,
+  overrideTimeSec,
+  duration,
+}: {
+  playbackStore: PlaybackTimeStore;
+  overrideTimeSec: number | null;
+  duration: number;
+}) {
+  const storeTime = usePlaybackTime(playbackStore);
+  const displayTime = overrideTimeSec !== null ? overrideTimeSec : storeTime;
+  const ratio = duration > 0 ? Math.max(0, Math.min(1, displayTime / duration)) : 0;
+  return (
+    <div
+      className="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-[#FF6600]"
+      style={{ left: `${ratio * 100}%` }}
+    />
+  );
+});
+
+export const WaveformSeekBar = memo(function WaveformSeekBar({
   audioAsset,
   peaks,
   isWaveformLoading = false,
   shiftedCues,
   activeCueIdx,
-  currentTime,
+  playbackStore,
   duration,
   isPlaying,
   exportTrimStartSec,
@@ -150,16 +225,20 @@ export function WaveformSeekBar({
     return () => window.removeEventListener("pointerdown", onPointerDownOutside);
   }, [fadePopoverOpen]);
 
-  // Smooth auto-follow while playing at zoom > 1
+  // Smooth auto-follow while playing at zoom > 1 (subscribed directly so no React re-renders unless panning)
   useEffect(() => {
     if (!isPlaying || !hasAudio || !isZoomed || dragMode !== null || isPanning) return;
-    const playheadRatio = duration > 0 ? currentTime / duration : 0;
-    setViewport((prev) => {
-      const nextStart = computeAutoFollowViewStart(playheadRatio, prev);
-      if (Math.abs(nextStart - prev.viewStart) < 1e-5) return prev;
-      return clampViewport(prev.zoom, nextStart);
-    });
-  }, [currentTime, duration, hasAudio, isPlaying, isZoomed, dragMode, isPanning]);
+    const syncAutoFollow = () => {
+      const playheadRatio = duration > 0 ? playbackStore.getTime() / duration : 0;
+      setViewport((prev) => {
+        const nextStart = computeAutoFollowViewStart(playheadRatio, prev);
+        if (Math.abs(nextStart - prev.viewStart) < 1e-5) return prev;
+        return clampViewport(prev.zoom, nextStart);
+      });
+    };
+    syncAutoFollow();
+    return playbackStore.subscribe(syncAutoFollow);
+  }, [playbackStore, duration, hasAudio, isPlaying, isZoomed, dragMode, isPanning]);
 
   // Native non-passive wheel listener registered stably via viewportRef (no listener thrashing)
   useEffect(() => {
@@ -191,12 +270,7 @@ export function WaveformSeekBar({
     return () => el.removeEventListener("wheel", onWheel);
   }, [hasAudio]);
 
-  const displayTime = isScrubbing ? scrubTime : currentTime;
-  const playheadTrackRatio = hasAudio ? Math.max(0, Math.min(1, displayTime / duration)) : 0;
-  const playheadViewportRatio = hasAudio
-    ? timeToViewportRatio(displayTime, viewport, duration)
-    : 0;
-  const isPlayheadVisible = playheadViewportRatio >= -0.005 && playheadViewportRatio <= 1.005;
+  const overrideTimeSec = isScrubbing ? scrubTime : null;
 
   const exportTrimRange = resolveExportTrimRange({
     trimStartSec: exportTrimStartSec,
@@ -310,8 +384,10 @@ export function WaveformSeekBar({
 
   const getZoomButtonAnchor = (): number => {
     if (!hasAudio) return 0.5;
-    if (playheadViewportRatio >= 0 && playheadViewportRatio <= 1) {
-      return playheadViewportRatio;
+    const t = isScrubbing ? scrubTime : playbackStore.getTime();
+    const ratio = timeToViewportRatio(t, viewport, duration);
+    if (ratio >= 0 && ratio <= 1) {
+      return ratio;
     }
     return 0.5;
   };
@@ -339,18 +415,19 @@ export function WaveformSeekBar({
     }
 
     if (mode === "trim-start") {
+      const liveTime = playbackStore.getTime();
       if (isLengthLocked) {
         const winSnap = snapLockedWindowToTarget({
           desiredStartSec: sec,
           maxLengthSec: lockedLengthSec,
           totalDurationSec: exportTrimRange.fullDurationSec,
-          targetSec: currentTime,
+          targetSec: liveTime,
           thresholdSec,
         });
         setSnappedToPlayhead(Boolean(winSnap.snappedEdge));
         emitWindowFromStart(winSnap.startSec);
       } else {
-        const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
+        const snapped = snapTimeToTarget(sec, liveTime, thresholdSec);
         const maxStart = exportTrimRange.endSec - minClip;
         const canSnap = snapped.snapped && snapped.value <= maxStart;
         setSnappedToPlayhead(canSnap);
@@ -361,8 +438,9 @@ export function WaveformSeekBar({
     }
 
     if (mode === "trim-end") {
+      const liveTime = playbackStore.getTime();
       if (isLengthLocked) onChangeLengthLock?.(false);
-      const snapped = snapTimeToTarget(sec, currentTime, thresholdSec);
+      const snapped = snapTimeToTarget(sec, liveTime, thresholdSec);
       const minEnd = exportTrimRange.startSec + minClip;
       const canSnap = snapped.snapped && snapped.value >= minEnd;
       setSnappedToPlayhead(canSnap);
@@ -378,7 +456,7 @@ export function WaveformSeekBar({
         trimStartSec: exportTrimRange.startSec,
         trimEndSec: exportTrimRange.endSec,
         clipDurationSec: exportTrimRange.clipDurationSec,
-        playheadSec: currentTime,
+        playheadSec: playbackStore.getTime(),
         snapThresholdSec: thresholdSec,
         otherFadeSec: side === "in" ? fadeConfig.fadeOutSec : fadeConfig.fadeInSec,
       });
@@ -586,20 +664,14 @@ export function WaveformSeekBar({
       {/* Compact timestamp, Trim/Fade quick controls, & Zoom controls header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span
-            className={`font-mono text-xs ${
-              displayTime < -0.005 ? "text-blue-300" : "text-neutral-200"
-            }`}
-          >
-            {displayTime < -0.005 ? `-${formatTimestamp(-displayTime)}` : formatTimestamp(displayTime)}
-          </span>
+          <SeekTimeReadout playbackStore={playbackStore} overrideTimeSec={overrideTimeSec} />
 
           {hasAudio && onChangeTrimRange && (
             <div className="flex items-center gap-1 rounded border border-[#383838] bg-[#181818] px-1 py-0.5">
               <button
                 type="button"
                 onClick={() => {
-                  const clamped = Math.max(0, Math.min(duration, currentTime));
+                  const clamped = Math.max(0, Math.min(duration, playbackStore.getTime()));
                   if (isLengthLocked) {
                     emitWindowFromStart(clamped);
                   } else {
@@ -617,7 +689,7 @@ export function WaveformSeekBar({
               <button
                 type="button"
                 onClick={() => {
-                  const clamped = Math.max(0, Math.min(duration, currentTime));
+                  const clamped = Math.max(0, Math.min(duration, playbackStore.getTime()));
                   if (isLengthLocked) onChangeLengthLock?.(false);
                   emitTrimRange(
                     exportTrimRange.startSec,
@@ -804,7 +876,9 @@ export function WaveformSeekBar({
             variant="seek"
             viewStartRatio={viewport.viewStart}
             viewEndRatio={viewport.viewEnd}
-            playheadRatio={playheadTrackRatio}
+            playbackStore={playbackStore}
+            duration={duration}
+            overrideTimeSec={overrideTimeSec}
             trimStartRatio={trimStartTrackRatio}
             trimEndRatio={trimEndTrackRatio}
             isTrimmed={exportTrimRange.isTrimmed}
@@ -1021,17 +1095,14 @@ export function WaveformSeekBar({
           )}
 
           {/* Brand Orange Vertical Playhead Line */}
-          {hasAudio && isPlayheadVisible && (
-            <div
-              className={`pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 -translate-x-1/2 bg-[#FF6600] transition-shadow ${
-                snappedToPlayhead
-                  ? "shadow-[0_0_10px_#FF6600,0_0_4px_#ffffff]"
-                  : "shadow-[0_0_6px_rgba(255,102,0,0.65)]"
-              }`}
-              style={{ left: `${Math.max(0, Math.min(100, playheadViewportRatio * 100))}%` }}
-            >
-              <div className="absolute top-0 left-1/2 h-1.5 w-2 -translate-x-1/2 rounded-b-[2px] bg-[#FF6600]" />
-            </div>
+          {hasAudio && (
+            <WaveformPlayheadLine
+              playbackStore={playbackStore}
+              overrideTimeSec={overrideTimeSec}
+              viewport={viewport}
+              duration={duration}
+              snappedToPlayhead={snappedToPlayhead}
+            />
           )}
         </div>
       </div>
@@ -1059,12 +1130,13 @@ export function WaveformSeekBar({
                 : "cursor-grab bg-[#4d5364] hover:bg-[#3771C8]/90"
             }`}
           />
-          <div
-            className="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-[#FF6600]"
-            style={{ left: `${playheadTrackRatio * 100}%` }}
+          <ZoomScrollbarPlayhead
+            playbackStore={playbackStore}
+            overrideTimeSec={overrideTimeSec}
+            duration={duration}
           />
         </div>
       )}
     </div>
   );
-}
+});

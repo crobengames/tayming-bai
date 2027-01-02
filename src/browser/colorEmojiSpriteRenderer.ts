@@ -57,20 +57,22 @@ import {
   measureStyledMultilineText,
   type DrawStyledMultilineTextParams,
 } from "./styledTextCanvas";
+import { loadHtmlImage } from "../utils/mediaUtils";
+import { resolveClipCues } from "../shared/exportTiming";
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function loadHtmlImage(url: string | undefined): Promise<HTMLImageElement | null> {
-  if (!url) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = url;
-  });
+let sharedSpriteCanvas: HTMLCanvasElement | null = null;
+
+function getScratchCanvas(w: number, h: number): HTMLCanvasElement {
+  if (!sharedSpriteCanvas) {
+    sharedSpriteCanvas = document.createElement("canvas");
+  }
+  sharedSpriteCanvas.width = w;
+  sharedSpriteCanvas.height = h;
+  return sharedSpriteCanvas;
 }
 
 function canvasToPngBase64(canvas: HTMLCanvasElement): string | null {
@@ -89,9 +91,7 @@ function encodeCutoutSourceToSprite(source: CharBgImageSource): RenderedTextSpri
   const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
   const w = Math.max(2, Math.round(srcW * scale));
   const h = Math.max(2, Math.round(srcH * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  const canvas = getScratchCanvas(w, h);
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   ctx.imageSmoothingEnabled = true;
@@ -161,9 +161,7 @@ function renderSingleCharGlyphSprite(params: {
   );
   const w = Math.max(4, Math.ceil(Math.max(charWidth, fontSizePx * 0.35) + pad * 2));
   const h = Math.max(4, Math.ceil(fontSizePx * 1.45 + pad * 2));
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  const canvas = getScratchCanvas(w, h);
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
@@ -884,7 +882,19 @@ export async function buildColorEmojiOverlaySprites(params: {
     const glyphSprites: Record<string, RenderedTextSprite> = {};
     const cutoutSprites: Record<string, RenderedTextSprite> = {};
 
-    for (const cue of params.cues) {
+    const hasTrim =
+      typeof params.exportConfig.trimStartSec === "number" ||
+      typeof params.exportConfig.trimEndSec === "number";
+    const cuesToRender = hasTrim
+      ? resolveClipCues({
+          cues: params.cues,
+          offsetMs: params.exportConfig.offsetMs,
+          trimStartSec: params.exportConfig.trimStartSec,
+          trimEndSec: params.exportConfig.trimEndSec,
+        })
+      : params.cues;
+
+    for (const cue of cuesToRender) {
       const cueFont = resolveCueFontFamily(cue, normalizedStyle.fontFamily);
       const maxCharsPerLine = computeMaxCharsPerLine({
         width,

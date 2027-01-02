@@ -173,6 +173,9 @@ export function useStageDrag({
     endCard.subtextGapPx,
   ]);
 
+  const liveCoordsRef = useRef({ logo, visualizer, style, titleCard, endCard });
+  liveCoordsRef.current = { logo, visualizer, style, titleCard, endCard };
+
   const handlePointerDown = useCallback(
     (target: Exclude<DragTarget, null>, e: React.PointerEvent) => {
       // Allow middle-click pan or Hand-tool pan to bubble to the preview viewport
@@ -195,16 +198,17 @@ export function useStageDrag({
 
       const pointerX = (e.clientX - rect.left) / rect.width;
       const pointerY = (e.clientY - rect.top) / rect.height;
+      const live = liveCoordsRef.current;
       const current =
         target === "logo"
-          ? { x: logo.x, y: logo.y }
+          ? { x: live.logo.x, y: live.logo.y }
           : target === "visualizer"
-            ? { x: visualizer.x, y: visualizer.y }
+            ? { x: live.visualizer.x, y: live.visualizer.y }
             : target === "titleCard"
-              ? { x: titleCard.x, y: titleCard.y }
+              ? { x: live.titleCard.x, y: live.titleCard.y }
               : target === "endCard"
-                ? { x: endCard.x, y: endCard.y }
-                : { x: style.x, y: style.y };
+                ? { x: live.endCard.x, y: live.endCard.y }
+                : { x: live.style.x, y: live.style.y };
       dragStartOffset.current = { dx: pointerX - current.x, dy: pointerY - current.y };
 
       if (!dragTargetRef.current) {
@@ -221,21 +225,7 @@ export function useStageDrag({
         // Ignore if pointer capture is unavailable (e.g. synthetic test events)
       }
     },
-    [
-      stageRef,
-      disabled,
-      logo.x,
-      logo.y,
-      visualizer.x,
-      visualizer.y,
-      style.x,
-      style.y,
-      titleCard.x,
-      titleCard.y,
-      endCard.x,
-      endCard.y,
-      onDragStart,
-    ]
+    [stageRef, disabled, onDragStart]
   );
 
   const handleCardResizePointerDown = useCallback(
@@ -259,7 +249,8 @@ export function useStageDrag({
       if (!stageEl || !rect || rect.width <= 0 || rect.height <= 0) return;
       stageRectRef.current = rect;
 
-      const cfg = card === "titleCard" ? titleCard : endCard;
+      const live = liveCoordsRef.current;
+      const cfg = card === "titleCard" ? live.titleCard : live.endCard;
       const initH =
         cfg.boxHeightMode === "custom"
           ? cfg.boxHeightPct ?? 0.75
@@ -288,7 +279,7 @@ export function useStageDrag({
         // Ignore
       }
     },
-    [disabled, stageRef, titleCard, endCard, zoom, onDragStart]
+    [disabled, stageRef, zoom, onDragStart]
   );
 
   const handleFreeSubtextPointerDown = useCallback(

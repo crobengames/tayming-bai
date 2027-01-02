@@ -321,7 +321,7 @@ export function useClientSettings(defaultModel: string) {
     }
   }, [defaultModel]);
 
-  const setSettings = (next: ClientSettings) => {
+  const setSettings = useCallback((next: ClientSettings) => {
     hasExplicitSavedModelRef.current = Boolean(next.model.trim());
     setSettingsState(next);
     try {
@@ -329,7 +329,7 @@ export function useClientSettings(defaultModel: string) {
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
   return { settings, setSettings };
 }

@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { resamplePeaksForViewport } from "../shared/waveform";
+import type { PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 
 interface WaveformCanvasProps {
   peaks: readonly number[] | null;
@@ -9,8 +10,14 @@ interface WaveformCanvasProps {
   viewStartRatio?: number;
   /** Normalized visible window end in [0, 1] (default 1) */
   viewEndRatio?: number;
-  /** Normalized playhead position in [0, 1] (used in "seek" variant) */
+  /** Normalized playhead position in [0, 1] (used in "seek" variant when playbackStore is not provided) */
   playheadRatio?: number;
+  /** Optional external playback store for zero-re-render 60fps playhead compositing */
+  playbackStore?: PlaybackTimeStore;
+  /** Total audio duration in seconds (required when playbackStore is provided) */
+  duration?: number;
+  /** Optional override timestamp while user is actively scrubbing */
+  overrideTimeSec?: number | null;
   /** Normalized trim range in [0, 1] */
   trimStartRatio?: number;
   trimEndRatio?: number;
@@ -63,6 +70,9 @@ export const WaveformCanvas = memo(function WaveformCanvas({
   viewStartRatio = 0,
   viewEndRatio = 1,
   playheadRatio = 0,
+  playbackStore,
+  duration = 0,
+  overrideTimeSec = null,
   trimStartRatio = 0,
   trimEndRatio = 1,
   isTrimmed = false,
@@ -240,57 +250,87 @@ export const WaveformCanvas = memo(function WaveformCanvas({
 
   // Fast 60fps composite: at most 2 drawImage clip calls, skipped entirely if playhead stays on the same bar
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const baseLayer = baseLayerRef.current;
-    const metrics = metricsRef.current;
-    if (!canvas || !baseLayer || !metrics) return;
+    const composite = (resolvedPlayheadRatio: number) => {
+      const canvas = canvasRef.current;
+      const baseLayer = baseLayerRef.current;
+      const metrics = metricsRef.current;
+      if (!canvas || !baseLayer || !metrics) return;
 
-    const { pixelW, pixelH, dpr, barCount: cachedBarCount, offsetCssX, hasPeaks } = metrics;
+      const { pixelW, pixelH, dpr, barCount: cachedBarCount, offsetCssX, hasPeaks } = metrics;
 
-    let playedBars = 0;
-    if (variant === "seek" && hasPeaks && cachedBarCount > 0) {
-      const span = Math.max(1e-6, viewEndRatio - viewStartRatio);
-      const localRatio = (playheadRatio - viewStartRatio) / span;
-      playedBars = Math.max(0, Math.min(cachedBarCount, Math.floor(localRatio * cachedBarCount + 0.5)));
+      let playedBars = 0;
+      if (variant === "seek" && hasPeaks && cachedBarCount > 0) {
+        const span = Math.max(1e-6, viewEndRatio - viewStartRatio);
+        const localRatio = (resolvedPlayheadRatio - viewStartRatio) / span;
+        playedBars = Math.max(
+          0,
+          Math.min(cachedBarCount, Math.floor(localRatio * cachedBarCount + 0.5))
+        );
+      }
+
+      const compositeKey = `${layerRevision}:${variant}:${playedBars}`;
+      if (compositeKey === lastCompositeKeyRef.current) return;
+      lastCompositeKeyRef.current = compositeKey;
+
+      if (canvas.width !== pixelW || canvas.height !== pixelH) {
+        canvas.width = pixelW;
+        canvas.height = pixelH;
+      }
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, pixelW, pixelH);
+
+      if (variant !== "seek" || !hasPeaks || playedBars <= 0 || !playedLayerRef.current) {
+        ctx.drawImage(baseLayer, 0, 0);
+        return;
+      }
+
+      if (playedBars >= cachedBarCount) {
+        ctx.drawImage(playedLayerRef.current, 0, 0);
+        return;
+      }
+
+      const splitX = Math.max(
+        0,
+        Math.min(pixelW, Math.round((offsetCssX + playedBars * STRIDE_CSS) * dpr))
+      );
+      if (splitX > 0) {
+        ctx.drawImage(playedLayerRef.current, 0, 0, splitX, pixelH, 0, 0, splitX, pixelH);
+      }
+      const rightW = pixelW - splitX;
+      if (rightW > 0) {
+        ctx.drawImage(baseLayer, splitX, 0, rightW, pixelH, splitX, 0, rightW, pixelH);
+      }
+    };
+
+    const resolveRatio = () => {
+      if (playbackStore && variant === "seek") {
+        const t = overrideTimeSec !== null ? overrideTimeSec : playbackStore.getTime();
+        return duration > 0 ? Math.max(0, Math.min(1, t / duration)) : 0;
+      }
+      return playheadRatio;
+    };
+
+    composite(resolveRatio());
+
+    if (playbackStore && variant === "seek" && overrideTimeSec === null) {
+      return playbackStore.subscribe(() => {
+        composite(resolveRatio());
+      });
     }
-
-    const compositeKey = `${layerRevision}:${variant}:${playedBars}`;
-    if (compositeKey === lastCompositeKeyRef.current) return;
-    lastCompositeKeyRef.current = compositeKey;
-
-    if (canvas.width !== pixelW || canvas.height !== pixelH) {
-      canvas.width = pixelW;
-      canvas.height = pixelH;
-    }
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.clearRect(0, 0, pixelW, pixelH);
-
-    if (variant !== "seek" || !hasPeaks || playedBars <= 0 || !playedLayerRef.current) {
-      ctx.drawImage(baseLayer, 0, 0);
-      return;
-    }
-
-    if (playedBars >= cachedBarCount) {
-      ctx.drawImage(playedLayerRef.current, 0, 0);
-      return;
-    }
-
-    // Split cleanly on the gap boundary between played bar (playedBars - 1) and unplayed bar (playedBars)
-    const splitX = Math.max(
-      0,
-      Math.min(pixelW, Math.round((offsetCssX + playedBars * STRIDE_CSS) * dpr))
-    );
-    if (splitX > 0) {
-      ctx.drawImage(playedLayerRef.current, 0, 0, splitX, pixelH, 0, 0, splitX, pixelH);
-    }
-    const rightW = pixelW - splitX;
-    if (rightW > 0) {
-      ctx.drawImage(baseLayer, splitX, 0, rightW, pixelH, splitX, 0, rightW, pixelH);
-    }
-  }, [layerRevision, variant, playheadRatio, viewStartRatio, viewEndRatio]);
+    return undefined;
+  }, [
+    layerRevision,
+    variant,
+    playheadRatio,
+    playbackStore,
+    duration,
+    overrideTimeSec,
+    viewStartRatio,
+    viewEndRatio,
+  ]);
 
   return (
     <canvas

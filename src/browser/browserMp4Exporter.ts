@@ -16,7 +16,6 @@ import {
 } from "../shared/types";
 import {
   clipCuesToRange,
-  computeFadeGainAtTime,
   getOutputDimensions,
   resolveExportFadeConfig,
   resolveExportTrimRange,
@@ -38,6 +37,7 @@ import { getAudioContextCtor } from "../utils/formatters";
 import { getBrowserMediaRecord } from "./browserMediaStore";
 import { createCanvasFrameRenderer } from "./canvasFrameRenderer";
 import { ensureFontsLoaded } from "./styledTextCanvas";
+import { loadHtmlImage, resampleChannel } from "../utils/mediaUtils";
 
 interface BrowserExportJob {
   id: string;
@@ -50,39 +50,33 @@ interface BrowserExportJob {
 
 const exportJobs = new Map<string, BrowserExportJob>();
 
+const MAX_RETAINED_FINISHED_BLOBS = 2;
+
+function pruneCompletedBrowserJobs(): void {
+  const finished: BrowserExportJob[] = [];
+  for (const job of exportJobs.values()) {
+    if (job.latest.status !== "running") {
+      finished.push(job);
+    }
+  }
+  while (finished.length > MAX_RETAINED_FINISHED_BLOBS) {
+    const oldest = finished.shift();
+    if (!oldest) break;
+    if (oldest.blobUrl) {
+      URL.revokeObjectURL(oldest.blobUrl);
+      oldest.blobUrl = undefined;
+    }
+    oldest.listeners.clear();
+    exportJobs.delete(oldest.id);
+  }
+}
+
 export function sanitizeBrowserDownloadName(rawName: string | undefined): string {
   const cleaned = stripMp4Extension(rawName || "")
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
     .trim()
     .slice(0, 100);
   return `${cleaned || "tayming-bai-video"}.mp4`;
-}
-
-function loadHtmlImage(url: string | undefined): Promise<HTMLImageElement | null> {
-  if (!url) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = url;
-  });
-}
-
-function resampleChannel(src: Float32Array, srcSr: number, dstSr: number): Float32Array {
-  if (srcSr === dstSr) return src;
-  const srcLen = src.length;
-  const dstLen = Math.max(1, Math.round((srcLen / srcSr) * dstSr));
-  const out = new Float32Array(dstLen);
-  const ratio = srcSr / dstSr;
-  for (let i = 0; i < dstLen; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const next = Math.min(srcLen - 1, idx + 1);
-    const frac = pos - idx;
-    out[i] = src[idx] * (1 - frac) + src[next] * frac;
-  }
-  return out;
 }
 
 /**
@@ -122,23 +116,36 @@ function buildTrimmedFadedAudioBuffer(params: {
     sampleRate,
   });
 
-  const hasAudioFade = fadeConfig.fadeInSec > 0 || fadeConfig.fadeOutSec > 0;
+  const fadeInSamples =
+    fadeConfig.fadeAudio && fadeConfig.fadeInSec > 0
+      ? Math.min(musicLength, Math.ceil(fadeConfig.fadeInSec * sampleRate))
+      : 0;
+  const fadeOutSamples =
+    fadeConfig.fadeAudio && fadeConfig.fadeOutSec > 0
+      ? Math.min(musicLength, Math.ceil(fadeConfig.fadeOutSec * sampleRate))
+      : 0;
+  const invFadeIn = fadeInSamples > 0 ? 1 / (fadeConfig.fadeInSec * sampleRate) : 0;
+  const invFadeOut = fadeOutSamples > 0 ? 1 / (fadeConfig.fadeOutSec * sampleRate) : 0;
+  const fadeOutStartIdx = Math.max(0, musicLength - fadeOutSamples);
 
   for (let ch = 0; ch < channels; ch++) {
     const srcData = source.getChannelData(Math.min(ch, source.numberOfChannels - 1));
     const dstData = outBuf.getChannelData(ch);
 
-    if (!hasAudioFade) {
-      dstData.set(srcData.subarray(startSample, startSample + musicLength), introPadSamples);
-    } else {
-      for (let i = 0; i < musicLength; i++) {
-        const songTimeSec = trimRange.startSec + i / sampleRate;
-        const { audioGain } = computeFadeGainAtTime({
-          timeSec: songTimeSec,
-          trimRange,
-          fade: fadeConfig,
-        });
-        dstData[introPadSamples + i] = srcData[startSample + i] * audioGain;
+    // Fast bulk copy of the full slice, then modulate only the short fade-in/out edge windows
+    dstData.set(srcData.subarray(startSample, startSample + musicLength), introPadSamples);
+
+    if (fadeInSamples > 0) {
+      for (let i = 0; i < fadeInSamples; i++) {
+        const gain = Math.min(1, i * invFadeIn);
+        dstData[introPadSamples + i] *= gain;
+      }
+    }
+    if (fadeOutSamples > 0) {
+      for (let i = fadeOutStartIdx; i < musicLength; i++) {
+        const remaining = musicLength - i;
+        const gain = Math.min(1, remaining * invFadeOut);
+        dstData[introPadSamples + i] *= gain;
       }
     }
   }
@@ -536,6 +543,7 @@ export async function startBrowserExport(
   };
 
   exportJobs.set(jobId, job);
+  pruneCompletedBrowserJobs();
   void runBrowserMp4Export(job, payload);
 
   return { jobId, downloadName };

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   hasAdvancedCardFeatures,
   type CardVisualStyleConfig,
@@ -51,6 +51,135 @@ interface TitleCardOverlayProps {
   ) => void;
 }
 
+interface DomCardOverlayContentProps {
+  config: TitleCardOverlayProps["config"];
+  timing: ResolvedCardTimingBase;
+  layout: ReturnType<typeof computeTitleCardLayout>;
+  playbackStore: PlaybackTimeStore;
+  hitHeightPx: number;
+  fontFamilyCss: string;
+  monochromeEmoji: boolean;
+  useTitleGradient: boolean;
+  titleGradientCss?: string;
+  titleBoxStyle?: React.CSSProperties;
+  subBoxStyle?: React.CSSProperties;
+  textShadow: string;
+  zIndex: number;
+  ringClass: string;
+  dragTitle: string;
+  onPointerDown: (e: React.PointerEvent) => void;
+  resizeHandles: React.ReactNode;
+}
+
+const DomCardOverlayContent = memo(function DomCardOverlayContent({
+  config,
+  timing,
+  layout,
+  playbackStore,
+  hitHeightPx,
+  fontFamilyCss,
+  monochromeEmoji,
+  useTitleGradient,
+  titleGradientCss,
+  titleBoxStyle,
+  subBoxStyle,
+  textShadow,
+  zIndex,
+  ringClass,
+  dragTitle,
+  onPointerDown,
+  resizeHandles,
+}: DomCardOverlayContentProps) {
+  const currentTime = usePlaybackTime(playbackStore);
+  const evaluated = evaluateTitleCardAtTime({
+    timing,
+    config,
+    playbackSec: currentTime,
+    titleFontSizePx: layout.titleFontSize,
+  });
+
+  if (!evaluated.visible) return null;
+
+  const transformOrigin =
+    config.align === "left"
+      ? "left center"
+      : config.align === "right"
+        ? "right center"
+        : "center center";
+
+  return (
+    <div
+      data-stage-overlay="card"
+      onPointerDown={onPointerDown}
+      style={{
+        left: `${config.x * 100}%`,
+        top: `${config.y * 100}%`,
+        width: `${config.maxWidthPct * 100}%`,
+        height: `${hitHeightPx}px`,
+        textAlign: config.align,
+        fontFamily: fontFamilyCss,
+        opacity: evaluated.opacity,
+        zIndex,
+        transform: `translate(-50%, -50%) translateY(${evaluated.translateYPx}px) scale(${evaluated.scale})`,
+        transformOrigin,
+      }}
+      className={`group/card absolute cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+      title={dragTitle}
+    >
+      {resizeHandles}
+      {layout.titleLines.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: `calc(50% + ${layout.titleCenterOffsetPx}px)`,
+            transform: "translateY(-50%)",
+            fontSize: `${layout.titleFontSize}px`,
+            fontWeight: config.titleBold ? 700 : 400,
+            color: config.titleColor,
+            lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+            whiteSpace: "pre-line",
+            textShadow: useTitleGradient ? "none" : textShadow,
+          }}
+        >
+          <StyledTextContent
+            text={layout.titleText}
+            monochromeEmoji={monochromeEmoji}
+            boxStyle={titleBoxStyle}
+            gradientCss={useTitleGradient ? titleGradientCss : undefined}
+            textShadow={textShadow}
+          />
+        </div>
+      )}
+
+      {layout.subtextLines.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: `calc(50% + ${layout.subtextCenterOffsetPx}px)`,
+            transform: "translateY(-50%)",
+            fontSize: `${layout.subtextFontSize}px`,
+            fontWeight: config.subtextBold ? 700 : 400,
+            color: hexToRgba(config.subtextColor, config.subtextOpacity),
+            lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+            whiteSpace: "pre-line",
+            textShadow: config.boxEnabled ? "none" : textShadow,
+          }}
+        >
+          <StyledTextContent
+            text={layout.subtextText}
+            monochromeEmoji={monochromeEmoji}
+            boxStyle={subBoxStyle}
+          />
+        </div>
+      )}
+    </div>
+  );
+});
+
 export const TitleCardOverlay = memo(function TitleCardOverlay({
   config,
   text,
@@ -71,8 +200,21 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   onResizePointerDown,
   onFreeSubtextPointerDown,
 }: TitleCardOverlayProps) {
-  const currentTime = usePlaybackTime(playbackStore);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // Narrow boolean subscription: re-renders only when entering/exiting the card's timing window
+  const getWindowSnapshot = useCallback(() => {
+    if (!config.enabled || !timing.shouldRender) return false;
+    const t = playbackStore.getTime();
+    const pastEnd = timing.holdAtEndBoundary ? t > timing.endSec + 0.001 : t >= timing.endSec;
+    return t >= timing.startSec - 0.001 && !pastEnd;
+  }, [config.enabled, timing.shouldRender, timing.startSec, timing.endSec, timing.holdAtEndBoundary, playbackStore]);
+
+  const isInTimingWindow = useSyncExternalStore(
+    playbackStore.subscribe,
+    getWindowSnapshot,
+    getWindowSnapshot
+  );
 
   const useAdvancedCanvas = useMemo(
     () => hasAdvancedCardFeatures(config, text),
@@ -102,9 +244,9 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     );
   }, [layout.blocks]);
 
-  // Advanced 2D Canvas render effect (supports per-char transitions, wipes, 8 idle effects, cutouts & multi-subtexts)
+  // Imperative 60fps Canvas render effect subscribed directly to playbackStore (zero React re-renders)
   useEffect(() => {
-    if (!useAdvancedCanvas || !config.enabled || !timing.shouldRender) return;
+    if (!useAdvancedCanvas || !config.enabled || !timing.shouldRender || !isInTimingWindow) return;
     if (layout.blocks.length === 0) return;
 
     const paint = (evalTimeSec: number) => {
@@ -154,8 +296,12 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
 
     paint(playbackStore.getTime());
 
+    const unsubscribe = playbackStore.subscribe(() => {
+      paint(playbackStore.getTime());
+    });
+
     if (!previewMotionWhenPaused || isPlaying || !hasAnyIdleMotion) {
-      return;
+      return unsubscribe;
     }
 
     let rafId = 0;
@@ -165,14 +311,12 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       const dt = Math.min(0.1, Math.max(0, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
       idleOffsetSec += dt;
-      // Keep card inside its visible hold window while advancing idle clock
       const baseTime = playbackStore.getTime();
       const clampedPreviewTime =
         baseTime >= timing.startSec && baseTime <= timing.endSec
           ? Math.min(timing.endSec - 0.01, Math.max(timing.startSec, baseTime))
           : baseTime;
       if (clampedPreviewTime >= timing.startSec - 0.001 && clampedPreviewTime <= timing.endSec + 0.001) {
-        // Evaluate with a synthetic hold timing window so idle motion loops cleanly without exiting
         const canvas = canvasRef.current;
         if (canvas) {
           const ctx = canvas.getContext("2d");
@@ -207,17 +351,18 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     };
     rafId = requestAnimationFrame(tick);
     return () => {
+      unsubscribe();
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [
     useAdvancedCanvas,
+    isInTimingWindow,
     config,
     timing,
     layout,
     stageSize.width,
     stageSize.height,
     previewZoom,
-    currentTime,
     playbackStore,
     isPlaying,
     previewMotionWhenPaused,
@@ -301,13 +446,13 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     [config.fontFamily, monochromeEmoji]
   );
 
-  if (!config.enabled || !timing.shouldRender) return null;
-  if (layout.blocks.length === 0) return null;
+  const freeBlocks = useMemo(
+    () => layout.blocks.filter((b) => b.positionMode === "free"),
+    [layout.blocks]
+  );
 
-  const pastEnd = timing.holdAtEndBoundary
-    ? currentTime > timing.endSec + 0.001
-    : currentTime >= timing.endSec;
-  const isInTimingWindow = currentTime >= timing.startSec - 0.001 && !pastEnd;
+  if (!config.enabled || !timing.shouldRender || !isInTimingWindow) return null;
+  if (layout.blocks.length === 0) return null;
 
   const isCustomHeight = config.boxHeightMode === "custom";
   const ringClass =
@@ -320,8 +465,6 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   const hitHeightPx = isCustomHeight
     ? Math.max(24, layout.boxHeightPx)
     : Math.max(layout.titleFontSize * 1.6, layout.totalHeightPx + layout.titleFontSize * 0.45);
-
-  const freeBlocks = layout.blocks.filter((b) => b.positionMode === "free");
 
   const renderResizeHandles = () => {
     if (!onResizePointerDown) return null;
@@ -361,7 +504,6 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   };
 
   if (useAdvancedCanvas) {
-    if (!isInTimingWindow) return null;
     return (
       <>
         <canvas
@@ -429,99 +571,25 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
     );
   }
 
-  const evaluated = evaluateTitleCardAtTime({
-    timing,
-    config,
-    playbackSec: currentTime,
-    titleFontSizePx: layout.titleFontSize,
-  });
-
-  if (!evaluated.visible) return null;
-
-  const finalOpacity = evaluated.opacity;
-  const translateY = evaluated.translateYPx;
-  const scale = evaluated.scale;
-
-  const transformOrigin =
-    config.align === "left"
-      ? "left center"
-      : config.align === "right"
-        ? "right center"
-        : "center center";
-
-  const renderMainTitleSpan = (str: string) => (
-    <StyledTextContent
-      text={str}
-      monochromeEmoji={monochromeEmoji}
-      boxStyle={titleBoxStyle}
-      gradientCss={useTitleGradient ? titleGradientCss : undefined}
-      textShadow={textShadow}
-    />
-  );
-
   return (
-    <div
-      data-stage-overlay="card"
+    <DomCardOverlayContent
+      config={config}
+      timing={timing}
+      layout={layout}
+      playbackStore={playbackStore}
+      hitHeightPx={hitHeightPx}
+      fontFamilyCss={fontFamilyCss}
+      monochromeEmoji={monochromeEmoji}
+      useTitleGradient={useTitleGradient}
+      titleGradientCss={titleGradientCss}
+      titleBoxStyle={titleBoxStyle}
+      subBoxStyle={subBoxStyle}
+      textShadow={textShadow}
+      zIndex={zIndex}
+      ringClass={ringClass}
+      dragTitle={dragTitle}
       onPointerDown={onPointerDown}
-      style={{
-        left: `${config.x * 100}%`,
-        top: `${config.y * 100}%`,
-        width: `${config.maxWidthPct * 100}%`,
-        height: `${hitHeightPx}px`,
-        textAlign: config.align,
-        fontFamily: fontFamilyCss,
-        opacity: finalOpacity,
-        zIndex,
-        transform: `translate(-50%, -50%) translateY(${translateY}px) scale(${scale})`,
-        transformOrigin,
-      }}
-      className={`group/card absolute cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
-      title={dragTitle}
-    >
-      {renderResizeHandles()}
-      {layout.titleLines.length > 0 && (
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: `calc(50% + ${layout.titleCenterOffsetPx}px)`,
-            transform: "translateY(-50%)",
-            fontSize: `${layout.titleFontSize}px`,
-            fontWeight: config.titleBold ? 700 : 400,
-            color: config.titleColor,
-            lineHeight: ACTIVE_LINE_HEIGHT_MULT,
-            whiteSpace: "pre-line",
-            textShadow: useTitleGradient ? "none" : textShadow,
-          }}
-        >
-          {renderMainTitleSpan(layout.titleText)}
-        </div>
-      )}
-
-      {layout.subtextLines.length > 0 && (
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: `calc(50% + ${layout.subtextCenterOffsetPx}px)`,
-            transform: "translateY(-50%)",
-            fontSize: `${layout.subtextFontSize}px`,
-            fontWeight: config.subtextBold ? 700 : 400,
-            color: hexToRgba(config.subtextColor, config.subtextOpacity),
-            lineHeight: ACTIVE_LINE_HEIGHT_MULT,
-            whiteSpace: "pre-line",
-            textShadow: config.boxEnabled ? "none" : textShadow,
-          }}
-        >
-          <StyledTextContent
-            text={layout.subtextText}
-            monochromeEmoji={monochromeEmoji}
-            boxStyle={subBoxStyle}
-          />
-        </div>
-      )}
-    </div>
+      resizeHandles={renderResizeHandles()}
+    />
   );
 });

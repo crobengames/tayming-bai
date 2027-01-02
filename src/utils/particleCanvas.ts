@@ -1,7 +1,8 @@
 import type { ParticlesConfig } from "../shared/types";
-import { computeHeatWarpOffset } from "../shared/particleEngine";
+import { createHeatWarpFrameParams, fillHeatWarpGrid } from "../shared/particleEngine";
 import {
   createParticleRenderScratch,
+  getHeatWarpMapDimensions,
   renderParticlesToRgba,
   type ParticleRenderScratch,
 } from "../shared/particleRenderer";
@@ -59,10 +60,16 @@ export function drawParticlesToCanvas(params: {
 export interface HeatWarpScratch {
   width: number;
   height: number;
+  gridW: number;
+  gridH: number;
+  dxGrid: Float32Array;
+  dyGrid: Float32Array;
   srcCanvas: HTMLCanvasElement;
   dstCanvas: HTMLCanvasElement;
   srcImageData: ImageData;
   dstImageData: ImageData;
+  cachedSourceCanvas: HTMLCanvasElement | null;
+  cachedSourceRevision: number | null;
 }
 
 function ensureHeatWarpScratch(
@@ -84,24 +91,34 @@ function ensureHeatWarpScratch(
   const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
   const dstCtx = dstCanvas.getContext("2d");
   if (!srcCtx || !dstCtx) return null;
+  const { mapW: gridW, mapH: gridH } = getHeatWarpMapDimensions(safeW, safeH);
   return {
     width: safeW,
     height: safeH,
+    gridW,
+    gridH,
+    dxGrid: new Float32Array(gridW * gridH),
+    dyGrid: new Float32Array(gridW * gridH),
     srcCanvas,
     dstCanvas,
     srcImageData: srcCtx.createImageData(safeW, safeH),
     dstImageData: dstCtx.createImageData(safeW, safeH),
+    cachedSourceCanvas: null,
+    cachedSourceRevision: null,
   };
 }
 
 /**
  * Applies the deterministic 4-second periodic Super Heat background displacement field
- * onto `targetCtx` from a pre-rendered static `sourceCanvas`, using fast bilinear sampling
- * on a pooled work buffer (matching FFmpeg's `displace=edge=clamp` behavior).
+ * onto `targetCtx` from a pre-rendered static `sourceCanvas`.
+ * Evaluates displacement on a coarse grid (matching FFmpeg's `displace` map dimensions)
+ * and caches `srcImageData` across frames when `sourceRevision` is unchanged, avoiding
+ * expensive per-frame GPU→CPU `getImageData` readbacks and per-pixel trig calls.
  */
 export function drawHeatWarpedBackgroundToCanvas(params: {
   targetCtx: CanvasRenderingContext2D;
   sourceCanvas: HTMLCanvasElement;
+  sourceRevision?: number;
   targetWidth: number;
   targetHeight: number;
   timeSec: number;
@@ -113,6 +130,7 @@ export function drawHeatWarpedBackgroundToCanvas(params: {
   const {
     targetCtx,
     sourceCanvas,
+    sourceRevision,
     targetWidth,
     targetHeight,
     timeSec,
@@ -144,21 +162,63 @@ export function drawHeatWarpedBackgroundToCanvas(params: {
     return scratch;
   }
 
-  srcCtx.drawImage(sourceCanvas, 0, 0, workW, workH);
-  const srcData = srcCtx.getImageData(0, 0, workW, workH).data;
+  // Only perform GPU->CPU readback when the static source background actually changed
+  const canReuseSrc =
+    sourceRevision !== undefined &&
+    scratch.cachedSourceCanvas === sourceCanvas &&
+    scratch.cachedSourceRevision === sourceRevision;
+  if (!canReuseSrc) {
+    srcCtx.drawImage(sourceCanvas, 0, 0, workW, workH);
+    scratch.srcImageData = srcCtx.getImageData(0, 0, workW, workH);
+    scratch.cachedSourceCanvas = sourceCanvas;
+    scratch.cachedSourceRevision = sourceRevision ?? null;
+  }
+
+  const srcData = scratch.srcImageData.data;
   const dstData = scratch.dstImageData.data;
+
+  // Evaluate smooth low-frequency displacement field on coarse grid (~160px) once per frame
+  const { gridW, gridH, dxGrid, dyGrid } = scratch;
+  const frameParams = createHeatWarpFrameParams(timeSec, seed, strength);
+  fillHeatWarpGrid(dxGrid, dyGrid, gridW, gridH, frameParams);
 
   const maxX = workW - 1;
   const maxY = workH - 1;
+  const gxScale = (gridW - 1) / Math.max(1, workW);
+  const gyScale = (gridH - 1) / Math.max(1, workH);
 
   for (let y = 0; y < workH; y++) {
-    const normY = (y + 0.5) / workH;
+    const gyF = (y + 0.5) * gyScale;
+    const gy0 = Math.min(gridH - 1, Math.floor(gyF));
+    const gy1 = gy0 + 1 < gridH ? gy0 + 1 : gy0;
+    const gfy = gyF - gy0;
+    const ginvFy = 1 - gfy;
+    const gRow0 = gy0 * gridW;
+    const gRow1 = gy1 * gridW;
     const rowOut = y * workW * 4;
-    for (let x = 0; x < workW; x++) {
-      const normX = (x + 0.5) / workW;
-      const { dxNorm, dyNorm } = computeHeatWarpOffset(normX, normY, timeSec, seed, strength);
 
-      // Sample displaced source coordinates with edge clamping
+    for (let x = 0; x < workW; x++) {
+      const gxF = (x + 0.5) * gxScale;
+      const gx0 = Math.min(gridW - 1, Math.floor(gxF));
+      const gx1 = gx0 + 1 < gridW ? gx0 + 1 : gx0;
+      const gfx = gxF - gx0;
+      const ginvFx = 1 - gfx;
+
+      const gw00 = ginvFx * ginvFy;
+      const gw10 = gfx * ginvFy;
+      const gw01 = ginvFx * gfy;
+      const gw11 = gfx * gfy;
+
+      const g00 = gRow0 + gx0;
+      const g10 = gRow0 + gx1;
+      const g01 = gRow1 + gx0;
+      const g11 = gRow1 + gx1;
+
+      const dxNorm =
+        dxGrid[g00] * gw00 + dxGrid[g10] * gw10 + dxGrid[g01] * gw01 + dxGrid[g11] * gw11;
+      const dyNorm =
+        dyGrid[g00] * gw00 + dyGrid[g10] * gw10 + dyGrid[g01] * gw01 + dyGrid[g11] * gw11;
+
       let sx = x + dxNorm * workW;
       let sy = y + dyNorm * workH;
       if (sx < 0) sx = 0;

@@ -9,10 +9,10 @@ import { parseHexRgb } from "../shared/colorUtils";
 
 interface TargetCanvasCache {
   baseCanvas: HTMLCanvasElement;
-  effectCanvas: HTMLCanvasElement;
-  pixelCanvas: HTMLCanvasElement;
-  mosaicCanvas: HTMLCanvasElement;
-  quadScratchCanvas: HTMLCanvasElement;
+  effectCanvas: HTMLCanvasElement | null;
+  pixelCanvas: HTMLCanvasElement | null;
+  mosaicCanvas: HTMLCanvasElement | null;
+  quadScratchCanvas: HTMLCanvasElement | null;
   lastImg: HTMLImageElement | null;
   baseKey: string;
   effectKey: string;
@@ -35,15 +35,24 @@ function ensureSizedCanvas(
   return canvas;
 }
 
+function ensureLazyCanvas(
+  existing: HTMLCanvasElement | null,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  const canvas = existing ?? document.createElement("canvas");
+  return ensureSizedCanvas(canvas, width, height);
+}
+
 function getOrCreateCache(target: HTMLCanvasElement): TargetCanvasCache {
   let entry = canvasCacheMap.get(target);
   if (!entry) {
     entry = {
       baseCanvas: document.createElement("canvas"),
-      effectCanvas: document.createElement("canvas"),
-      pixelCanvas: document.createElement("canvas"),
-      mosaicCanvas: document.createElement("canvas"),
-      quadScratchCanvas: document.createElement("canvas"),
+      effectCanvas: null,
+      pixelCanvas: null,
+      mosaicCanvas: null,
+      quadScratchCanvas: null,
       lastImg: null,
       baseKey: "",
       effectKey: "",
@@ -256,24 +265,27 @@ function renderEffectLayer(
     if (bg.effect !== "posterize" && s <= 0) return true;
 
     // Only the dedicated pixel-effect scratch canvas opts into willReadFrequently
-    ensureSizedCanvas(cache.pixelCanvas, width, height);
-    const pCtx = cache.pixelCanvas.getContext("2d", { willReadFrequently: true });
+    const pixelCanvas = ensureLazyCanvas(cache.pixelCanvas, width, height);
+    cache.pixelCanvas = pixelCanvas;
+    const pCtx = pixelCanvas.getContext("2d", { willReadFrequently: true });
     if (!pCtx) return true;
     pCtx.clearRect(0, 0, width, height);
     pCtx.drawImage(cache.baseCanvas, 0, 0);
     applyPixelEffect(pCtx, width, height, bg);
 
-    ensureSizedCanvas(cache.effectCanvas, width, height);
-    const eCtx = cache.effectCanvas.getContext("2d");
+    const effectCanvas = ensureLazyCanvas(cache.effectCanvas, width, height);
+    cache.effectCanvas = effectCanvas;
+    const eCtx = effectCanvas.getContext("2d");
     if (eCtx) {
       eCtx.clearRect(0, 0, width, height);
-      eCtx.drawImage(cache.pixelCanvas, 0, 0);
+      eCtx.drawImage(pixelCanvas, 0, 0);
     }
     return false;
   }
 
-  ensureSizedCanvas(cache.effectCanvas, width, height);
-  const ctx = cache.effectCanvas.getContext("2d");
+  const effectCanvas = ensureLazyCanvas(cache.effectCanvas, width, height);
+  cache.effectCanvas = effectCanvas;
+  const ctx = effectCanvas.getContext("2d");
   if (!ctx) return true;
 
   switch (bg.effect) {
@@ -306,8 +318,9 @@ function renderEffectLayer(
       const blockPx = Math.max(2, Math.round(bg.mosaicSize * shortEdgeScale));
       const smallW = Math.max(2, Math.round(width / blockPx));
       const smallH = Math.max(2, Math.round(height / blockPx));
-      ensureSizedCanvas(cache.mosaicCanvas, smallW, smallH);
-      const tinyCtx = cache.mosaicCanvas.getContext("2d");
+      const mosaicCanvas = ensureLazyCanvas(cache.mosaicCanvas, smallW, smallH);
+      cache.mosaicCanvas = mosaicCanvas;
+      const tinyCtx = mosaicCanvas.getContext("2d");
       if (!tinyCtx) return true;
       tinyCtx.imageSmoothingEnabled = true;
       tinyCtx.clearRect(0, 0, smallW, smallH);
@@ -316,7 +329,7 @@ function renderEffectLayer(
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, width, height);
-      ctx.drawImage(cache.mosaicCanvas, 0, 0, width, height);
+      ctx.drawImage(mosaicCanvas, 0, 0, width, height);
       ctx.restore();
       return false;
     }
@@ -344,8 +357,9 @@ function renderEffectLayer(
         const rightW = width - halfW;
         const bottomH = height - halfH;
 
-        ensureSizedCanvas(cache.quadScratchCanvas, width, halfH);
-        const topCtx = cache.quadScratchCanvas.getContext("2d");
+        const quadScratchCanvas = ensureLazyCanvas(cache.quadScratchCanvas, width, halfH);
+        cache.quadScratchCanvas = quadScratchCanvas;
+        const topCtx = quadScratchCanvas.getContext("2d");
         if (topCtx) {
           topCtx.clearRect(0, 0, width, halfH);
           topCtx.drawImage(cache.baseCanvas, 0, 0, halfW, halfH, 0, 0, halfW, halfH);
@@ -355,7 +369,7 @@ function renderEffectLayer(
           topCtx.drawImage(cache.baseCanvas, 0, 0, halfW, halfH, 0, 0, rightW, halfH);
           topCtx.restore();
 
-          ctx.drawImage(cache.quadScratchCanvas, 0, 0);
+          ctx.drawImage(quadScratchCanvas, 0, 0);
           ctx.save();
           ctx.translate(0, height);
           ctx.scale(1, -1);
@@ -480,6 +494,8 @@ export function renderBackgroundToCanvas(
   }
 
   // Stage 3: Composite cached effect layer onto GPU display canvas + dim/vignette overlay
-  ctx.drawImage(cache.effectResultIsBase ? cache.baseCanvas : cache.effectCanvas, 0, 0);
+  const activeSource =
+    cache.effectResultIsBase || !cache.effectCanvas ? cache.baseCanvas : cache.effectCanvas;
+  ctx.drawImage(activeSource, 0, 0);
   drawOverlay(ctx, width, height, bg);
 }

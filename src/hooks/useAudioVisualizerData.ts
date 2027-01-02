@@ -8,6 +8,7 @@ import {
 } from "../shared/visualizerEngine";
 import { fetchMediaVisualizerTrack } from "../api/mediaApi";
 import { getAudioContextCtor } from "../utils/formatters";
+import { resampleChannel } from "../utils/mediaUtils";
 
 const MAX_CLIENT_CACHE = 8;
 const clientVisualizerCache = new Map<string, VisualizerTrackData>();
@@ -20,22 +21,6 @@ function cacheClientTrack(assetId: string, track: VisualizerTrackData): void {
     if (oldest !== undefined) clientVisualizerCache.delete(oldest);
   }
   clientVisualizerCache.set(assetId, track);
-}
-
-function resampleChannel(src: Float32Array, srcSr: number, dstSr: number): Float32Array {
-  if (srcSr === dstSr) return src;
-  const srcLen = src.length;
-  const dstLen = Math.max(1, Math.round((srcLen / srcSr) * dstSr));
-  const out = new Float32Array(dstLen);
-  const ratio = srcSr / dstSr;
-  for (let i = 0; i < dstLen; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const next = Math.min(srcLen - 1, idx + 1);
-    const frac = pos - idx;
-    out[i] = src[idx] * (1 - frac) + src[next] * frac;
-  }
-  return out;
 }
 
 /**

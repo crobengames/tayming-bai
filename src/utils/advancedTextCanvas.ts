@@ -28,6 +28,7 @@ import {
   type CardTransitionEffect,
   type EvaluatedBlockIdle,
   type LyricsTransitionEffect,
+  type ResolvedCharBgTile,
   type TextCharToken,
   type TokenizedTextBlock,
 } from "../shared/textEffects";
@@ -105,9 +106,61 @@ function buildGradient(
   return grad;
 }
 
+const MAX_MEASURE_CACHE_ENTRIES = 64;
+const measureBlockCache = new Map<string, MeasuredAdvancedBlock>();
+const charBgTilesCache = new Map<string, ResolvedCharBgTile[]>();
+const tokenGraphemeLenCache = new Map<string, number>();
+
+function lruGet<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const hit = map.get(key);
+  if (hit !== undefined) {
+    map.delete(key);
+    map.set(key, hit);
+  }
+  return hit;
+}
+
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function getCachedTokenGraphemeLen(text: string): number {
+  const hit = lruGet(tokenGraphemeLenCache, text);
+  if (hit !== undefined) return hit;
+  const len = tokenizeTextLines([text]).tokens.length;
+  lruSet(tokenGraphemeLenCache, text, len, 256);
+  return len;
+}
+
+function getCachedCharBgTiles(
+  tokenBlock: TokenizedTextBlock,
+  linesKey: string,
+  config: CharBackgroundConfig,
+  poolLength: number
+): ResolvedCharBgTile[] {
+  const segKey =
+    config.targetMode === "custom"
+      ? (config.customSegments ?? [])
+          .map((s) => `${s.start}:${s.end}:${s.enabled ? 1 : 0}:${s.imageIndex ?? ""}`)
+          .join(";")
+      : "";
+  const key = `${linesKey}|${config.targetMode}|${config.assignmentMode}|${config.seed}|${config.jitterRotationDeg}|${config.scaleVariance}|${config.jitterOffsetPx}|${poolLength}|${segKey}`;
+  const hit = lruGet(charBgTilesCache, key);
+  if (hit) return hit;
+  const tiles = resolveCharBgTiles(tokenBlock, config, poolLength);
+  lruSet(charBgTilesCache, key, tiles, MAX_MEASURE_CACHE_ENTRIES);
+  return tiles;
+}
+
 /**
  * Measures kerning-aware character positions across wrapped lines with configurable
- * `letterSpacingPx` and emoji font routing.
+ * `letterSpacingPx` and emoji font routing. Results are bounded-LRU cached.
  */
 export function measureAdvancedTextBlock(params: {
   ctx: CanvasRenderingContext2D;
@@ -129,6 +182,10 @@ export function measureAdvancedTextBlock(params: {
     letterSpacingPx,
     lineHeightMult,
   } = params;
+
+  const cacheKey = `${lines.join("\n")}|${fontFamily}|${monochromeEmoji ? 1 : 0}|${Math.round(fontSizePx * 4)}|${bold ? 1 : 0}|${Math.round(letterSpacingPx * 4)}|${Math.round(lineHeightMult * 100)}`;
+  const cached = lruGet(measureBlockCache, cacheKey);
+  if (cached) return cached;
 
   const primaryFont = buildPrimaryFont(fontFamily, fontSizePx, bold);
   const monoFont = buildMonoEmojiFont(fontSizePx, bold);
@@ -188,13 +245,15 @@ export function measureAdvancedTextBlock(params: {
     return { lineIndex, lineWidth, chars };
   });
 
-  return {
+  const result: MeasuredAdvancedBlock = {
     tokenBlock,
     lines: measuredLines,
     maxLineWidth,
     lineHeight,
     totalHeight,
   };
+  lruSet(measureBlockCache, cacheKey, result, MAX_MEASURE_CACHE_ENTRIES);
+  return result;
 }
 
 export function resolveCharBgSources(
@@ -619,7 +678,12 @@ export function drawAdvancedTextBlock(params: DrawAdvancedTextBlockParams): void
     // Pass 1: Character / Segment Background Cutouts (behind characters!)
     const bgSources = resolveCharBgSources(charBackground, charBgImages);
     if (bgSources.length > 0 && getCharBgPoolCount(charBackground) > 0) {
-      const tiles = resolveCharBgTiles(measured.tokenBlock, charBackground, bgSources.length);
+      const tiles = getCachedCharBgTiles(
+        measured.tokenBlock,
+        lines.join("\n"),
+        charBackground,
+        bgSources.length
+      );
       for (const tile of tiles) {
         let minLeft = Infinity;
         let maxRight = -Infinity;
@@ -701,14 +765,11 @@ export function drawAdvancedTextBlock(params: DrawAdvancedTextBlockParams): void
         if (!mLine) continue;
         let charPos = 0;
         for (const kTok of kLine.tokens) {
-          const tokGraphemes = tokenizeTextLines([kTok.text]).tokens;
-          for (let g = 0; g < tokGraphemes.length; g++) {
+          const gLen = getCachedTokenGraphemeLen(kTok.text);
+          for (let g = 0; g < gLen; g++) {
             const cBox = mLine.chars[charPos++];
             if (!cBox) break;
-            const frac =
-              tokGraphemes.length <= 1
-                ? kTok.progress
-                : clamp(kTok.progress * tokGraphemes.length - g, 0, 1);
+            const frac = gLen <= 1 ? kTok.progress : clamp(kTok.progress * gLen - g, 0, 1);
             karaokeProgressByFlat.set(cBox.token.flatIndex, frac);
           }
         }

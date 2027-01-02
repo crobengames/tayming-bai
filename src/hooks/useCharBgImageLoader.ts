@@ -28,15 +28,23 @@ export function useCharBgImageLoader(
           next[id] = cached.img;
         }
       }
-      setImages(next);
+      setImages((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (
+          prevKeys.length === nextKeys.length &&
+          nextKeys.every((k) => prev[k] === next[k])
+        ) {
+          return prev;
+        }
+        return next;
+      });
     };
 
-    let anyPending = false;
     for (const [id, asset] of entries) {
       const existing = urlCacheRef.current.get(id);
       if (existing && existing.url === asset.url) continue;
 
-      anyPending = true;
       const img = new Image();
       img.crossOrigin = "anonymous";
       urlCacheRef.current.set(id, { url: asset.url, img });
@@ -53,11 +61,7 @@ export function useCharBgImageLoader(
       }
     }
 
-    if (!anyPending) {
-      syncState();
-    } else {
-      syncState();
-    }
+    syncState();
 
     return () => {
       cancelled = true;

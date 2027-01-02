@@ -220,17 +220,22 @@ export function createCanvasFrameRenderer(params: {
     particleCtx = particleCanvas.getContext("2d");
   }
 
-  // 2. Pre-compute visualizer offscreen canvas + reusable mask surface
+  // 2. Pre-compute visualizer offscreen canvas + reusable mask surface only when enabled
   const vizWidth = Math.max(32, Math.round(width * normalizedViz.widthPct));
   const vizHeight = Math.max(16, Math.round(height * normalizedViz.heightPct));
-  const vizCanvas = document.createElement("canvas");
-  vizCanvas.width = vizWidth;
-  vizCanvas.height = vizHeight;
-  const vizCtx = vizCanvas.getContext("2d");
+  let vizCanvas: HTMLCanvasElement | null = null;
+  let vizCtx: CanvasRenderingContext2D | null = null;
   let vizSurface: VisualizerMaskSurface | null = null;
-  const vizFillStyle = vizCtx
-    ? buildVisualizerFillStyle(vizCtx, vizWidth, vizHeight, normalizedViz)
-    : normalizedViz.color;
+  let vizFillStyle: string | CanvasGradient = normalizedViz.color;
+  if (normalizedViz.enabled) {
+    vizCanvas = document.createElement("canvas");
+    vizCanvas.width = vizWidth;
+    vizCanvas.height = vizHeight;
+    vizCtx = vizCanvas.getContext("2d");
+    vizFillStyle = vizCtx
+      ? buildVisualizerFillStyle(vizCtx, vizWidth, vizHeight, normalizedViz)
+      : normalizedViz.color;
+  }
   const vizFrame: VisualizerFrame = createVisualizerFrame();
 
   // 3. Pre-wrap cues & pre-build scroll tracks
@@ -420,7 +425,7 @@ export function createCanvasFrameRenderer(params: {
   };
 
   const drawVisualizerLayer = (clipTimeSec: number) => {
-    if (!normalizedViz.enabled || !visualizerTrack || !vizCtx) return;
+    if (!normalizedViz.enabled || !visualizerTrack || !vizCanvas || !vizCtx) return;
     const cardVisAlpha = computeVisualizerCardVisibilityAlpha({
       timeSec: clipTimeSec,
       hideDuringTitleCard: normalizedViz.hideDuringTitleCard,
@@ -885,6 +890,7 @@ export function createCanvasFrameRenderer(params: {
       heatWarpScratch = drawHeatWarpedBackgroundToCanvas({
         targetCtx: ctx,
         sourceCanvas: bgCanvas,
+        sourceRevision: 1,
         targetWidth: width,
         targetHeight: height,
         timeSec: trimRange.startSec + clipTimeSec,
