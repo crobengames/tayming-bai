@@ -22,7 +22,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: "dist/client",
+    outDir: process.env.VITE_OUT_DIR || "dist/client",
     emptyOutDir: true,
   },
 });

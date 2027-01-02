@@ -88,7 +88,7 @@ To enable AI lyrics generation & alignment:
 | :--- | :--- |
 | `npm run dev` | Run Vite frontend and Express backend together |
 | `npm run build` | Type-check and build production frontend + server |
-| `npm run build:pages` | Build the static GitHub Pages Web Studio bundle (`dist/client`) |
+| `npm run build:pages` | Build the static GitHub Pages Web Studio bundle (`dist/pages`) |
 | `npm run build:electron` | Compile the Electron desktop main & preload scripts |
 | `npm run desktop:dev` | Build and launch Tayming Bai inside Electron locally |
 | `npm run package:win` | Stage verified FFmpeg, generate icons, and build Windows Portable `.exe` + `.zip` in `release/` |
