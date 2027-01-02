@@ -24,20 +24,20 @@ import {
 } from "../shared/exportTiming";
 import { applyOffset } from "../shared/subtitles";
 import { resolveExportDeadAir, shiftCuesByDelay } from "../shared/titleCard";
-import {
-  VIZ_ANALYSIS_FPS,
-  VIZ_ANALYSIS_SAMPLE_RATE,
-  analyzePcmForVisualizer,
-  type VisualizerTrackData,
-} from "../shared/visualizerEngine";
+import type { VisualizerTrackData } from "../shared/visualizerEngine";
 import type { SseSubscription } from "../api/client";
 import type { StartExportRequest } from "../api/exportApi";
 import { detectBrowserCapabilities } from "../runtime/environment";
-import { getAudioContextCtor } from "../utils/formatters";
 import { getBrowserMediaRecord } from "./browserMediaStore";
 import { createCanvasFrameRenderer } from "./canvasFrameRenderer";
 import { ensureFontsLoaded } from "./styledTextCanvas";
-import { loadHtmlImage, resampleChannel } from "../utils/mediaUtils";
+import { loadHtmlImage } from "../utils/mediaUtils";
+import {
+  analyzeAudioBufferForVisualizer,
+  decodeBrowserAudioShared,
+  getCachedVisualizerTrack,
+  setCachedVisualizerTrack,
+} from "./sharedAudioDecoder";
 
 interface BrowserExportJob {
   id: string;
@@ -50,7 +50,7 @@ interface BrowserExportJob {
 
 const exportJobs = new Map<string, BrowserExportJob>();
 
-const MAX_RETAINED_FINISHED_BLOBS = 2;
+const MAX_RETAINED_FINISHED_BLOBS = 1;
 
 function pruneCompletedBrowserJobs(): void {
   const finished: BrowserExportJob[] = [];
@@ -179,8 +179,6 @@ async function runBrowserMp4Export(
   payload: StartExportRequest
 ): Promise<void> {
   let output: Output<Mp4OutputFormat, BufferTarget> | null = null;
-  const Ctx = getAudioContextCtor();
-  const audioCtx = new Ctx();
 
   try {
     const caps = await detectBrowserCapabilities();
@@ -202,9 +200,7 @@ async function runBrowserMp4Export(
       message: "Decoding audio track...",
     });
 
-    const audioArrayBuf = await audioRec.blob.arrayBuffer();
-    if (job.cancelled) return;
-    const decodedAudio = await audioCtx.decodeAudioData(audioArrayBuf);
+    const decodedAudio = await decodeBrowserAudioShared(payload.audioAssetId, audioRec.blob);
     if (job.cancelled) return;
 
     const fullDurationSec =
@@ -233,32 +229,18 @@ async function runBrowserMp4Export(
       });
     let visualizerTrack: VisualizerTrackData | null = null;
     if (needsAudioAnalysis) {
-      emitProgress(job, {
-        status: "running",
-        progress: 6,
-        message: normalizedViz.enabled
-          ? "Analyzing audio for visualizer..."
-          : "Analyzing audio for reactive particles...",
-      });
-      const left = resampleChannel(
-        decodedAudio.getChannelData(0),
-        decodedAudio.sampleRate,
-        VIZ_ANALYSIS_SAMPLE_RATE
-      );
-      const right =
-        decodedAudio.numberOfChannels > 1
-          ? resampleChannel(
-              decodedAudio.getChannelData(1),
-              decodedAudio.sampleRate,
-              VIZ_ANALYSIS_SAMPLE_RATE
-            )
-          : undefined;
-      visualizerTrack = analyzePcmForVisualizer(
-        left,
-        VIZ_ANALYSIS_SAMPLE_RATE,
-        VIZ_ANALYSIS_FPS,
-        right
-      );
+      visualizerTrack = getCachedVisualizerTrack(payload.audioAssetId);
+      if (!visualizerTrack) {
+        emitProgress(job, {
+          status: "running",
+          progress: 6,
+          message: normalizedViz.enabled
+            ? "Analyzing audio for visualizer..."
+            : "Analyzing audio for reactive particles...",
+        });
+        visualizerTrack = await analyzeAudioBufferForVisualizer(decodedAudio);
+        setCachedVisualizerTrack(payload.audioAssetId, visualizerTrack);
+      }
       if (job.cancelled) return;
     }
 
@@ -515,8 +497,6 @@ async function runBrowserMp4Export(
       message: "Browser MP4 export failed.",
       error: msg,
     });
-  } finally {
-    await audioCtx.close().catch(() => {});
   }
 }
 

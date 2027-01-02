@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -25,6 +25,7 @@ import {
   formatTimestamp,
   parseTimestamp,
 } from "../shared/subtitles";
+import { resolveTimestampArrowStepSec, stepTimestampSec } from "../shared/timestampStep";
 import { useEditableDraft } from "../hooks/useEditableDraft";
 import { useActiveCueIndex, type PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { CueWordTimingDrawer } from "./CueWordTimingDrawer";
@@ -32,6 +33,7 @@ import { FontPicker } from "./ui/FontPicker";
 
 interface CueEditorProps {
   cues: LyricCue[];
+  shiftedCues?: LyricCue[];
   offsetMs: number;
   playbackStore: PlaybackTimeStore;
   duration: number;
@@ -86,6 +88,15 @@ function CueTimestampInput({ valueSec, title, onCommit }: CueTimestampInputProps
       onChange={(e) => draft.setDraft(e.target.value)}
       onBlur={draft.commit}
       onKeyDown={(e) => {
+        const stepDelta = resolveTimestampArrowStepSec(e);
+        if (stepDelta !== null) {
+          e.preventDefault();
+          const base = parseTimestamp(draft.text) ?? valueSec;
+          const nextSec = stepTimestampSec(base, stepDelta, 0);
+          draft.setDraft(formatTimestamp(nextSec));
+          onCommit(nextSec);
+          return;
+        }
         if (e.key === "Enter") {
           e.preventDefault();
           draft.commit();
@@ -99,13 +110,216 @@ function CueTimestampInput({ valueSec, title, onCommit }: CueTimestampInputProps
       className={`w-[54px] rounded border bg-[#161616] px-1 py-0.5 text-center font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none ${
         draft.hasError ? "border-red-500/80" : "border-[#363636]"
       }`}
-      title={title}
+      title={`${title} (Arrow Up/Down: ±0.1s, Shift: ±1s, Alt: ±0.05s)`}
     />
   );
 }
 
+interface CueCardRowProps {
+  cue: LyricCue;
+  index: number;
+  isActive: boolean;
+  isExpanded: boolean;
+  offsetMs: number;
+  defaultFontFamily: string;
+  karaokeUnit: KaraokeTimingUnit;
+  playbackStore: PlaybackTimeStore;
+  activeRef?: React.RefObject<HTMLDivElement | null>;
+  getRawAtPlayhead: () => number;
+  onUpdateCue: (id: string, patch: Partial<LyricCue>) => void;
+  onUpdateCueWords: (id: string, words: LyricWordTiming[] | undefined) => void;
+  onUpdateCueFont: (id: string, fontFamily: string) => void;
+  onSplitCue: (cue: LyricCue) => void;
+  onDeleteCue: (id: string) => void;
+  onToggleExpand: (id: string) => void;
+  onSeek: (sec: number) => void;
+  onPlayFrom?: (sec: number) => void;
+}
+
+const CueCardRow = memo(function CueCardRow({
+  cue,
+  index,
+  isActive,
+  isExpanded,
+  offsetMs,
+  defaultFontFamily,
+  karaokeUnit,
+  playbackStore,
+  activeRef,
+  getRawAtPlayhead,
+  onUpdateCue,
+  onUpdateCueWords,
+  onUpdateCueFont,
+  onSplitCue,
+  onDeleteCue,
+  onToggleExpand,
+  onSeek,
+  onPlayFrom,
+}: CueCardRowProps) {
+  const handleFontChange = useCallback(
+    (fontFamily: string) => onUpdateCueFont(cue.id, fontFamily),
+    [cue.id, onUpdateCueFont]
+  );
+
+  const handleWordsChange = useCallback(
+    (words: LyricWordTiming[] | undefined) => onUpdateCueWords(cue.id, words),
+    [cue.id, onUpdateCueWords]
+  );
+
+  const wordsAligned = areCueWordsAligned(cue.text, cue.words);
+
+  return (
+    <div
+      ref={isActive ? activeRef : undefined}
+      className={`rounded-md border p-2 transition ${
+        isActive
+          ? "border-[#FF6600] bg-[#FF6600]/12"
+          : "border-white/[0.08] bg-[#242424] hover:border-white/[0.16]"
+      }`}
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-1">
+        <button
+          type="button"
+          onClick={() => onSeek(Math.max(0, cue.startSec + offsetMs / 1000))}
+          className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold ${
+            isActive
+              ? "bg-[#FF6600] text-black"
+              : "bg-[#191919] text-neutral-400 hover:text-white"
+          }`}
+          title="Jump audio to this line"
+        >
+          #{index + 1}
+        </button>
+
+        <div className="flex min-w-0 items-center gap-0.5">
+          <CueTimestampInput
+            valueSec={cue.startSec}
+            title="Start time (MM:SS.xx or seconds)"
+            onCommit={(sec) =>
+              onUpdateCue(cue.id, {
+                startSec: sec,
+                endSec: Math.max(sec + 0.2, cue.endSec),
+              })
+            }
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const rawAtPlayhead = getRawAtPlayhead();
+              onUpdateCue(cue.id, {
+                startSec: rawAtPlayhead,
+                endSec: Math.max(rawAtPlayhead + 0.3, cue.endSec),
+              });
+            }}
+            className="rounded border border-[#363636] bg-[#1a1a1a] px-1 py-0.5 text-[9px] text-neutral-400 hover:border-[#FF6600] hover:text-white"
+            title="Set start time to current playhead"
+          >
+            In
+          </button>
+          <span className="text-[9px] text-neutral-600">→</span>
+          <CueTimestampInput
+            valueSec={cue.endSec}
+            title="End time (MM:SS.xx or seconds)"
+            onCommit={(sec) =>
+              onUpdateCue(cue.id, {
+                endSec: Math.max(cue.startSec + 0.15, sec),
+              })
+            }
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const rawAtPlayhead = getRawAtPlayhead();
+              onUpdateCue(cue.id, {
+                endSec: Math.max(cue.startSec + 0.2, rawAtPlayhead),
+              });
+            }}
+            className="rounded border border-[#363636] bg-[#1a1a1a] px-1 py-0.5 text-[9px] text-neutral-400 hover:border-[#FF6600] hover:text-white"
+            title="Set end time to current playhead"
+          >
+            Out
+          </button>
+        </div>
+      </div>
+
+      <div className="flex items-start gap-1">
+        <textarea
+          rows={Math.min(4, Math.max(1, cue.text.split("\n").length))}
+          value={cue.text}
+          onChange={(e) => onUpdateCue(cue.id, { text: e.target.value })}
+          title="Press Enter to insert a manual line break"
+          className="flex-1 resize-none rounded border border-[#363636] bg-[#161616] px-2 py-1 text-xs leading-snug text-neutral-100 focus:border-[#3771C8] focus:outline-none"
+        />
+        <div className="flex shrink-0 flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => onSplitCue(cue)}
+            className="rounded p-1 text-neutral-400 hover:bg-[#383838] hover:text-white"
+            title="Split line in two"
+          >
+            <Scissors className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDeleteCue(cue.id)}
+            className="rounded p-1 text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
+            title="Delete line"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Word/Syllable Timing Drawer toggle & Per-Cue Font Override */}
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
+        <button
+          type="button"
+          onClick={() => onToggleExpand(cue.id)}
+          className={`flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] transition ${
+            wordsAligned
+              ? "bg-[#3771C8]/20 text-sky-300 hover:bg-[#3771C8]/30"
+              : "text-neutral-400 hover:bg-[#333] hover:text-neutral-200"
+          }`}
+          title="Edit per-word / syllable karaoke timing or Tap-to-Sync"
+        >
+          {isExpanded ? (
+            <ChevronDown className="h-3 w-3" />
+          ) : (
+            <ChevronRight className="h-3 w-3" />
+          )}
+          <span>
+            Karaoke: {wordsAligned ? `${cue.words?.length} custom` : "Auto"}
+          </span>
+        </button>
+
+        <FontPicker
+          allowInherit
+          compact
+          inheritLabel={`Default (${defaultFontFamily})`}
+          value={cue.fontFamily ?? ""}
+          onChange={handleFontChange}
+          ariaLabel={`Font override for cue #${index + 1}`}
+        />
+      </div>
+
+      {isExpanded && (
+        <CueWordTimingDrawer
+          cue={cue}
+          offsetMs={offsetMs}
+          karaokeUnit={karaokeUnit}
+          playbackStore={playbackStore}
+          onUpdateWords={handleWordsChange}
+          onSeek={onSeek}
+          onPlayFrom={onPlayFrom}
+        />
+      )}
+    </div>
+  );
+});
+
 export const CueEditor = memo(function CueEditor({
   cues,
+  shiftedCues: providedShiftedCues,
   offsetMs,
   playbackStore,
   duration,
@@ -123,8 +337,10 @@ export const CueEditor = memo(function CueEditor({
 }: CueEditorProps) {
   const [expandedCueId, setExpandedCueId] = useState<string | null>(null);
   const shifted = useMemo(
-    () => applyOffset(cues, offsetMs, duration > 0 ? duration : undefined),
-    [cues, offsetMs, duration]
+    () =>
+      providedShiftedCues ??
+      applyOffset(cues, offsetMs, duration > 0 ? duration : undefined),
+    [providedShiftedCues, cues, offsetMs, duration]
   );
   const activeIdx = useActiveCueIndex(playbackStore, shifted);
   const activeCueId = activeIdx !== -1 ? shifted[activeIdx]?.id ?? null : null;
@@ -136,12 +352,17 @@ export const CueEditor = memo(function CueEditor({
     }
   }, [activeCueId]);
 
-  const getRawAtPlayhead = () =>
-    Math.max(0, round3(playbackStore.getTime() - offsetMs / 1000));
+  const cuesRef = useRef(cues);
+  cuesRef.current = cues;
 
-  const updateCue = (id: string, patch: Partial<LyricCue>) => {
-    const next = cues
-      .map((c) => {
+  const getRawAtPlayhead = useCallback(
+    () => Math.max(0, round3(playbackStore.getTime() - offsetMs / 1000)),
+    [playbackStore, offsetMs]
+  );
+
+  const updateCue = useCallback(
+    (id: string, patch: Partial<LyricCue>) => {
+      const next = cuesRef.current.map((c) => {
         if (c.id !== id) return c;
         const merged: LyricCue = { ...c, ...patch };
         // Clear stale word timings automatically if user edited text so words diverge
@@ -154,41 +375,55 @@ export const CueEditor = memo(function CueEditor({
           delete merged.words;
         }
         return merged;
-      })
-      .sort((a, b) => a.startSec - b.startSec);
-    onChangeCues(next);
-  };
-
-  const updateCueWords = (id: string, words: LyricWordTiming[] | undefined) => {
-    const next = cues.map((c) => {
-      if (c.id !== id) return c;
-      if (!words || words.length === 0) {
-        const { words: _dropped, ...rest } = c;
-        return rest;
+      });
+      // Only sort when startSec actually changed (avoids O(N log N) sort on every text keystroke)
+      if (patch.startSec !== undefined) {
+        next.sort((a, b) => a.startSec - b.startSec);
       }
-      return { ...c, words };
-    });
-    onChangeCues(next);
-  };
+      onChangeCues(next);
+    },
+    [onChangeCues]
+  );
 
-  const updateCueFont = (id: string, fontFamily: string) => {
-    const trimmed = fontFamily.trim();
-    const next = cues.map((c) => {
-      if (c.id !== id) return c;
-      if (!trimmed) {
-        const { fontFamily: _dropped, ...rest } = c;
-        return rest;
-      }
-      return { ...c, fontFamily: trimmed };
-    });
-    onChangeCues(next);
-  };
+  const updateCueWords = useCallback(
+    (id: string, words: LyricWordTiming[] | undefined) => {
+      const next = cuesRef.current.map((c) => {
+        if (c.id !== id) return c;
+        if (!words || words.length === 0) {
+          const { words: _dropped, ...rest } = c;
+          return rest;
+        }
+        return { ...c, words };
+      });
+      onChangeCues(next);
+    },
+    [onChangeCues]
+  );
 
-  const deleteCue = (id: string) => {
-    onChangeCues(cues.filter((c) => c.id !== id));
-  };
+  const updateCueFont = useCallback(
+    (id: string, fontFamily: string) => {
+      const trimmed = fontFamily.trim();
+      const next = cuesRef.current.map((c) => {
+        if (c.id !== id) return c;
+        if (!trimmed) {
+          const { fontFamily: _dropped, ...rest } = c;
+          return rest;
+        }
+        return { ...c, fontFamily: trimmed };
+      });
+      onChangeCues(next);
+    },
+    [onChangeCues]
+  );
 
-  const addCueAtPlayhead = () => {
+  const deleteCue = useCallback(
+    (id: string) => {
+      onChangeCues(cuesRef.current.filter((c) => c.id !== id));
+    },
+    [onChangeCues]
+  );
+
+  const addCueAtPlayhead = useCallback(() => {
     const startSec = getRawAtPlayhead();
     const endSec = round3(startSec + 3);
     const newCue: LyricCue = {
@@ -197,35 +432,43 @@ export const CueEditor = memo(function CueEditor({
       endSec,
       text: "New lyric line",
     };
-    const next = [...cues, newCue].sort((a, b) => a.startSec - b.startSec);
+    const next = [...cuesRef.current, newCue].sort((a, b) => a.startSec - b.startSec);
     onChangeCues(next);
-  };
+  }, [getRawAtPlayhead, onChangeCues]);
 
-  const splitCue = (cue: LyricCue) => {
-    const midTime = round3((cue.startSec + cue.endSec) / 2);
-    const words = cue.text.trim().split(/\s+/);
-    const midWord = Math.max(1, Math.floor(words.length / 2));
-    const firstText = words.slice(0, midWord).join(" ") || cue.text;
-    const secondText = words.slice(midWord).join(" ") || cue.text;
+  const splitCue = useCallback(
+    (cue: LyricCue) => {
+      const midTime = round3((cue.startSec + cue.endSec) / 2);
+      const words = cue.text.trim().split(/\s+/);
+      const midWord = Math.max(1, Math.floor(words.length / 2));
+      const firstText = words.slice(0, midWord).join(" ") || cue.text;
+      const secondText = words.slice(midWord).join(" ") || cue.text;
 
-    const first: LyricCue = {
-      ...cue,
-      endSec: midTime,
-      text: firstText,
-    };
-    const second: LyricCue = {
-      id: createCueId(),
-      startSec: midTime,
-      endSec: cue.endSec,
-      text: secondText,
-      ...(cue.fontFamily ? { fontFamily: cue.fontFamily } : {}),
-    };
-    const idx = cues.findIndex((c) => c.id === cue.id);
-    if (idx === -1) return;
-    const copy = [...cues];
-    copy.splice(idx, 1, first, second);
-    onChangeCues(copy);
-  };
+      const first: LyricCue = {
+        ...cue,
+        endSec: midTime,
+        text: firstText,
+      };
+      const second: LyricCue = {
+        id: createCueId(),
+        startSec: midTime,
+        endSec: cue.endSec,
+        text: secondText,
+        ...(cue.fontFamily ? { fontFamily: cue.fontFamily } : {}),
+      };
+      const list = cuesRef.current;
+      const idx = list.findIndex((c) => c.id === cue.id);
+      if (idx === -1) return;
+      const copy = [...list];
+      copy.splice(idx, 1, first, second);
+      onChangeCues(copy);
+    },
+    [onChangeCues]
+  );
+
+  const handleToggleExpand = useCallback((id: string) => {
+    setExpandedCueId((prev) => (prev === id ? null : id));
+  }, []);
 
   const safeBaseName = stripMp4Extension(outputName || "tayming-bai");
 
@@ -338,163 +581,29 @@ export const CueEditor = memo(function CueEditor({
         </div>
       ) : (
         <div className="flex-1 space-y-2 overflow-y-auto pr-0.5">
-          {cues.map((cue, index) => {
-            const isActive = activeCueId === cue.id;
-
-            return (
-              <div
-                key={cue.id}
-                ref={isActive ? activeRef : undefined}
-                className={`rounded-md border p-2 transition ${
-                  isActive
-                    ? "border-[#FF6600] bg-[#FF6600]/12"
-                    : "border-white/[0.08] bg-[#242424] hover:border-white/[0.16]"
-                }`}
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onSeek(Math.max(0, cue.startSec + offsetMs / 1000))}
-                    className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold ${
-                      isActive
-                        ? "bg-[#FF6600] text-black"
-                        : "bg-[#191919] text-neutral-400 hover:text-white"
-                    }`}
-                    title="Jump audio to this line"
-                  >
-                    #{index + 1}
-                  </button>
-
-                  <div className="flex min-w-0 items-center gap-0.5">
-                    <CueTimestampInput
-                      valueSec={cue.startSec}
-                      title="Start time (MM:SS.xx or seconds)"
-                      onCommit={(sec) =>
-                        updateCue(cue.id, {
-                          startSec: sec,
-                          endSec: Math.max(sec + 0.2, cue.endSec),
-                        })
-                      }
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const rawAtPlayhead = getRawAtPlayhead();
-                        updateCue(cue.id, {
-                          startSec: rawAtPlayhead,
-                          endSec: Math.max(rawAtPlayhead + 0.3, cue.endSec),
-                        });
-                      }}
-                      className="rounded border border-[#363636] bg-[#1a1a1a] px-1 py-0.5 text-[9px] text-neutral-400 hover:border-[#FF6600] hover:text-white"
-                      title="Set start time to current playhead"
-                    >
-                      In
-                    </button>
-                    <span className="text-[9px] text-neutral-600">→</span>
-                    <CueTimestampInput
-                      valueSec={cue.endSec}
-                      title="End time (MM:SS.xx or seconds)"
-                      onCommit={(sec) =>
-                        updateCue(cue.id, {
-                          endSec: Math.max(cue.startSec + 0.15, sec),
-                        })
-                      }
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const rawAtPlayhead = getRawAtPlayhead();
-                        updateCue(cue.id, {
-                          endSec: Math.max(cue.startSec + 0.2, rawAtPlayhead),
-                        });
-                      }}
-                      className="rounded border border-[#363636] bg-[#1a1a1a] px-1 py-0.5 text-[9px] text-neutral-400 hover:border-[#FF6600] hover:text-white"
-                      title="Set end time to current playhead"
-                    >
-                      Out
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-1">
-                  <textarea
-                    rows={Math.min(4, Math.max(1, cue.text.split("\n").length))}
-                    value={cue.text}
-                    onChange={(e) => updateCue(cue.id, { text: e.target.value })}
-                    title="Press Enter to insert a manual line break"
-                    className="flex-1 resize-none rounded border border-[#363636] bg-[#161616] px-2 py-1 text-xs leading-snug text-neutral-100 focus:border-[#3771C8] focus:outline-none"
-                  />
-                  <div className="flex shrink-0 flex-col gap-1">
-                    <button
-                      type="button"
-                      onClick={() => splitCue(cue)}
-                      className="rounded p-1 text-neutral-400 hover:bg-[#383838] hover:text-white"
-                      title="Split line in two"
-                    >
-                      <Scissors className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteCue(cue.id)}
-                      className="rounded p-1 text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
-                      title="Delete line"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Inline Word/Syllable Timing Drawer toggle & Per-Cue Font Override */}
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedCueId((prev) => (prev === cue.id ? null : cue.id))
-                    }
-                    className={`flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] transition ${
-                      areCueWordsAligned(cue.text, cue.words)
-                        ? "bg-[#3771C8]/20 text-sky-300 hover:bg-[#3771C8]/30"
-                        : "text-neutral-400 hover:bg-[#333] hover:text-neutral-200"
-                    }`}
-                    title="Edit per-word / syllable karaoke timing or Tap-to-Sync"
-                  >
-                    {expandedCueId === cue.id ? (
-                      <ChevronDown className="h-3 w-3" />
-                    ) : (
-                      <ChevronRight className="h-3 w-3" />
-                    )}
-                    <span>
-                      Karaoke:{" "}
-                      {areCueWordsAligned(cue.text, cue.words)
-                        ? `${cue.words?.length} custom`
-                        : "Auto"}
-                    </span>
-                  </button>
-
-                  <FontPicker
-                    allowInherit
-                    compact
-                    inheritLabel={`Default (${defaultFontFamily})`}
-                    value={cue.fontFamily ?? ""}
-                    onChange={(fontFamily) => updateCueFont(cue.id, fontFamily)}
-                    ariaLabel={`Font override for cue #${index + 1}`}
-                  />
-                </div>
-
-                {expandedCueId === cue.id && (
-                  <CueWordTimingDrawer
-                    cue={cue}
-                    offsetMs={offsetMs}
-                    karaokeUnit={karaokeUnit}
-                    playbackStore={playbackStore}
-                    onUpdateWords={(words) => updateCueWords(cue.id, words)}
-                    onSeek={onSeek}
-                    onPlayFrom={onPlayFrom}
-                  />
-                )}
-              </div>
-            );
-          })}
+          {cues.map((cue, index) => (
+            <CueCardRow
+              key={cue.id}
+              cue={cue}
+              index={index}
+              isActive={activeCueId === cue.id}
+              isExpanded={expandedCueId === cue.id}
+              offsetMs={offsetMs}
+              defaultFontFamily={defaultFontFamily}
+              karaokeUnit={karaokeUnit}
+              playbackStore={playbackStore}
+              activeRef={activeRef}
+              getRawAtPlayhead={getRawAtPlayhead}
+              onUpdateCue={updateCue}
+              onUpdateCueWords={updateCueWords}
+              onUpdateCueFont={updateCueFont}
+              onSplitCue={splitCue}
+              onDeleteCue={deleteCue}
+              onToggleExpand={handleToggleExpand}
+              onSeek={onSeek}
+              onPlayFrom={onPlayFrom}
+            />
+          ))}
         </div>
       )}
     </div>

@@ -86,6 +86,7 @@ interface PreviewCanvasProps {
   playbackStore: PlaybackTimeStore;
   duration: number;
   isPlaying: boolean;
+  isLoopEnabled?: boolean;
   isStoppedAtTrimEnd?: boolean;
   volume: number;
   isMuted: boolean;
@@ -93,6 +94,7 @@ interface PreviewCanvasProps {
   lockedLengthSec?: number;
   timelineSnapEnabled?: boolean;
   onTogglePlay: () => void;
+  onToggleLoop?: () => void;
   onRestart: () => void;
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
@@ -235,6 +237,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   playbackStore,
   duration,
   isPlaying,
+  isLoopEnabled = false,
   isStoppedAtTrimEnd = false,
   volume,
   isMuted,
@@ -242,6 +245,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   lockedLengthSec,
   timelineSnapEnabled = true,
   onTogglePlay,
+  onToggleLoop,
   onRestart,
   onSeek,
   onScrubStart,
@@ -1046,6 +1050,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         playbackStore={playbackStore}
         duration={duration}
         isPlaying={isPlaying}
+        isLoopEnabled={isLoopEnabled}
         isStoppedAtTrimEnd={isStoppedAtTrimEnd}
         volume={volume}
         isMuted={isMuted}
@@ -1063,6 +1068,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
         lockedLengthSec={lockedLengthSec}
         timelineSnapEnabled={timelineSnapEnabled}
         onTogglePlay={onTogglePlay}
+        onToggleLoop={onToggleLoop}
         onRestart={onRestart}
         onSeek={onSeek}
         onScrubStart={onScrubStart}

@@ -8,6 +8,7 @@ import {
   subdivideWordToSyllables,
 } from "../shared/karaoke";
 import { formatTimestamp, parseTimestamp } from "../shared/subtitles";
+import { resolveTimestampArrowStepSec, stepTimestampSec } from "../shared/timestampStep";
 import { useEditableDraft } from "../hooks/useEditableDraft";
 import type { PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 
@@ -51,6 +52,15 @@ function TokenTimeInput({
       onChange={(e) => draft.setDraft(e.target.value)}
       onBlur={draft.commit}
       onKeyDown={(e) => {
+        const stepDelta = resolveTimestampArrowStepSec(e);
+        if (stepDelta !== null) {
+          e.preventDefault();
+          const base = parseTimestamp(draft.text) ?? valueSec;
+          const nextSec = stepTimestampSec(base, stepDelta, 0);
+          draft.setDraft(formatTimestamp(nextSec));
+          onCommit(nextSec);
+          return;
+        }
         if (e.key === "Enter") {
           e.preventDefault();
           draft.commit();

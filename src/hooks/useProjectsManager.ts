@@ -1,13 +1,20 @@
 import { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import {
   normalizeTitleCardText,
+  type ExportConfig,
   type LoadedPresetResponse,
   type LoadedProjectResponse,
   type LyricCue,
   type ProjectsListResponse,
   type ProjectSummary,
+  type TitleCardText,
 } from "../shared/types";
-import { ASPECT_RATIOS, createInitialAspectViewsSnapshot } from "../shared/aspectViews";
+import {
+  ASPECT_RATIOS,
+  createInitialAspectViewsSnapshot,
+  type AspectViewsSnapshotMap,
+} from "../shared/aspectViews";
+import { deepEqual } from "../shared/deepEqual";
 import { applyPresetToState, DEFAULT_PRESET_APPLY_OPTIONS } from "../shared/presets";
 import { errorMessage } from "../api/client";
 import {
@@ -24,12 +31,45 @@ import {
   saveProjectRequest,
 } from "../api/projectsApi";
 import {
-  buildProjectFingerprint,
   buildViewsFromLoadedProject,
   serializeViewsForSave,
 } from "../utils/editorHelpers";
-import type { EditorSnapshot } from "./useEditorHistory";
+import { areAspectViewsEqual, type EditorSnapshot } from "./useEditorHistory";
 import { DEFAULT_DRAFT } from "./useProjectDraft";
+
+interface SavedProjectComparable {
+  cues: LyricCue[];
+  pastedLyrics: string;
+  languageCode: string;
+  customLanguage: string;
+  titleCardText: TitleCardText;
+  endCardText: TitleCardText;
+  exportConfig: ExportConfig;
+  audioId: string | null;
+  views: AspectViewsSnapshotMap;
+}
+
+function areSavedProjectComparablesEqual(
+  a: SavedProjectComparable,
+  b: SavedProjectComparable
+): boolean {
+  if (
+    a.audioId !== b.audioId ||
+    a.pastedLyrics !== b.pastedLyrics ||
+    a.languageCode !== b.languageCode ||
+    a.customLanguage !== b.customLanguage ||
+    !deepEqual(a.titleCardText, b.titleCardText) ||
+    !deepEqual(a.endCardText, b.endCardText) ||
+    !deepEqual(a.exportConfig, b.exportConfig) ||
+    !deepEqual(a.cues, b.cues)
+  ) {
+    return false;
+  }
+  for (const ratio of ASPECT_RATIOS) {
+    if (!areAspectViewsEqual(a.views[ratio], b.views[ratio])) return false;
+  }
+  return true;
+}
 
 interface UseProjectsManagerParams {
   initialActiveProjectId: string | null;
@@ -50,9 +90,11 @@ interface UseProjectsManagerParams {
   onError: (msg: string) => void;
 }
 
-function fingerprintLoadedProject(loaded: LoadedProjectResponse): string {
+function buildComparableFromLoadedProject(
+  loaded: LoadedProjectResponse
+): SavedProjectComparable {
   const loadedViews = buildViewsFromLoadedProject(loaded);
-  return buildProjectFingerprint({
+  return {
     cues: loaded.project.cues || [],
     pastedLyrics: loaded.project.pastedLyrics || "",
     languageCode: loaded.project.languageCode || DEFAULT_DRAFT.languageCode,
@@ -62,7 +104,7 @@ function fingerprintLoadedProject(loaded: LoadedProjectResponse): string {
     exportConfig: loaded.project.exportConfig,
     audioId: loaded.audioAsset?.id ?? null,
     views: loadedViews,
-  });
+  };
 }
 
 export function useProjectsManager(params: UseProjectsManagerParams) {
@@ -80,43 +122,18 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
   const [isLoadingProjects, setIsLoadingProjects] = useState(false);
   const [isSavingProject, setIsSavingProject] = useState(false);
   const [isBrowsingDir, setIsBrowsingDir] = useState(false);
-  const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
+  const [lastSavedComparable, setLastSavedComparable] = useState<SavedProjectComparable | null>(
+    null
+  );
 
   const paramsRef = useRef(params);
   paramsRef.current = params;
 
   const { editor } = params;
-  const hasSavedProject = Boolean(activeProjectId && lastSavedFingerprint);
   const deferredEditor = useDeferredValue(editor);
 
-  const currentFingerprint = useMemo(() => {
-    if (!hasSavedProject) return null;
-    return buildProjectFingerprint({
-      cues: deferredEditor.cues,
-      pastedLyrics: deferredEditor.pastedLyrics,
-      languageCode: deferredEditor.languageCode,
-      customLanguage: deferredEditor.customLanguage,
-      titleCardText: deferredEditor.titleCardText,
-      endCardText: deferredEditor.endCardText,
-      exportConfig: deferredEditor.exportConfig,
-      audioId: deferredEditor.audioAsset?.id ?? null,
-      views: deferredEditor.views,
-    });
-  }, [
-    hasSavedProject,
-    deferredEditor.cues,
-    deferredEditor.pastedLyrics,
-    deferredEditor.languageCode,
-    deferredEditor.customLanguage,
-    deferredEditor.titleCardText,
-    deferredEditor.endCardText,
-    deferredEditor.exportConfig,
-    deferredEditor.audioAsset?.id,
-    deferredEditor.views,
-  ]);
-
   const isDirty = useMemo(() => {
-    if (!activeProjectId || !lastSavedFingerprint) {
+    if (!activeProjectId || !lastSavedComparable) {
       return Boolean(
         editor.audioAsset ||
           editor.cues.length > 0 ||
@@ -128,11 +145,24 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
           ASPECT_RATIOS.some((r) => editor.views[r].customized)
       );
     }
-    return currentFingerprint !== lastSavedFingerprint;
+    return !areSavedProjectComparablesEqual(
+      {
+        cues: deferredEditor.cues,
+        pastedLyrics: deferredEditor.pastedLyrics,
+        languageCode: deferredEditor.languageCode,
+        customLanguage: deferredEditor.customLanguage,
+        titleCardText: deferredEditor.titleCardText,
+        endCardText: deferredEditor.endCardText,
+        exportConfig: deferredEditor.exportConfig,
+        audioId: deferredEditor.audioAsset?.id ?? null,
+        views: deferredEditor.views,
+      },
+      lastSavedComparable
+    );
   }, [
     activeProjectId,
-    lastSavedFingerprint,
-    currentFingerprint,
+    lastSavedComparable,
+    deferredEditor,
     editor.audioAsset,
     editor.cues.length,
     editor.pastedLyrics,
@@ -165,13 +195,13 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
   const markProjectHydrated = useCallback((loaded: LoadedProjectResponse) => {
     setActiveProjectId(loaded.project.id);
     setActiveProjectName(loaded.project.name);
-    setLastSavedFingerprint(fingerprintLoadedProject(loaded));
+    setLastSavedComparable(buildComparableFromLoadedProject(loaded));
   }, []);
 
   const clearActiveProject = useCallback(() => {
     setActiveProjectId(null);
     setActiveProjectName(null);
-    setLastSavedFingerprint(null);
+    setLastSavedComparable(null);
   }, []);
 
   const handleChangeProjectsDir = useCallback(
@@ -229,7 +259,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
     p.onResetPlayback(a?.durationSec || 0);
     p.onProjectSwitched?.();
     p.onLyricsStatus(`Loaded project "${project.name}".`);
-    setLastSavedFingerprint(fingerprintLoadedProject(loaded));
+    setLastSavedComparable(buildComparableFromLoadedProject(loaded));
   }, []);
 
   const applySavedProject = useCallback((loaded: LoadedProjectResponse) => {
@@ -251,7 +281,7 @@ export function useProjectsManager(params: UseProjectsManagerParams) {
       views: nextViews,
     }));
 
-    setLastSavedFingerprint(fingerprintLoadedProject(loaded));
+    setLastSavedComparable(buildComparableFromLoadedProject(loaded));
   }, []);
 
   const persistProjectToServer = useCallback(

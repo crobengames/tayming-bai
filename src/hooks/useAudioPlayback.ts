@@ -53,6 +53,7 @@ export function useAudioPlayback({
 
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isLoopEnabled, setIsLoopEnabled] = useState(false);
   const [isPreviewingClip, setIsPreviewingClip] = useState(false);
   const [isStoppedAtTrimEnd, setIsStoppedAtTrimEnd] = useState(false);
   const [volume, setVolume] = useState(0.9);
@@ -85,6 +86,7 @@ export function useAudioPlayback({
   const livePlaybackRef = useRef({
     volume,
     isMuted,
+    isLoopEnabled,
     duration,
     trimRange: activeTrimRange,
     fadeConfig: activeFadeConfig,
@@ -95,6 +97,7 @@ export function useAudioPlayback({
   livePlaybackRef.current = {
     volume,
     isMuted,
+    isLoopEnabled,
     duration,
     trimRange: activeTrimRange,
     fadeConfig: activeFadeConfig,
@@ -139,7 +142,7 @@ export function useAudioPlayback({
           (boundToTrimEndRef.current && trimRange.isTrimmed ? trimRange.endSec : null);
 
       if (stopAtSec !== null && el.currentTime >= stopAtSec) {
-        const { outroDeadAirSec } = getDeadAir();
+        const { outroDeadAirSec, introDeadAirSec } = getDeadAir();
         if (outroDeadAirSec > 0.001) {
           virtualModeRef.current = "outro";
           pausedInVirtualDeadAirRef.current = false;
@@ -150,6 +153,26 @@ export function useAudioPlayback({
           el.currentTime = stopAtSec;
           playbackStore.setTime(stopAtSec);
           applyLiveAudioGain(el, stopAtSec);
+          return false;
+        }
+        if (livePlaybackRef.current.isLoopEnabled) {
+          const loopStartAudio = trimRange.startSec;
+          if (introDeadAirSec > 0.001) {
+            const virtualStart = loopStartAudio - introDeadAirSec;
+            virtualModeRef.current = "intro";
+            pausedInVirtualDeadAirRef.current = false;
+            virtualTimeRef.current = virtualStart;
+            virtualIntroTargetAudioSecRef.current = loopStartAudio;
+            virtualLastMsRef.current = 0;
+            el.pause();
+            el.currentTime = loopStartAudio;
+            playbackStore.setTime(virtualStart);
+            applyLiveAudioGain(el, loopStartAudio);
+            return false;
+          }
+          el.currentTime = loopStartAudio;
+          playbackStore.setTime(loopStartAudio);
+          applyLiveAudioGain(el, loopStartAudio);
           return false;
         }
         el.pause();
@@ -260,11 +283,36 @@ export function useAudioPlayback({
         virtualTimeRef.current += dt;
         const endTarget = virtualOutroEndSecRef.current;
         if (virtualTimeRef.current >= endTarget) {
+          const { trimRange, isLoopEnabled: loopOn } = livePlaybackRef.current;
+          if (loopOn) {
+            const { introDeadAirSec } = getDeadAir();
+            const loopStartAudio = trimRange.startSec;
+            if (introDeadAirSec > 0.001) {
+              const virtualStart = loopStartAudio - introDeadAirSec;
+              virtualModeRef.current = "intro";
+              pausedInVirtualDeadAirRef.current = false;
+              virtualTimeRef.current = virtualStart;
+              virtualIntroTargetAudioSecRef.current = loopStartAudio;
+              virtualLastMsRef.current = 0;
+              if (el) el.currentTime = loopStartAudio;
+              playbackStore.setTime(virtualStart);
+            } else {
+              virtualModeRef.current = "none";
+              pausedInVirtualDeadAirRef.current = false;
+              playbackStore.setTime(loopStartAudio);
+              if (el) {
+                el.currentTime = loopStartAudio;
+                applyLiveAudioGain(el, loopStartAudio);
+                el.play().catch(() => setIsPlaying(false));
+              }
+            }
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
           virtualModeRef.current = "none";
           pausedInVirtualDeadAirRef.current = true;
           virtualTimeRef.current = endTarget;
           playbackStore.setTime(endTarget);
-          const { trimRange } = livePlaybackRef.current;
           clipPreviewEndRef.current = null;
           boundToTrimEndRef.current = false;
           setIsPreviewingClip(false);
@@ -615,6 +663,10 @@ export function useAudioPlayback({
     setIsMuted((m) => !m);
   }, []);
 
+  const handleToggleLoop = useCallback(() => {
+    setIsLoopEnabled((l) => !l);
+  }, []);
+
   const getCurrentTime = useCallback(() => {
     const storeT = playbackStore.getTime();
     if (
@@ -671,8 +723,8 @@ export function useAudioPlayback({
       },
       onEnded: () => {
         if (virtualModeRef.current !== "none") return;
-        const { outroDeadAirSec } = getDeadAir();
-        const { duration: dur } = livePlaybackRef.current;
+        const { outroDeadAirSec, introDeadAirSec } = getDeadAir();
+        const { duration: dur, isLoopEnabled: loopOn, trimRange } = livePlaybackRef.current;
         const endSec = audioRef.current?.duration || dur;
         if (outroDeadAirSec > 0.001 && Number.isFinite(endSec) && endSec > 0) {
           virtualModeRef.current = "outro";
@@ -682,6 +734,26 @@ export function useAudioPlayback({
           virtualLastMsRef.current = 0;
           playbackStore.setTime(endSec);
           setIsPlaying(true);
+          return;
+        }
+        if (loopOn && audioRef.current) {
+          const loopStart = trimRange.startSec;
+          if (introDeadAirSec > 0.001) {
+            const virtualStart = loopStart - introDeadAirSec;
+            virtualModeRef.current = "intro";
+            pausedInVirtualDeadAirRef.current = false;
+            virtualTimeRef.current = virtualStart;
+            virtualIntroTargetAudioSecRef.current = loopStart;
+            virtualLastMsRef.current = 0;
+            audioRef.current.currentTime = loopStart;
+            playbackStore.setTime(virtualStart);
+            setIsPlaying(true);
+            return;
+          }
+          audioRef.current.currentTime = loopStart;
+          playbackStore.setTime(loopStart);
+          applyLiveAudioGain(audioRef.current, loopStart);
+          audioRef.current.play().catch(() => setIsPlaying(false));
           return;
         }
         setIsPlaying(false);
@@ -700,6 +772,7 @@ export function useAudioPlayback({
     duration,
     setDuration,
     isPlaying,
+    isLoopEnabled,
     isPreviewingClip,
     isStoppedAtTrimEnd,
     volume,
@@ -707,6 +780,7 @@ export function useAudioPlayback({
     audioElementHandlers,
     getCurrentTime,
     handleTogglePlay,
+    handleToggleLoop,
     handleTogglePreviewClip,
     handleSeek,
     handleRestart,

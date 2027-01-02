@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Film, ListMusic, Music, Palette, PanelLeftClose, PanelRightClose } from "lucide-react";
 import {
   DEFAULT_GEMINI_MODEL,
+  needsTextAudioEnergy,
   type AppServerConfig,
   type LyricCue,
 } from "./shared/types";
@@ -209,8 +210,18 @@ export default function App() {
     onError: setToastError,
   });
 
+  const needsVisualizerTrack = useMemo(
+    () =>
+      Boolean(
+        visualizer.enabled ||
+          (particles.enabled && particles.audioReactivity > 0.001) ||
+          needsTextAudioEnergy({ style, titleCard, endCard })
+      ),
+    [visualizer.enabled, particles.enabled, particles.audioReactivity, style, titleCard, endCard]
+  );
+
   const { peaks: waveformPeaks, isLoading: isWaveformLoading } = useAudioWaveform(audioAsset);
-  const { track: visualizerTrack } = useAudioVisualizerData(audioAsset);
+  const { track: visualizerTrack } = useAudioVisualizerData(audioAsset, needsVisualizerTrack);
 
   // Gemini lyrics jobs (never auto-switch tabs; cue count badge + inline link signal readiness)
   const handleCuesReady = useCallback(
@@ -815,6 +826,7 @@ export default function App() {
                 {leftTab === "lyrics" && (
                   <CueEditor
                     cues={cues}
+                    shiftedCues={shiftedCuesForTiming}
                     offsetMs={exportConfig.offsetMs}
                     playbackStore={playback.playbackStore}
                     duration={playback.duration}
@@ -886,6 +898,7 @@ export default function App() {
           playbackStore={playback.playbackStore}
           duration={playback.duration}
           isPlaying={playback.isPlaying}
+          isLoopEnabled={playback.isLoopEnabled}
           isStoppedAtTrimEnd={playback.isStoppedAtTrimEnd}
           volume={playback.volume}
           isMuted={playback.isMuted}
@@ -893,6 +906,7 @@ export default function App() {
           lockedLengthSec={lockedLengthSec}
           timelineSnapEnabled={timelineSnapEnabled}
           onTogglePlay={playback.handleTogglePlay}
+          onToggleLoop={playback.handleToggleLoop}
           onRestart={playback.handleRestart}
           onSeek={playback.handleSeek}
           onScrubStart={playback.handleScrubStart}

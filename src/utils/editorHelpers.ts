@@ -12,7 +12,6 @@ import {
   type LogoConfig,
   type LyricCue,
   type LyricsStyleConfig,
-  type OverlayLayerId,
   type ParticlesConfig,
   type SaveProjectViewPayload,
   type TitleCardConfig,
@@ -22,7 +21,6 @@ import {
 import {
   ASPECT_RATIOS,
   type AspectViewBase,
-  type AspectViewSnapshot,
   type AspectViewsMap,
   type AspectViewsSnapshotMap,
 } from "../shared/aspectViews";
@@ -126,64 +124,6 @@ export function serializeViewsForSave(
     };
   }
   return out;
-}
-
-export function buildProjectFingerprint(params: {
-  cues: LyricCue[];
-  pastedLyrics: string;
-  languageCode: string;
-  customLanguage: string;
-  titleCardText: TitleCardText;
-  endCardText: TitleCardText;
-  exportConfig: ExportConfig;
-  audioId: string | null;
-  views: AspectViewsSnapshotMap;
-}): string {
-  const normalizedViews = {} as Record<
-    AspectRatio,
-    {
-      customized: boolean;
-      background: BackgroundConfig;
-      particles: ParticlesConfig;
-      logo: LogoConfig;
-      style: AspectViewSnapshot["style"];
-      visualizer: AspectViewSnapshot["visualizer"];
-      titleCard: TitleCardConfig;
-      endCard: EndCardConfig;
-      layerOrder: OverlayLayerId[];
-      bgId: string | null;
-      logoId: string | null;
-    }
-  >;
-
-  for (const ratio of ASPECT_RATIOS) {
-    const v = params.views[ratio];
-    normalizedViews[ratio] = {
-      customized: v.customized,
-      background: v.background,
-      particles: v.particles,
-      logo: v.logo,
-      style: v.style,
-      visualizer: v.visualizer,
-      titleCard: v.titleCard,
-      endCard: v.endCard,
-      layerOrder: v.layerOrder,
-      bgId: v.bgAsset?.id ?? null,
-      logoId: v.logoAsset?.id ?? null,
-    };
-  }
-
-  return JSON.stringify({
-    cues: params.cues,
-    pastedLyrics: params.pastedLyrics,
-    languageCode: params.languageCode,
-    customLanguage: params.customLanguage,
-    titleCardText: params.titleCardText,
-    endCardText: params.endCardText,
-    exportConfig: params.exportConfig,
-    audioId: params.audioId,
-    views: normalizedViews,
-  });
 }
 
 export function patchExportConfig(

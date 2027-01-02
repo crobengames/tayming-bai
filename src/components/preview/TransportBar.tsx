@@ -1,5 +1,5 @@
 import { memo, useCallback, useSyncExternalStore } from "react";
-import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { Pause, Play, Repeat, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import type { ExportFadeMode, LyricCue, MediaAsset } from "../../shared/types";
 import { resolveRestartTargetSec, type ExportTrimRange } from "../../shared/exportTiming";
 import type { FadeConfigPatch, TrimRangePatch } from "../../shared/waveform";
@@ -15,6 +15,7 @@ interface TransportBarProps {
   playbackStore: PlaybackTimeStore;
   duration: number;
   isPlaying: boolean;
+  isLoopEnabled?: boolean;
   isStoppedAtTrimEnd?: boolean;
   volume: number;
   isMuted: boolean;
@@ -32,6 +33,7 @@ interface TransportBarProps {
   lockedLengthSec?: number;
   timelineSnapEnabled?: boolean;
   onTogglePlay: () => void;
+  onToggleLoop?: () => void;
   onRestart: () => void;
   onSeek: (sec: number) => void;
   onScrubStart?: () => void;
@@ -55,6 +57,7 @@ export const TransportBar = memo(function TransportBar({
   playbackStore,
   duration,
   isPlaying,
+  isLoopEnabled = false,
   isStoppedAtTrimEnd = false,
   volume,
   isMuted,
@@ -72,6 +75,7 @@ export const TransportBar = memo(function TransportBar({
   lockedLengthSec,
   timelineSnapEnabled = true,
   onTogglePlay,
+  onToggleLoop,
   onRestart,
   onSeek,
   onScrubStart,
@@ -170,6 +174,23 @@ export const TransportBar = memo(function TransportBar({
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
+
+          {onToggleLoop && (
+            <button
+              type="button"
+              disabled={!audioAsset}
+              onClick={onToggleLoop}
+              aria-pressed={isLoopEnabled}
+              className={`flex h-8 w-8 items-center justify-center rounded border transition disabled:opacity-40 ${
+                isLoopEnabled
+                  ? "border-[#FF6600]/70 bg-[#FF6600]/20 text-[#FF6600]"
+                  : "border-[#434343] bg-[#2c2c2c] text-neutral-400 hover:text-white"
+              }`}
+              title={isLoopEnabled ? "Auto-repeat ON (click to turn off)" : "Auto-repeat OFF (click to loop playback)"}
+            >
+              <Repeat className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           <div className="ml-2 flex items-center gap-1.5">
             <button
