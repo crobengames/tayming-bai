@@ -773,7 +773,10 @@ function renderCardAssDocument(params: {
       ? hexToAssColor("#000000", 0)
       : hexToAssColor(config.titleColor, 1);
 
-  const subPrimaryColor = hexToAssColor(config.subtextColor, config.subtextOpacity);
+  const subPrimaryColor = hexToAssColor(
+    layout.blocks.find((b) => b.role === "subtext")?.color ?? config.titleColor,
+    config.subtextOpacity
+  );
 
   const outlineColor = isGradientMask
     ? hexToAssColor("#000000", 0)

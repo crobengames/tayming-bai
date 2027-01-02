@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  hasTimelineGapOrMultipleClips,
   normalizeEndCardConfig,
   normalizeParticlesConfig,
   normalizeTitleCardConfig,
@@ -477,9 +478,7 @@ export async function startExportJob(params: ExportJobParams): Promise<ExportJob
   const hasVisualizer = Boolean(params.visualizer?.enabled);
   const streamParticlesDirect = hasParticles && !hasVisualizer;
   const resolvedBgClips = resolveBackgroundClips(normalizedBg, safeDuration);
-  const hasMultiBgSequence =
-    resolvedBgClips.length > 1 ||
-    (resolvedBgClips.length === 1 && resolvedBgClips[0].startSec > 0.01);
+  const hasMultiBgSequence = hasTimelineGapOrMultipleClips(resolvedBgClips, safeDuration);
   const hasBgImageVisible = hasMultiBgSequence
     ? resolvedBgClips.some(
         (c) =>

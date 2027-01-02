@@ -4,16 +4,21 @@ import {
   DEFAULT_END_CARD_CONFIG,
   DEFAULT_TITLE_CARD_CONFIG,
   addBackgroundClip,
+  canSplitBackgroundClipAtTime,
   collectViewBgAssetIds,
   computeClipCrossfadeSec,
   createBackgroundClipFromConfig,
   evaluateBackgroundAtTime,
+  findSplittableClipAtTime,
+  hasTimelineGapOrMultipleClips,
+  insertBackgroundClipsAtTime,
   moveResizeBackgroundClip,
   remapViewBgAssetIds,
   removeBackgroundClip,
   reorderBackgroundClips,
   rescaleBackgroundClipsToDuration,
   resolveBackgroundClips,
+  setBackgroundClipDuration,
   splitBackgroundClipAtTime,
   syncBackgroundFromClips,
   type BackgroundConfig,
@@ -174,6 +179,83 @@ describe("backgroundTimeline", () => {
     expect(remapped.imageAssetId).toBe("new_1");
     expect(remapped.clips?.[0].imageAssetId).toBe("new_1");
     expect(remapped.clips?.[1].imageAssetId).toBe("new_2");
+  });
+
+  it("refuses to split at 0:00, clip edges, seams, or gaps and only splits strict interiors", () => {
+    const c1 = createBackgroundClipFromConfig({ color: "#111111" }, 0, 10, { id: "c1" });
+    const c2 = createBackgroundClipFromConfig({ color: "#222222" }, 10, 20, { id: "c2" });
+    const clips = [c1, c2];
+
+    expect(canSplitBackgroundClipAtTime(clips, 0)).toBe(false);
+    expect(findSplittableClipAtTime(clips, 0)).toBeNull();
+    expect(canSplitBackgroundClipAtTime(clips, 0.1)).toBe(false);
+    expect(canSplitBackgroundClipAtTime(clips, 10)).toBe(false);
+    expect(canSplitBackgroundClipAtTime(clips, 20)).toBe(false);
+    expect(canSplitBackgroundClipAtTime(clips, 25)).toBe(false);
+
+    expect(findSplittableClipAtTime(clips, 5)?.id).toBe("c1");
+    expect(findSplittableClipAtTime(clips, 15)?.id).toBe("c2");
+  });
+
+  it("returns null (fallback color) past the final clip when BG ends before song duration", () => {
+    const shortClip = createBackgroundClipFromConfig(
+      { mode: "image", imageAssetId: "img_1", color: "#123456" },
+      0,
+      10,
+      { id: "c1" }
+    );
+    expect(hasTimelineGapOrMultipleClips([shortClip], 30)).toBe(true);
+    expect(hasTimelineGapOrMultipleClips([shortClip], 10)).toBe(false);
+
+    // Inside [0, 10) -> renders image clip
+    expect(evaluateBackgroundAtTime([shortClip], 5, 30)?.primary.id).toBe("c1");
+    // Past 10s when song is 30s -> returns null so fallback solid color renders
+    expect(evaluateBackgroundAtTime([shortClip], 10.05, 30)).toBeNull();
+    expect(evaluateBackgroundAtTime([shortClip], 25, 30)).toBeNull();
+    // When clip genuinely spans to end of 10s song, exact final frame still holds cleanly
+    expect(evaluateBackgroundAtTime([shortClip], 10.0, 10)?.primary.id).toBe("c1");
+  });
+
+  it("inserts dropped images sequentially with untouched color fill and rolling duration edits", () => {
+    const blank = resolveBackgroundClips(DEFAULT_BACKGROUND_CONFIG, 30);
+    // Drop 2 images near 0:00 on untouched color clip -> fills 0..30s equally (0..15, 15..30)
+    const dropped = insertBackgroundClipsAtTime(
+      blank,
+      [
+        { mode: "image", imageVisible: true, imageAssetId: "a" },
+        { mode: "image", imageVisible: true, imageAssetId: "b" },
+      ],
+      30,
+      0.1
+    );
+    expect(dropped.clips).toHaveLength(2);
+    expect(dropped.clips[0]).toMatchObject({ imageAssetId: "a", startSec: 0, endSec: 15 });
+    expect(dropped.clips[1]).toMatchObject({ imageAssetId: "b", startSec: 15, endSec: 30 });
+
+    // Drop 2 more images at 20s inside clip 2 -> splits remaining [20..30] into [20..25], [25..30]
+    const droppedMid = insertBackgroundClipsAtTime(
+      dropped.clips,
+      [
+        { mode: "image", imageVisible: true, imageAssetId: "c" },
+        { mode: "image", imageVisible: true, imageAssetId: "d" },
+      ],
+      30,
+      20
+    );
+    expect(droppedMid.clips).toHaveLength(4);
+    expect(droppedMid.clips[1]).toMatchObject({ imageAssetId: "b", startSec: 15, endSec: 20 });
+    expect(droppedMid.clips[2]).toMatchObject({ imageAssetId: "c", startSec: 20, endSec: 25 });
+    expect(droppedMid.clips[3]).toMatchObject({ imageAssetId: "d", startSec: 25, endSec: 30 });
+
+    // Fine duration edit on clip 0 rolls shared seam with clip 1
+    const rolled = setBackgroundClipDuration(dropped.clips, dropped.clips[0].id, 12.5, 30);
+    expect(rolled[0].endSec).toBe(12.5);
+    expect(rolled[1].startSec).toBe(12.5);
+
+    // Shortening the last clip trims its endSec so the remainder falls back to color
+    const trimmedTail = setBackgroundClipDuration(rolled, rolled[1].id, 10, 30);
+    expect(trimmedTail[1].startSec).toBe(12.5);
+    expect(trimmedTail[1].endSec).toBe(22.5);
   });
 });
 

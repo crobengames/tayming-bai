@@ -1265,4 +1265,29 @@ describe("generateGradientPpmBuffer", () => {
       rmSync(fixtureDir, { recursive: true, force: true });
     }
   }, 20000);
+
+  it("fills trailing duration with fallback background color when BG sequence ends before song end", () => {
+    const res = buildFfmpegArgs({
+      audioPath: "song.mp3",
+      preparedBgClips: [
+        {
+          fileName: "bg_clip_0.png",
+          startSec: 0,
+          endSec: 10,
+          transitionOut: "cut",
+          transitionOutMs: 500,
+          hasVisibleImage: true,
+        },
+      ],
+      outputFileName: "output.mp4",
+      durationSec: 30,
+      background: { ...DEFAULT_BACKGROUND_CONFIG, mode: "image", color: "#224466" },
+      logo: DEFAULT_LOGO_CONFIG,
+      visualizer: { ...DEFAULT_VISUALIZER_CONFIG, enabled: false },
+      exportConfig: DEFAULT_EXPORT_CONFIG,
+    });
+
+    expect(res.filterComplex).toContain("color=c=0x224466:s=1920x1080:r=30:d=20.0000");
+    expect(res.filterComplex).toContain("[bgseg0][bgseg1]concat=n=2:v=1:a=0");
+  });
 });

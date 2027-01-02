@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  hasTimelineGapOrMultipleClips,
   needsTextAudioEnergy,
   normalizeEndCardConfig,
   normalizeTitleCardConfig,
@@ -728,9 +729,7 @@ export async function prepareExportOverlays(params: {
   }
 
   const resolvedBgClips = resolveBackgroundClips(normalizedBg, progressDurationSec);
-  const usesMultiBgSequence =
-    resolvedBgClips.length > 1 ||
-    (resolvedBgClips.length === 1 && resolvedBgClips[0].startSec > 0.01);
+  const usesMultiBgSequence = hasTimelineGapOrMultipleClips(resolvedBgClips, progressDurationSec);
 
   let preparedBgClips: PreparedBgClipFrame[] | undefined;
   if (usesMultiBgSequence) {

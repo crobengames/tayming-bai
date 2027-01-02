@@ -200,10 +200,12 @@ export function createCanvasFrameRenderer(params: {
   const normalizedEndText = normalizeTitleCardText(params.endCardText);
   const orderedLayers = normalizeLayerOrder(params.layerOrder);
 
-  // 1. Resolve background sequence & prepare offscreen canvas (pre-rendered for single-BG, streaming LRU for multi-BG)
+  // 1. Resolve background sequence & prepare offscreen canvas (pre-rendered for single-BG, streaming LRU for multi-BG or trimmed-gap BG)
   const bgClips = resolveBackgroundClips(normalizedBg, clipDurationSec);
   const usesMultiBg =
-    bgClips.length > 1 || (bgClips.length === 1 && bgClips[0].startSec > 0.005);
+    bgClips.length > 1 ||
+    (bgClips.length === 1 &&
+      (bgClips[0].startSec > 0.005 || bgClips[0].endSec < clipDurationSec - 0.05));
 
   const getClipImage = (assetId: string | undefined): BgImageSource => {
     if (!assetId) return null;
@@ -936,6 +938,7 @@ export function createCanvasFrameRenderer(params: {
     }
 
     if (layout.subtextLines.length > 0) {
+      const firstSubBlock = layout.blocks.find((b) => b.role === "subtext");
       drawStyledMultilineText({
         ctx,
         lines: layout.subtextLines,
@@ -946,7 +949,7 @@ export function createCanvasFrameRenderer(params: {
         monochromeEmoji: cardConfig.monochromeEmoji,
         fontSizePx: layout.subtextFontSize,
         bold: cardConfig.subtextBold,
-        fillColor: cardConfig.subtextColor,
+        fillColor: firstSubBlock?.color ?? cardConfig.titleColor,
         opacity: evaluated.opacity * clamp(cardConfig.subtextOpacity, 0, 1),
         outlineWidth: cardOutline,
         outlineColor: cardConfig.outlineColor,
@@ -970,6 +973,7 @@ export function createCanvasFrameRenderer(params: {
         canvas: bgCanvas,
         clips: bgClips,
         masterTimeSec: clipTimeSec,
+        masterDurationSec: clipDurationSec,
         getClipImage,
         fallbackColor: normalizedBg.color,
       });

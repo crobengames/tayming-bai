@@ -927,4 +927,63 @@ describe("subtext color accuracy, stroke/shadow, sequencing & dead air", () => {
     expect(spreadLayout.blocks[0].centerYPx - spreadLayout.blocks[0].blockHeightPx / 2).toBeCloseTo(100, 1);
     expect(spreadLayout.blocks[1].centerYPx + spreadLayout.blocks[1].blockHeightPx / 2).toBeCloseTo(900, 1);
   });
+
+  it("defaults subtext color to Match Title live (solid or gradient) while preserving legacy custom colors", () => {
+    // New subtext inherits Title solid color dynamically
+    const cfgSolid = normalizeTitleCardConfig({
+      enabled: true,
+      titleColor: "#ff6600",
+      titleColorMode: "solid",
+      subtextStyles: [createDefaultSubtextStyle("sub_0", { titleColor: "#3771c8" })],
+    });
+    const text = normalizeTitleCardText({
+      title: "Main Title",
+      subtext: "Artist Name",
+      subtexts: [{ id: "sub_0", text: "Artist Name" }],
+    });
+    const layoutSolid = computeTitleCardLayout({
+      text,
+      config: cfgSolid,
+      width: 1280,
+      height: 720,
+    });
+    expect(layoutSolid.blocks[1].color).toBe("#ff6600");
+    expect(layoutSolid.blocks[1].colorMode).toBe("solid");
+
+    // Switching Title to gradient propagates live to Match Title subtext
+    const cfgGrad = normalizeTitleCardConfig({
+      ...cfgSolid,
+      titleColorMode: "gradient",
+      titleGradientColors: ["#3771c8", "#ff6600"],
+    });
+    const layoutGrad = computeTitleCardLayout({
+      text,
+      config: cfgGrad,
+      width: 1280,
+      height: 720,
+    });
+    expect(layoutGrad.blocks[1].colorMode).toBe("gradient");
+    expect(layoutGrad.blocks[1].gradientColors).toEqual(["#3771c8", "#ff6600"]);
+    expect(hasAdvancedCardFeatures(cfgGrad, text)).toBe(true);
+
+    // Legacy saved subtext with explicit custom color differing from titleColor stays custom
+    const cfgLegacy = normalizeTitleCardConfig({
+      enabled: true,
+      titleColor: "#ffffff",
+      subtextStyles: [
+        {
+          ...createDefaultSubtextStyle("sub_0"),
+          colorSource: undefined,
+          color: "#00aa00",
+        },
+      ],
+    });
+    const layoutLegacy = computeTitleCardLayout({
+      text,
+      config: cfgLegacy,
+      width: 1280,
+      height: 720,
+    });
+    expect(layoutLegacy.blocks[1].color).toBe("#00aa00");
+  });
 });

@@ -609,10 +609,11 @@ export function renderBackgroundSequenceToCanvas(params: {
   canvas: HTMLCanvasElement;
   clips: readonly BackgroundClip[];
   masterTimeSec: number;
+  masterDurationSec?: number;
   getClipImage: (assetId: string | undefined) => BgImageSource;
   fallbackColor: string;
 }): RenderedBackgroundSequenceState {
-  const { canvas, clips, masterTimeSec, getClipImage, fallbackColor } = params;
+  const { canvas, clips, masterTimeSec, masterDurationSec, getClipImage, fallbackColor } = params;
   const ctx = canvas.getContext("2d");
   if (!ctx || canvas.width <= 0 || canvas.height <= 0) {
     return {
@@ -625,7 +626,7 @@ export function renderBackgroundSequenceToCanvas(params: {
   }
 
   const { width, height } = canvas;
-  const evaluated = evaluateBackgroundAtTime(clips, masterTimeSec);
+  const evaluated = evaluateBackgroundAtTime(clips, masterTimeSec, masterDurationSec);
   if (!evaluated) {
     ctx.fillStyle = fallbackColor || "#000000";
     ctx.fillRect(0, 0, width, height);

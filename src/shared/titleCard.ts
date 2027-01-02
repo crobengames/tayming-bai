@@ -13,6 +13,7 @@ import {
   normalizeTextTransitionOptions,
   resolveCardSubtextStyle,
   resolveCardSubtexts,
+  resolveEffectiveSubtextColor,
   type CardSubtextEntryOrder,
   type CardVisualStyleConfig,
   type CharBackgroundConfig,
@@ -841,6 +842,7 @@ export function computeTitleCardLayout(params: {
     const subItem = rawSubtexts[idx];
     if (!subItem.text.trim()) continue;
     const st = resolveCardSubtextStyle(config, subItem.id, idx);
+    const effColor = resolveEffectiveSubtextColor(config, st);
     const subFontFamily = st.fontFamily || config.fontFamily;
     const subSizePx = Math.max(10, st.fontSizePx * scaleFactor);
     const subMaxChars = computeMaxCharsPerLine({
@@ -873,10 +875,10 @@ export function computeTitleCardLayout(params: {
       fontFamily: subFontFamily,
       fontSizePx: subSizePx,
       bold: st.bold,
-      color: st.color,
-      colorMode: st.colorMode,
-      gradientColors: st.gradientColors,
-      gradientDirection: st.gradientDirection,
+      color: effColor.color,
+      colorMode: effColor.colorMode,
+      gradientColors: effColor.gradientColors,
+      gradientDirection: effColor.gradientDirection,
       opacity: st.opacity,
       letterSpacingPx: st.letterSpacingPx * scaleFactor,
       lineHeightMult,

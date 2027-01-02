@@ -56,12 +56,16 @@ export interface TitleCardText {
   subtexts?: CardSubtextTextItem[];
 }
 
+export type SubtextColorSource = "match-title" | "custom";
+
 export interface CardSubtextStyleConfig {
   id: string;
   /** Optional font family override; undefined inherits the card's fontFamily. */
   fontFamily?: string;
   fontSizePx: number; // 14..200 (UI slider 16..140, matching Main Title)
   bold: boolean;
+  /** Live color inheritance: "match-title" tracks the card's Title Color / Gradient; "custom" uses per-subtext color fields. */
+  colorSource?: SubtextColorSource;
   color: string;
   colorMode: "solid" | "gradient";
   gradientColors: string[];
@@ -280,6 +284,12 @@ export function createDefaultSubtextStyle(
   id: string,
   baseCard?: Partial<CardVisualStyleConfig>
 ): CardSubtextStyleConfig {
+  const inheritedColor = normalizeHexColor(
+    baseCard?.titleColor ?? baseCard?.subtextColor,
+    DEFAULT_CARD_VISUAL_STYLE.titleColor
+  );
+  const inheritedColorMode: "solid" | "gradient" =
+    baseCard?.titleColorMode === "gradient" ? "gradient" : "solid";
   return {
     id,
     fontFamily: undefined,
@@ -295,8 +305,9 @@ export function createDefaultSubtextStyle(
       typeof baseCard?.subtextBold === "boolean"
         ? baseCard.subtextBold
         : DEFAULT_CARD_VISUAL_STYLE.subtextBold,
-    color: normalizeHexColor(baseCard?.subtextColor, DEFAULT_CARD_VISUAL_STYLE.subtextColor),
-    colorMode: "solid",
+    colorSource: "match-title",
+    color: inheritedColor,
+    colorMode: inheritedColorMode,
     gradientColors: cloneGradientColors(
       baseCard?.titleGradientColors,
       DEFAULT_CARD_VISUAL_STYLE.titleGradientColors
@@ -381,6 +392,22 @@ function normalizeCardSubtextStyle(
     src.alignOverride === "right"
       ? src.alignOverride
       : "match-card";
+  const baseTitleColor = normalizeHexColor(
+    baseCard?.titleColor,
+    DEFAULT_CARD_VISUAL_STYLE.titleColor
+  );
+  const resolvedColor = normalizeHexColor(src.color, defaults.color);
+  const resolvedColorMode: "solid" | "gradient" =
+    src.colorMode === "gradient" ? "gradient" : "solid";
+  // Preserve explicit custom colors from legacy saved projects that predate `colorSource`
+  const colorSource: SubtextColorSource =
+    src.colorSource === "match-title" || src.colorSource === "custom"
+      ? src.colorSource
+      : resolvedColorMode === "gradient" ||
+          (typeof src.color === "string" &&
+            resolvedColor.toLowerCase() !== baseTitleColor.toLowerCase())
+        ? "custom"
+        : "match-title";
   return {
     id: defaults.id,
     fontFamily:
@@ -391,8 +418,9 @@ function normalizeCardSubtextStyle(
       clampNumber(src.fontSizePx ?? defaults.fontSizePx, 14, 200, defaults.fontSizePx)
     ),
     bold: typeof src.bold === "boolean" ? src.bold : defaults.bold,
-    color: normalizeHexColor(src.color, defaults.color),
-    colorMode: src.colorMode === "gradient" ? "gradient" : "solid",
+    colorSource,
+    color: resolvedColor,
+    colorMode: resolvedColorMode,
     gradientColors: cloneGradientColors(src.gradientColors, defaults.gradientColors),
     gradientDirection: src.gradientDirection === "vertical" ? "vertical" : "horizontal",
     opacity: clampNumber(src.opacity ?? defaults.opacity, 0.2, 1, defaults.opacity),
@@ -470,6 +498,60 @@ export function resolveCardSubtextStyle(
   const byIdx = list[index];
   if (byIdx) return normalizeCardSubtextStyle({ ...byIdx, id: subtextId }, subtextId, config);
   return createDefaultSubtextStyle(subtextId, config);
+}
+
+/**
+ * Resolves the effective solid/gradient fill for a subtext, tracking Title Color live
+ * whenever `colorSource` is `"match-title"` (the default).
+ */
+export function resolveEffectiveSubtextColor(
+  config: Partial<CardVisualStyleConfig>,
+  st: Pick<CardSubtextStyleConfig, "colorSource" | "color" | "colorMode" | "gradientColors" | "gradientDirection">
+): {
+  colorSource: SubtextColorSource;
+  color: string;
+  colorMode: "solid" | "gradient";
+  gradientColors: string[];
+  gradientDirection: GradientDirection;
+} {
+  const source: SubtextColorSource =
+    st.colorSource === "custom" ? "custom" : "match-title";
+  if (source === "match-title") {
+    return {
+      colorSource: "match-title",
+      color: normalizeHexColor(config.titleColor, DEFAULT_CARD_VISUAL_STYLE.titleColor),
+      colorMode: config.titleColorMode === "gradient" ? "gradient" : "solid",
+      gradientColors: cloneGradientColors(
+        config.titleGradientColors,
+        DEFAULT_CARD_VISUAL_STYLE.titleGradientColors
+      ),
+      gradientDirection: config.titleGradientDirection === "vertical" ? "vertical" : "horizontal",
+    };
+  }
+  return {
+    colorSource: "custom",
+    color: normalizeHexColor(st.color, DEFAULT_CARD_VISUAL_STYLE.titleColor),
+    colorMode: st.colorMode === "gradient" ? "gradient" : "solid",
+    gradientColors: cloneGradientColors(
+      st.gradientColors,
+      config.titleGradientColors ?? DEFAULT_CARD_VISUAL_STYLE.titleGradientColors
+    ),
+    gradientDirection: st.gradientDirection === "vertical" ? "vertical" : "horizontal",
+  };
+}
+
+/**
+ * Resolves the effective primary subtext solid color for simple single-subtext paths
+ * (DOM preview, ASS generator, color emoji sprites, legacy canvas renderer).
+ */
+export function resolvePrimarySubtextSolidColor(
+  config: CardVisualStyleConfig,
+  text?: Partial<TitleCardText> | null
+): string {
+  const subs = resolveCardSubtexts(text);
+  const firstId = subs[0]?.id ?? "sub_0";
+  const st = resolveCardSubtextStyle(config, firstId, 0);
+  return resolveEffectiveSubtextColor(config, st).color;
 }
 
 export function normalizeTitleCardText(raw?: Partial<TitleCardText> | null): TitleCardText {
@@ -674,10 +756,11 @@ export function hasAdvancedCardFeatures(
   if (nonEmptySubtexts.length === 1) {
     const sub = nonEmptySubtexts[0];
     const st = resolveCardSubtextStyle(config as CardVisualStyleConfig, sub.id, 0);
+    const effColor = resolveEffectiveSubtextColor(config, st);
     if (st.fontFamily && st.fontFamily.toLowerCase() !== (config.fontFamily || "").toLowerCase()) {
       return true;
     }
-    if (st.colorMode === "gradient") return true;
+    if (effColor.colorMode === "gradient") return true;
     if (Math.abs(st.letterSpacingPx) > 0.01 || Math.abs(st.lineHeightMult - 1.22) > 0.01) return true;
     if (st.gapPx < 0) return true;
     if (st.positionMode && st.positionMode !== "flow") return true;

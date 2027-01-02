@@ -76,6 +76,47 @@ export function hasMultipleBackgroundClips(
 }
 
 /**
+ * Returns true when rendering the background requires Master-Time evaluation
+ * (multiple clips, or a single clip with a leading or trailing gap that shows fallback color).
+ */
+export function hasTimelineGapOrMultipleClips(
+  clips: readonly BackgroundClip[],
+  masterDurationSec: number
+): boolean {
+  if (clips.length === 0) return false;
+  if (clips.length > 1) return true;
+  const only = clips[0];
+  const safeDur =
+    Number.isFinite(masterDurationSec) && masterDurationSec > 0 ? masterDurationSec : 0;
+  return only.startSec > 0.005 || (safeDur > 0 && only.endSec < safeDur - 0.05);
+}
+
+/**
+ * Finds the background clip whose strict interior contains `splitSec` with at least
+ * `MIN_BACKGROUND_CLIP_SEC` room on both sides. Returns null at 0:00, seams, edges, or gaps.
+ */
+export function findSplittableClipAtTime(
+  clips: readonly BackgroundClip[],
+  splitSec: number
+): BackgroundClip | null {
+  if (!Number.isFinite(splitSec)) return null;
+  return (
+    clips.find(
+      (c) =>
+        splitSec >= c.startSec + MIN_BACKGROUND_CLIP_SEC - 1e-4 &&
+        splitSec <= c.endSec - MIN_BACKGROUND_CLIP_SEC + 1e-4
+    ) ?? null
+  );
+}
+
+export function canSplitBackgroundClipAtTime(
+  clips: readonly BackgroundClip[],
+  splitSec: number
+): boolean {
+  return findSplittableClipAtTime(clips, splitSec) !== null;
+}
+
+/**
  * Resolves the canonical ordered, non-overlapping list of BackgroundClips on Master Time.
  * Seamlessly synthesizes a single full-length clip from legacy single-background fields
  * when `background.clips` is absent or empty.
@@ -212,11 +253,13 @@ export function computeClipCrossfadeSec(
 
 /**
  * Evaluates which BackgroundClip (and optional crossfading next clip + blendAlpha) is active at masterTimeSec.
- * Returns null only if clips is empty or masterTimeSec falls inside an explicit gap between clips.
+ * Returns null if clips is empty or masterTimeSec falls before the first clip, inside an explicit gap,
+ * or after the final clip's `endSec` (so the solid fallback background color renders cleanly).
  */
 export function evaluateBackgroundAtTime(
   clips: readonly BackgroundClip[],
-  masterTimeSec: number
+  masterTimeSec: number,
+  masterDurationSec?: number
 ): EvaluatedBackgroundFrame | null {
   if (clips.length === 0) return null;
   const t = Number.isFinite(masterTimeSec) ? Math.max(0, masterTimeSec) : 0;
@@ -231,10 +274,17 @@ export function evaluateBackgroundAtTime(
     const isLast = i === clips.length - 1;
     const next = isLast ? undefined : clips[i + 1];
 
-    // Hold last clip cleanly at/past its end boundary so final-frame rounding never flashes black
-    const inside = isLast
-      ? t >= clip.startSec - 0.001
-      : t >= clip.startSec - 0.001 && t < clip.endSec - 0.0005;
+    // Hold final frame ONLY when the last clip genuinely reaches masterDurationSec (avoids last-frame flicker)
+    const spansToSongEnd =
+      isLast &&
+      typeof masterDurationSec === "number" &&
+      Number.isFinite(masterDurationSec) &&
+      masterDurationSec > 0 &&
+      clip.endSec >= masterDurationSec - 0.05 &&
+      t <= masterDurationSec + 0.02;
+
+    const inside =
+      t >= clip.startSec - 0.001 && (t < clip.endSec - 0.0005 || spansToSongEnd);
 
     if (!inside) {
       // Check if t lies in an explicit gap before next clip
@@ -268,15 +318,8 @@ export function evaluateBackgroundAtTime(
     };
   }
 
-  // Fallback hold last clip
-  const lastIdx = clips.length - 1;
-  return {
-    primary: clips[lastIdx],
-    secondary: null,
-    blendAlpha: 0,
-    primaryIndex: lastIdx,
-    secondaryIndex: null,
-  };
+  // Past the final clip's endSec -> fallback solid color
+  return null;
 }
 
 /**
@@ -399,6 +442,246 @@ export function addBackgroundClip(
     clips: [...clips.map(cloneBackgroundClip), added],
     addedClipId: added.id,
   };
+}
+
+function buildEqualSplitClips(
+  baseConfig: Partial<BackgroundConfig> | undefined,
+  overridesList: readonly Partial<BackgroundClip>[],
+  rangeStartSec: number,
+  rangeEndSec: number,
+  trailingTransition?: { transitionOut: BackgroundClipTransition; transitionOutMs: number }
+): BackgroundClip[] {
+  const count = overridesList.length;
+  if (count === 0) return [];
+  const safeStart = round3(Math.max(0, rangeStartSec));
+  const minTotal = count * MIN_BACKGROUND_CLIP_SEC;
+  const safeEnd = round3(Math.max(safeStart + minTotal, rangeEndSec));
+  const step = (safeEnd - safeStart) / count;
+
+  const created: BackgroundClip[] = [];
+  for (let i = 0; i < count; i++) {
+    const segStart = i === 0 ? safeStart : created[i - 1].endSec;
+    const segEnd =
+      i === count - 1
+        ? safeEnd
+        : round3(Math.max(segStart + MIN_BACKGROUND_CLIP_SEC, safeStart + (i + 1) * step));
+    const isLast = i === count - 1;
+    created.push(
+      createBackgroundClipFromConfig(baseConfig, segStart, segEnd, {
+        ...overridesList[i],
+        id: overridesList[i].id || createBackgroundClipId(),
+        transitionOut: isLast && trailingTransition ? trailingTransition.transitionOut : "cut",
+        transitionOutMs:
+          isLast && trailingTransition
+            ? trailingTransition.transitionOutMs
+            : DEFAULT_BACKGROUND_TRANSITION_MS,
+      })
+    );
+  }
+  return created;
+}
+
+/**
+ * Inserts one or more dropped image clips onto the BG timeline at `dropTimeSec`:
+ * - If the track holds only a single untouched solid-color clip and drop is near 0:00 (< 0.5s),
+ *   replaces it across the full timeline divided equally among the dropped clips.
+ * - If dropped inside an existing clip, splits its remaining duration (dropTime -> clip.endSec)
+ *   equally across all dropped clips (without destroying existing image clips near start).
+ * - If dropped inside an explicit gap (before first clip, between clips, or after last clip),
+ *   fills from dropTime to the next clip (or masterDurationSec) equally.
+ */
+export function insertBackgroundClipsAtTime(
+  clips: readonly BackgroundClip[],
+  overridesList: readonly Partial<BackgroundClip>[],
+  masterDurationSec: number,
+  dropTimeSec: number
+): { clips: BackgroundClip[]; addedClipIds: string[] } {
+  if (overridesList.length === 0) {
+    return { clips: clips.map(cloneBackgroundClip), addedClipIds: [] };
+  }
+
+  const safeMaster = round3(
+    Number.isFinite(masterDurationSec) && masterDurationSec > 0
+      ? Math.max(MIN_BACKGROUND_CLIP_SEC, masterDurationSec)
+      : DEFAULT_BACKGROUND_FALLBACK_DURATION_SEC
+  );
+  const safeDrop = round3(Math.max(0, Number.isFinite(dropTimeSec) ? dropTimeSec : 0));
+
+  // Untouched single solid-color clip + drop near start -> fill full timeline
+  const isSingleUntouchedColor =
+    clips.length === 1 &&
+    clips[0].mode === "color" &&
+    !clips[0].imageAssetId &&
+    clips[0].startSec <= 0.05;
+
+  if (clips.length === 0 || (isSingleUntouchedColor && safeDrop < 0.5)) {
+    const base = clips[0];
+    const rangeEnd = Math.max(safeMaster, base?.endSec ?? safeMaster);
+    const created = buildEqualSplitClips(base, overridesList, 0, rangeEnd);
+    return { clips: created, addedClipIds: created.map((c) => c.id) };
+  }
+
+  const next = clips.map(cloneBackgroundClip);
+  const hostIdx = next.findIndex((c) => safeDrop >= c.startSec - 0.01 && safeDrop <= c.endSec + 0.01);
+
+  if (hostIdx !== -1) {
+    const host = next[hostIdx];
+    const trailingTrans = {
+      transitionOut: host.transitionOut,
+      transitionOutMs: host.transitionOutMs,
+    };
+
+    // Case 1: Comfortably inside host clip -> split host at safeDrop, fill [safeDrop, host.endSec]
+    if (
+      safeDrop >= host.startSec + MIN_BACKGROUND_CLIP_SEC - 0.01 &&
+      host.endSec - safeDrop >= MIN_BACKGROUND_CLIP_SEC
+    ) {
+      const splitAt = round3(Math.max(host.startSec + MIN_BACKGROUND_CLIP_SEC, safeDrop));
+      const updatedHost: BackgroundClip = {
+        ...cloneBackgroundClip(host),
+        endSec: splitAt,
+        transitionOut: "cut",
+      };
+      const inserted = buildEqualSplitClips(host, overridesList, splitAt, host.endSec, trailingTrans);
+      next.splice(hostIdx, 1, updatedHost, ...inserted);
+      return { clips: next, addedClipIds: inserted.map((c) => c.id) };
+    }
+
+    // Case 2: Dropped right at start of a solid color clip -> replace that color clip's span
+    if (safeDrop < host.startSec + MIN_BACKGROUND_CLIP_SEC && host.mode === "color" && !host.imageAssetId) {
+      const inserted = buildEqualSplitClips(host, overridesList, host.startSec, host.endSec, trailingTrans);
+      next.splice(hostIdx, 1, ...inserted);
+      return { clips: next, addedClipIds: inserted.map((c) => c.id) };
+    }
+
+    // Case 3: Dropped right at start of an existing image clip -> share its span without deleting it
+    if (safeDrop < host.startSec + MIN_BACKGROUND_CLIP_SEC) {
+      const totalSlots = overridesList.length + 1;
+      const span = Math.max(totalSlots * MIN_BACKGROUND_CLIP_SEC, host.endSec - host.startSec);
+      const insertedEnd = round3(host.startSec + (span * overridesList.length) / totalSlots);
+      const inserted = buildEqualSplitClips(host, overridesList, host.startSec, insertedEnd);
+      const shiftedHost: BackgroundClip = {
+        ...cloneBackgroundClip(host),
+        startSec: inserted[inserted.length - 1].endSec,
+        endSec: round3(Math.max(inserted[inserted.length - 1].endSec + MIN_BACKGROUND_CLIP_SEC, host.endSec)),
+      };
+      next.splice(hostIdx, 1, ...inserted, shiftedHost);
+      return { clips: next, addedClipIds: inserted.map((c) => c.id) };
+    }
+
+    // Case 4: Dropped right near host.endSec -> fill trailing gap if available, else divide host
+    const afterClip = next[hostIdx + 1];
+    const gapLimit = afterClip ? afterClip.startSec : safeMaster;
+    if (gapLimit - host.endSec >= MIN_BACKGROUND_CLIP_SEC) {
+      const inserted = buildEqualSplitClips(host, overridesList, host.endSec, gapLimit);
+      next.splice(hostIdx + 1, 0, ...inserted);
+      return { clips: next, addedClipIds: inserted.map((c) => c.id) };
+    }
+
+    const totalSlots = overridesList.length + 1;
+    const span = host.endSec - host.startSec;
+    const hostNewEnd = round3(
+      Math.max(host.startSec + MIN_BACKGROUND_CLIP_SEC, host.startSec + span / totalSlots)
+    );
+    const updatedHost: BackgroundClip = {
+      ...cloneBackgroundClip(host),
+      endSec: hostNewEnd,
+      transitionOut: "cut",
+    };
+    const inserted = buildEqualSplitClips(host, overridesList, hostNewEnd, host.endSec, trailingTrans);
+    next.splice(hostIdx, 1, updatedHost, ...inserted);
+    return { clips: next, addedClipIds: inserted.map((c) => c.id) };
+  }
+
+  // Dropped in an explicit gap (before first clip, between clips, or after last clip)
+  let insertIdx = next.findIndex((c) => c.startSec > safeDrop);
+  if (insertIdx === -1) insertIdx = next.length;
+
+  const prevClip = insertIdx > 0 ? next[insertIdx - 1] : undefined;
+  const nextClip = insertIdx < next.length ? next[insertIdx] : undefined;
+  const gapStart = round3(Math.max(prevClip ? prevClip.endSec : 0, safeDrop));
+  const defaultSpan = Math.max(overridesList.length * 3, overridesList.length * MIN_BACKGROUND_CLIP_SEC);
+  const gapEnd = nextClip
+    ? nextClip.startSec
+    : safeMaster - gapStart >= MIN_BACKGROUND_CLIP_SEC
+      ? safeMaster
+      : round3(gapStart + defaultSpan);
+  const effectiveStart =
+    gapEnd - gapStart >= overridesList.length * MIN_BACKGROUND_CLIP_SEC
+      ? gapStart
+      : round3(Math.max(prevClip ? prevClip.endSec : 0, gapEnd - overridesList.length * MIN_BACKGROUND_CLIP_SEC));
+
+  const inserted = buildEqualSplitClips(prevClip ?? nextClip, overridesList, effectiveStart, gapEnd);
+  next.splice(insertIdx, 0, ...inserted);
+  return { clips: next, addedClipIds: inserted.map((c) => c.id) };
+}
+
+/**
+ * Sets a background clip's exact duration in seconds using a rolling seam:
+ * - If a contiguous next neighbor exists, adjusts the shared seam (clip.endSec = next.startSec).
+ * - If a gap follows before next, adjusts clip.endSec within the available gap.
+ * - For the last/only clip, trims/extends clip.endSec up to masterDurationSec; if requested duration
+ *   exceeds the remaining song length and a contiguous previous clip exists, rolls prev.endSec back.
+ */
+export function setBackgroundClipDuration(
+  clips: readonly BackgroundClip[],
+  clipId: string,
+  targetDurationSec: number,
+  masterDurationSec: number
+): BackgroundClip[] {
+  const idx = clips.findIndex((c) => c.id === clipId);
+  if (idx === -1 || !Number.isFinite(targetDurationSec)) {
+    return clips.map(cloneBackgroundClip);
+  }
+
+  const next = clips.map(cloneBackgroundClip);
+  const clip = next[idx];
+  const prev = idx > 0 ? next[idx - 1] : null;
+  const after = idx < next.length - 1 ? next[idx + 1] : null;
+  const safeDur = round3(Math.max(MIN_BACKGROUND_CLIP_SEC, targetDurationSec));
+
+  if (after) {
+    const contiguousNext = Math.abs(after.startSec - clip.endSec) <= 0.06;
+    if (contiguousNext) {
+      const maxEnd = round3(after.endSec - MIN_BACKGROUND_CLIP_SEC);
+      const nextEnd = round3(
+        clampNumber(clip.startSec + safeDur, clip.startSec + MIN_BACKGROUND_CLIP_SEC, maxEnd, clip.endSec)
+      );
+      clip.endSec = nextEnd;
+      after.startSec = nextEnd;
+      return next;
+    }
+    const nextEnd = round3(
+      clampNumber(clip.startSec + safeDur, clip.startSec + MIN_BACKGROUND_CLIP_SEC, after.startSec, clip.endSec)
+    );
+    clip.endSec = nextEnd;
+    return next;
+  }
+
+  // Last or only clip
+  const maxBound = round3(
+    Math.max(MIN_BACKGROUND_CLIP_SEC, masterDurationSec, clip.endSec)
+  );
+  const desiredEnd = round3(clip.startSec + safeDur);
+  if (desiredEnd <= maxBound + 0.001) {
+    clip.endSec = round3(
+      clampNumber(desiredEnd, clip.startSec + MIN_BACKGROUND_CLIP_SEC, maxBound, clip.endSec)
+    );
+    return next;
+  }
+
+  // Requested duration extends past song end: snap end to maxBound and roll previous seam back if contiguous
+  clip.endSec = maxBound;
+  if (prev && Math.abs(prev.endSec - clip.startSec) <= 0.06) {
+    const minStart = round3(prev.startSec + MIN_BACKGROUND_CLIP_SEC);
+    const maxStart = round3(clip.endSec - MIN_BACKGROUND_CLIP_SEC);
+    const nextStart = round3(
+      clampNumber(clip.endSec - safeDur, minStart, maxStart, clip.startSec)
+    );
+    prev.endSec = nextStart;
+    clip.startSec = nextStart;
+  }
+  return next;
 }
 
 /**

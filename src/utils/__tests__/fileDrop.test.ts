@@ -4,7 +4,9 @@ import {
   getLowercaseExtension,
   hasDraggedFiles,
   isAcceptedDropFile,
+  isVideoFile,
   pickDroppedFile,
+  pickDroppedFiles,
 } from "../fileDrop";
 
 describe("fileDrop helpers", () => {
@@ -101,5 +103,34 @@ describe("fileDrop helpers", () => {
       expect(multiBad.error).toContain("2 dropped files");
       expect(multiBad.error).toContain(".SRT, .LRC, or .TXT");
     }
+  });
+
+  it("blocks video files on background drops and supports multi-image filtering with warnings", () => {
+    expect(isVideoFile({ name: "clip.mp4", type: "video/mp4" })).toBe(true);
+    expect(isVideoFile({ name: "movie.MOV", type: "" })).toBe(true);
+    expect(isVideoFile({ name: "photo.png", type: "image/png" })).toBe(false);
+    expect(isAcceptedDropFile({ name: "clip.mp4", type: "video/mp4" }, "background")).toBe(false);
+    expect(isAcceptedDropFile({ name: "movie.mkv", type: "" }, "background")).toBe(false);
+
+    const videoOnly = pickDroppedFiles(
+      [{ name: "intro.mp4", type: "video/mp4" }],
+      "background"
+    );
+    expect(videoOnly.accepted).toHaveLength(0);
+    expect(videoOnly.hasRejectedVideo).toBe(true);
+    expect(videoOnly.error).toContain("Video files aren't supported");
+
+    const mixed = pickDroppedFiles(
+      [
+        { name: "bg1.jpg", type: "image/jpeg" },
+        { name: "bad.mp4", type: "video/mp4" },
+        { name: "bg2.webp", type: "image/webp" },
+      ],
+      "background"
+    );
+    expect(mixed.accepted.map((f) => f.name)).toEqual(["bg1.jpg", "bg2.webp"]);
+    expect(mixed.rejected.map((f) => f.name)).toEqual(["bad.mp4"]);
+    expect(mixed.hasRejectedVideo).toBe(true);
+    expect(mixed.error).toContain("Skipped 1");
   });
 });

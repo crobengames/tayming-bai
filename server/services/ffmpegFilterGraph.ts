@@ -545,9 +545,7 @@ function appendMultiBgSequenceGraph(params: {
   for (let i = 0; i < sorted.length; i++) {
     const clip = sorted[i];
     const startSec = Math.max(0, Math.min(safeDuration, clip.startSec));
-    const isLast = i === sorted.length - 1;
-    const rawEnd = Math.max(startSec, Math.min(safeDuration, clip.endSec));
-    const endSec = isLast && rawEnd < safeDuration - 0.02 ? safeDuration : rawEnd;
+    const endSec = Math.max(startSec, Math.min(safeDuration, clip.endSec));
     if (endSec - startSec < 1 / fps) continue;
 
     const prevEnd = segments.length > 0 ? segments[segments.length - 1].endSec : 0;
@@ -571,6 +569,21 @@ function appendMultiBgSequenceGraph(params: {
       transitionOut: clip.transitionOut,
       transitionOutMs: clip.transitionOutMs,
     });
+  }
+
+  // If the final BG clip ends before the song ends, fill the trailing remainder with fallback solid color
+  if (segments.length > 0) {
+    const lastEnd = segments[segments.length - 1].endSec;
+    if (safeDuration - lastEnd > 0.05) {
+      segments.push({
+        kind: "color",
+        inputIdx: -1,
+        startSec: lastEnd,
+        endSec: safeDuration,
+        transitionOut: "cut",
+        transitionOutMs: 0,
+      });
+    }
   }
 
   if (segments.length === 0) {

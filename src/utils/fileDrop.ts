@@ -35,7 +35,28 @@ const RASTER_IMAGE_EXTENSIONS = new Set([
   ".avif",
 ]);
 
+const VIDEO_EXTENSIONS = new Set([
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".mkv",
+  ".webm",
+  ".avi",
+  ".wmv",
+  ".flv",
+  ".mpeg",
+  ".mpg",
+  ".3gp",
+  ".ogv",
+]);
+
 const SUBTITLE_EXTENSIONS = new Set([".srt", ".lrc", ".txt"]);
+
+export function isVideoFile(file: FileLike): boolean {
+  const ext = getLowercaseExtension(file.name);
+  const mime = (file.type || "").trim().toLowerCase();
+  return mime.startsWith("video/") || VIDEO_EXTENSIONS.has(ext);
+}
 
 const KIND_LABELS: Record<MediaDropKind, { noun: string; expected: string }> = {
   audio: {
@@ -90,6 +111,7 @@ export function isAcceptedDropFile(file: FileLike, kind: MediaDropKind): boolean
   }
 
   if (kind === "background" || kind === "logo") {
+    if (isVideoFile(file)) return false;
     if (ext === ".svg" || mime === "image/svg+xml") return false;
     if (mime.startsWith("image/")) return true;
     if (RASTER_IMAGE_EXTENSIONS.has(ext)) {
@@ -144,4 +166,63 @@ export function pickDroppedFile<T extends FileLike>(
     rejectedFileName,
     error: formatUnsupportedDropError(kind, rejectedFileName, files.length),
   };
+}
+
+export interface MultiDropFilesResult<T extends FileLike = File> {
+  accepted: T[];
+  rejected: T[];
+  hasRejectedVideo: boolean;
+  error?: string;
+}
+
+/**
+ * Filters a batch of dropped files for `kind`, returning all valid matches alongside
+ * a descriptive error/warning message if any files (especially videos) were rejected.
+ */
+export function pickDroppedFiles<T extends FileLike>(
+  files: ArrayLike<T> | null | undefined,
+  kind: MediaDropKind
+): MultiDropFilesResult<T> {
+  if (!files || files.length === 0) {
+    return { accepted: [], rejected: [], hasRejectedVideo: false };
+  }
+
+  const accepted: T[] = [];
+  const rejected: T[] = [];
+  let hasRejectedVideo = false;
+
+  for (let i = 0; i < files.length; i += 1) {
+    const candidate = files[i];
+    if (!candidate) continue;
+    if (isAcceptedDropFile(candidate, kind)) {
+      accepted.push(candidate);
+    } else {
+      rejected.push(candidate);
+      if (isVideoFile(candidate)) {
+        hasRejectedVideo = true;
+      }
+    }
+  }
+
+  let error: string | undefined;
+  if (rejected.length > 0) {
+    const { noun, expected } = KIND_LABELS[kind];
+    if (accepted.length === 0) {
+      if ((kind === "background" || kind === "logo") && hasRejectedVideo) {
+        error = `Video files aren't supported as ${noun}s. Drop ${expected} images instead.`;
+      } else {
+        error = formatUnsupportedDropError(kind, rejected[0]?.name ?? "", files.length);
+      }
+    } else if ((kind === "background" || kind === "logo") && hasRejectedVideo) {
+      error = `Skipped ${rejected.length} unsupported/video file${
+        rejected.length === 1 ? "" : "s"
+      }. Only ${expected} images can be added.`;
+    } else {
+      error = `Skipped ${rejected.length} unsupported file${
+        rejected.length === 1 ? "" : "s"
+      }. Drop ${expected}.`;
+    }
+  }
+
+  return { accepted, rejected, hasRejectedVideo, error };
 }

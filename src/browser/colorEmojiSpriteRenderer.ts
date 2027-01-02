@@ -646,6 +646,7 @@ function buildCardColorSprites(params: {
         })
       : undefined;
 
+  const firstSubBlock = layout.blocks.find((b) => b.role === "subtext");
   const subtext =
     layout.subtextLines.length > 0
       ? renderSpriteFromLines({
@@ -655,7 +656,7 @@ function buildCardColorSprites(params: {
           monochromeEmoji: false,
           fontSizePx: layout.subtextFontSize,
           bold: config.subtextBold,
-          fillColor: config.subtextColor,
+          fillColor: firstSubBlock?.color ?? config.titleColor,
           opacity: clamp(config.subtextOpacity, 0, 1),
           outlineWidth: cardOutline,
           outlineColor: config.outlineColor,
