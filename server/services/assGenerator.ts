@@ -1,6 +1,7 @@
 import {
   MAX_KARAOKE_LEAD_IN_MS,
   MIN_KARAOKE_LEAD_IN_MS,
+  buildInstrumentalBreakWindows,
   type CardVisualStyleConfig,
   type EndCardConfig,
   type KaraokeEffectMode,
@@ -422,11 +423,14 @@ export function generateAssSubtitle(opts: AssOptions): string {
   const events: string[] = [];
 
   // Optional Philippine videoke 3-beat countdown dots (skipped in gradient-mask pass)
+  const countdowns = karaokeCountdownEnabled
+    ? buildKaraokeCountdowns(wrappedCues, {
+        displayMode: style.displayMode,
+        leadInMs: karaokeLeadInMs,
+      })
+    : [];
+
   if (karaokeCountdownEnabled && !isGradientMask) {
-    const countdowns = buildKaraokeCountdowns(wrappedCues, {
-      displayMode: style.displayMode,
-      leadInMs: karaokeLeadInMs,
-    });
     for (const cd of countdowns) {
       const cdY = Math.max(16, Math.min(height - 16, Math.round(anchorY + cd.yUnits * activeFontSize)));
       for (let beat = 0; beat < cd.totalDots; beat++) {
@@ -440,6 +444,22 @@ export function generateAssSubtitle(opts: AssOptions): string {
           `Dialogue: 3,${formatAssTime(segStart)},${formatAssTime(segEnd)},Countdown,,0,0,0,,{${fad}\\pos(${anchorX},${cdY})}${dots}`
         );
       }
+    }
+  }
+
+  // Optional Instrumental Break Indicator during long vocal gaps (skipped in gradient-mask pass)
+  if (style.instrumentalBreak?.enabled && !isGradientMask) {
+    const breakWindows = buildInstrumentalBreakWindows({
+      cues: wrappedCues.map((w) => w.cue),
+      config: style.instrumentalBreak,
+      countdownWindows: countdowns,
+    });
+    for (const bw of breakWindows) {
+      const formatted = formatAssTextWithEmoji(bw.text, safeDefaultFont, monochromeEmoji);
+      const breakAlphaHex = opacityToAssAlphaHex(0.88);
+      events.push(
+        `Dialogue: 2,${formatAssTime(bw.startSec)},${formatAssTime(bw.endSec)},Active,,0,0,0,,{\\fad(450,450)\\pos(${anchorX},${anchorY})\\alpha&H${breakAlphaHex}&}${formatted}`
+      );
     }
   }
 

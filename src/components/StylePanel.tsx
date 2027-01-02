@@ -9,11 +9,16 @@ import {
   RotateCcw,
 } from "lucide-react";
 import {
+  DEFAULT_INSTRUMENTAL_BREAK_CONFIG,
   DEFAULT_LYRICS_STYLE,
   DEFAULT_VISUALIZER_CONFIG,
+  INSTRUMENTAL_BREAK_MAX_GAP,
+  INSTRUMENTAL_BREAK_MIN_GAP,
+  INSTRUMENTAL_BREAK_PRESETS,
   VISUALIZER_DETAIL_OPTIONS,
   VISUALIZER_MAX_HEIGHT_PCT,
   VISUALIZER_STYLE_OPTIONS,
+  resolveInstrumentalBreakText,
   type AspectRatio,
   type BackgroundConfig,
   type DisplayMode,
@@ -306,6 +311,11 @@ export const StylePanel = memo(function StylePanel({
 
   const karaokeBadge = style.karaokeEnabled
     ? `On · ${style.karaokeMode === "step" ? "Step" : "Wipe"}`
+    : "Off";
+
+  const ibCfg = style.instrumentalBreak ?? DEFAULT_INSTRUMENTAL_BREAK_CONFIG;
+  const instrumentalBreakBadge = ibCfg.enabled
+    ? `${resolveInstrumentalBreakText(ibCfg).slice(0, 14)} · ${ibCfg.minGapSec}s`
     : "Off";
 
   const lyricsCutoutBadge = style.charBackground?.enabled
@@ -686,6 +696,122 @@ export const StylePanel = memo(function StylePanel({
               {/* 3. Karaoke / Videoke (Collapsed with live badge) */}
               <InspectorSection title="Karaoke / Videoke" badge={karaokeBadge}>
                 <KaraokeControls style={style} onChangeStyle={onChangeStyle} />
+              </InspectorSection>
+
+              {/* 3b. Instrumental Break Indicator (Collapsed, off by default) */}
+              <InspectorSection title="Instrumental Break" badge={instrumentalBreakBadge}>
+                <div className="space-y-2.5">
+                  <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                    <span className="text-[11px] font-medium text-neutral-300">
+                      Show during long vocal breaks
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={ibCfg.enabled}
+                      onChange={(e) =>
+                        onChangeStyle({
+                          instrumentalBreak: { ...ibCfg, enabled: e.target.checked },
+                        })
+                      }
+                      className="h-3.5 w-3.5 accent-[#FF6600]"
+                    />
+                  </label>
+
+                  {!ibCfg.enabled ? (
+                    <p className="text-[10px] leading-relaxed text-neutral-400">
+                      Displays a subtle pulsing indicator (music notes, dots, rock solo, rap beat
+                      break, or custom emoji) when instruments play with no vocals.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5 border-t border-white/[0.07] pt-2.5">
+                      <div className="grid grid-cols-2 gap-1">
+                        {INSTRUMENTAL_BREAK_PRESETS.map((preset) => {
+                          const active = ibCfg.style === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              title={preset.description}
+                              onClick={() =>
+                                onChangeStyle({
+                                  instrumentalBreak: { ...ibCfg, style: preset.id },
+                                })
+                              }
+                              className={`rounded-md border px-2 py-1.5 text-left transition ${
+                                active
+                                  ? "border-[#FF6600] bg-[#FF6600]/15 text-white"
+                                  : "border-[#363636] bg-[#1a1a1a] text-neutral-300 hover:border-[#555]"
+                              }`}
+                            >
+                              <div className="truncate text-[10px] font-semibold">
+                                {preset.label}
+                              </div>
+                              <div className="truncate text-[11px] text-neutral-400">
+                                {preset.id === "custom"
+                                  ? ibCfg.customText.trim() || "Custom text"
+                                  : preset.previewText}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {ibCfg.style === "custom" && (
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-neutral-400">
+                            Custom Text / Emoji
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={60}
+                            value={ibCfg.customText}
+                            onChange={(e) =>
+                              onChangeStyle({
+                                instrumentalBreak: { ...ibCfg, customText: e.target.value },
+                              })
+                            }
+                            placeholder="e.g. ♪ ♪ ♪, 🎸 Solo, 🎹..."
+                            className="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none"
+                          />
+                        </label>
+                      )}
+
+                      <SliderInput
+                        label="Min Break Gap"
+                        value={ibCfg.minGapSec}
+                        min={INSTRUMENTAL_BREAK_MIN_GAP}
+                        max={INSTRUMENTAL_BREAK_MAX_GAP}
+                        step={0.5}
+                        decimals={1}
+                        suffix="s"
+                        onChange={(minGapSec) =>
+                          onChangeStyle({
+                            instrumentalBreak: {
+                              ...ibCfg,
+                              minGapSec: Number(minGapSec.toFixed(1)),
+                            },
+                          })
+                        }
+                      />
+
+                      <label className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                        <span className="text-[11px] text-neutral-300">
+                          Also show during long intro
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={ibCfg.showInIntro}
+                          onChange={(e) =>
+                            onChangeStyle({
+                              instrumentalBreak: { ...ibCfg, showInIntro: e.target.checked },
+                            })
+                          }
+                          className="h-3.5 w-3.5 accent-[#3771C8]"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
               </InspectorSection>
 
               {/* 4. Cutout Background (Collapsed with live badge) */}

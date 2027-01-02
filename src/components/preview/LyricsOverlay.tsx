@@ -3,8 +3,11 @@ import {
   DEFAULT_CHAR_BACKGROUND_CONFIG,
   DEFAULT_TEXT_IDLE_CONFIG,
   DEFAULT_TEXT_TRANSITION_OPTIONS,
+  buildInstrumentalBreakWindows,
+  evaluateInstrumentalBreakAtTime,
   hasAdvancedLyricsFeatures,
   type AspectRatio,
+  type InstrumentalBreakWindow,
   type LyricCue,
   type LyricsStyleConfig,
 } from "../../shared/types";
@@ -186,6 +189,7 @@ interface AdvancedLyricsCanvasOverlayProps {
   scrollTracks: ReturnType<typeof buildScrollSlotTracks>;
   videokeTracks: ReturnType<typeof buildVideokeTwoLineTracks>;
   countdownWindows: ReturnType<typeof buildKaraokeCountdowns>;
+  instrumentalBreakWindows: InstrumentalBreakWindow[];
   activeFontSize: number;
   dimFontSize: number;
   scaleFactor: number;
@@ -221,6 +225,7 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
   scrollTracks,
   videokeTracks,
   countdownWindows,
+  instrumentalBreakWindows,
   activeFontSize,
   dimFontSize,
   scaleFactor,
@@ -333,6 +338,52 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
           outlineWidth: Math.max(1.5 * scaleFactor, scaledOutline),
           opacity: activeCountdown.opacity,
         });
+      }
+
+      const activeBreak =
+        instrumentalBreakWindows.length > 0 && activeIdx === -1
+          ? evaluateInstrumentalBreakAtTime(instrumentalBreakWindows, evalTimeSec)
+          : null;
+      if (activeBreak) {
+        drawAdvancedTextBlock({
+          ctx,
+          lines: [activeBreak.text],
+          anchorX,
+          centerY,
+          align: style.align,
+          fontFamily: style.fontFamily,
+          monochromeEmoji,
+          fontSizePx: activeFontSize * 0.92,
+          bold: style.bold,
+          fillColor: style.textColor,
+          gradientColors: useTextGradient ? style.textGradientColors : undefined,
+          gradientDirection: style.textGradientDirection,
+          opacity: activeBreak.opacity,
+          outlineWidth: scaledOutline,
+          outlineColor: style.outlineColor,
+          shadowDepth: scaledShadow,
+          shadowColor: style.shadowColor || "#000000",
+          boxEnabled: style.boxEnabled,
+          boxColor: style.boxColor,
+          boxOpacity: style.boxOpacity,
+          letterSpacingPx: letterSpacing,
+          lineHeightMult: ACTIVE_LINE_HEIGHT_MULT,
+          scaleFactor,
+          scale: activeBreak.scale,
+          transitionEffect: "none",
+          transitionOptions: DEFAULT_TEXT_TRANSITION_OPTIONS,
+          startSec: -1000,
+          endSec: 1e9,
+          enterSec: 0,
+          exitSec: 0,
+          playbackSec: evalTimeSec,
+          holdAtEndBoundary: true,
+          idleEffect: DEFAULT_TEXT_IDLE_CONFIG,
+          audioEnergy: 0,
+          charBackground: DEFAULT_CHAR_BACKGROUND_CONFIG,
+          charBgImages,
+        });
+        return;
       }
 
       const drawCue = (opts: {
@@ -598,6 +649,7 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
     scrollTracks,
     videokeTracks,
     countdownWindows,
+    instrumentalBreakWindows,
     isVideokeTwoLine,
     activeFontSize,
     dimFontSize,
@@ -657,6 +709,7 @@ interface ClassicLyricsDomOverlayProps {
   scrollTracks: ReturnType<typeof buildScrollSlotTracks>;
   videokeTracks: ReturnType<typeof buildVideokeTwoLineTracks>;
   countdownWindows: ReturnType<typeof buildKaraokeCountdowns>;
+  instrumentalBreakWindows: InstrumentalBreakWindow[];
   activeFontSize: number;
   dimFontSize: number;
   fontFamilyCss: string;
@@ -692,6 +745,7 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
   scrollTracks,
   videokeTracks,
   countdownWindows,
+  instrumentalBreakWindows,
   activeFontSize,
   dimFontSize,
   fontFamilyCss,
@@ -707,6 +761,7 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
   const needsContinuousTime =
     karaokeEnabled ||
     karaokeCountdownEnabled ||
+    instrumentalBreakWindows.length > 0 ||
     isVideokeTwoLine ||
     style.transitionEffect === "fade" ||
     style.transitionEffect === "scroll";
@@ -753,6 +808,51 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
       placeholderLines,
       countdownWindows,
     });
+
+  const activeBreak =
+    instrumentalBreakWindows.length > 0 && activeIdx === -1
+      ? evaluateInstrumentalBreakAtTime(instrumentalBreakWindows, currentTime)
+      : null;
+
+  if (activeBreak) {
+    return (
+      <div
+        data-stage-overlay="lyrics"
+        onPointerDown={onPointerDown}
+        onDoubleClick={onDoubleClick}
+        style={{
+          left: `${style.x * 100}%`,
+          top: `${style.y * 100}%`,
+          width: `${style.maxWidthPct * 100}%`,
+          height: `${activeFontSize * 2.4}px`,
+          textAlign: style.align,
+          fontFamily: fontFamilyCss,
+          zIndex,
+        }}
+        className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
+        title="Drag to reposition lyrics (double-click to inspect)"
+      >
+        {renderCountdownOverlay(activeCountdown)}
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: "50%",
+            transform: `translateY(-50%) scale(${activeBreak.scale})`,
+            fontSize: `${activeFontSize * 0.92}px`,
+            fontWeight: style.bold ? 700 : 400,
+            color: style.textColor,
+            opacity: activeBreak.opacity,
+            lineHeight: ACTIVE_LINE_HEIGHT_MULT,
+            textShadow: useTextGradient ? "none" : textShadow,
+          }}
+        >
+          {renderActiveTextSpan(activeBreak.text, -1, currentTime)}
+        </div>
+      </div>
+    );
+  }
 
   // Classic Philippine 2-Line Alternating Videoke Layout
   if (isVideokeTwoLine) {
@@ -1292,6 +1392,24 @@ export const LyricsOverlay = memo(function LyricsOverlay({
     });
   }, [karaokeCountdownEnabled, wrappedShiftedCues, style.displayMode, karaokeLeadInMs]);
 
+  const instrumentalBreakWindows = useMemo(() => {
+    if (!style.instrumentalBreak?.enabled) return [];
+    return buildInstrumentalBreakWindows({
+      cues: shiftedCues,
+      config: style.instrumentalBreak,
+      countdownWindows,
+      titleCardWindow,
+      endCardWindow,
+      clipStartSec: 0,
+    });
+  }, [
+    style.instrumentalBreak,
+    shiftedCues,
+    countdownWindows,
+    titleCardWindow,
+    endCardWindow,
+  ]);
+
   const placeholderLines = useMemo(
     () => ({
       active: wrapLyricText("Your timed lyrics appear here", maxCharsPerLine),
@@ -1535,6 +1653,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         scrollTracks={scrollTracks}
         videokeTracks={videokeTracks}
         countdownWindows={countdownWindows}
+        instrumentalBreakWindows={instrumentalBreakWindows}
         activeFontSize={activeFontSize}
         dimFontSize={dimFontSize}
         scaleFactor={scaleFactor}
@@ -1565,6 +1684,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
       scrollTracks={scrollTracks}
       videokeTracks={videokeTracks}
       countdownWindows={countdownWindows}
+      instrumentalBreakWindows={instrumentalBreakWindows}
       activeFontSize={activeFontSize}
       dimFontSize={dimFontSize}
       fontFamilyCss={fontFamilyCss}

@@ -2,6 +2,8 @@ import {
   DEFAULT_CHAR_BACKGROUND_CONFIG,
   DEFAULT_TEXT_IDLE_CONFIG,
   DEFAULT_TEXT_TRANSITION_OPTIONS,
+  buildInstrumentalBreakWindows,
+  evaluateInstrumentalBreakAtTime,
   hasAdvancedCardFeatures,
   hasAdvancedLyricsFeatures,
   needsTextAudioEnergy,
@@ -347,6 +349,24 @@ export function createCanvasFrameRenderer(params: {
     height,
   });
 
+  const instrumentalBreakWindows =
+    normalizedStyle.enabled && normalizedStyle.instrumentalBreak?.enabled
+      ? buildInstrumentalBreakWindows({
+          cues: clippedCues,
+          config: normalizedStyle.instrumentalBreak,
+          countdownWindows,
+          titleCardWindow:
+            normalizedTitleCard.enabled && titleTiming.shouldRender
+              ? { startSec: titleTiming.startSec, endSec: titleTiming.endSec }
+              : null,
+          endCardWindow:
+            normalizedEndCard.enabled && endTiming.shouldRender
+              ? { startSec: endTiming.startSec, endSec: endTiming.endSec }
+              : null,
+          clipStartSec: 0,
+        })
+      : [];
+
   const useAdvancedLyrics = hasAdvancedLyricsFeatures(normalizedStyle);
   const useAdvancedTitleCard = hasAdvancedCardFeatures(normalizedTitleCard, normalizedTitleText);
   const useAdvancedEndCard = hasAdvancedCardFeatures(normalizedEndCard, normalizedEndText);
@@ -510,6 +530,35 @@ export function createCanvasFrameRenderer(params: {
           outlineColor: normalizedStyle.outlineColor,
           outlineWidth: Math.max(1.5 * scaleFactor, scaledOutline),
           opacity: cd.opacity,
+        });
+      }
+    }
+
+    if (instrumentalBreakWindows.length > 0) {
+      const activeBreak = evaluateInstrumentalBreakAtTime(instrumentalBreakWindows, clipTimeSec);
+      if (activeBreak) {
+        drawStyledMultilineText({
+          ctx,
+          lines: [activeBreak.text],
+          anchorX,
+          centerY,
+          align: normalizedStyle.align,
+          fontFamily: normalizedStyle.fontFamily,
+          monochromeEmoji: normalizedStyle.monochromeEmoji,
+          fontSizePx: activeFontSize * 0.92,
+          bold: normalizedStyle.bold,
+          fillColor: normalizedStyle.textColor,
+          gradientColors: useGradient ? normalizedStyle.textGradientColors : undefined,
+          gradientDirection: normalizedStyle.textGradientDirection,
+          opacity: activeBreak.opacity,
+          outlineWidth: scaledOutline,
+          outlineColor: normalizedStyle.outlineColor,
+          shadowDepth: scaledShadow,
+          shadowColor: normalizedStyle.shadowColor || "#000000",
+          boxEnabled: normalizedStyle.boxEnabled,
+          boxColor: normalizedStyle.boxColor,
+          boxOpacity: normalizedStyle.boxOpacity,
+          scale: activeBreak.scale,
         });
       }
     }

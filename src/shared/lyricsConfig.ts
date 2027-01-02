@@ -1,5 +1,10 @@
 import { clampNumber, normalizeHexColor } from "./colorUtils.js";
 import {
+  DEFAULT_INSTRUMENTAL_BREAK_CONFIG,
+  normalizeInstrumentalBreakConfig,
+  type InstrumentalBreakConfig,
+} from "./instrumentalBreak.js";
+import {
   DEFAULT_CHAR_BACKGROUND_CONFIG,
   DEFAULT_TEXT_IDLE_CONFIG,
   DEFAULT_TEXT_TRANSITION_OPTIONS,
@@ -87,6 +92,8 @@ export interface LyricsStyleConfig {
   idleEffect?: TextIdleConfig;
   /** Optional per-character / per-word / custom cutout background images. */
   charBackground?: CharBackgroundConfig;
+  /** Optional indicator displayed during long instrumental breaks (off by default). */
+  instrumentalBreak?: InstrumentalBreakConfig;
 }
 
 export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
@@ -129,6 +136,7 @@ export const DEFAULT_LYRICS_STYLE: LyricsStyleConfig = {
   transitionOptions: { ...DEFAULT_TEXT_TRANSITION_OPTIONS },
   idleEffect: { ...DEFAULT_TEXT_IDLE_CONFIG },
   charBackground: cloneCharBackgroundConfig(DEFAULT_CHAR_BACKGROUND_CONFIG),
+  instrumentalBreak: { ...DEFAULT_INSTRUMENTAL_BREAK_CONFIG },
 };
 
 export function cloneGradientColors(
@@ -271,6 +279,7 @@ export function normalizeLyricsStyleConfig(
     transitionOptions: normalizeTextTransitionOptions(src.transitionOptions),
     idleEffect: normalizeTextIdleConfig(src.idleEffect),
     charBackground: normalizeCharBackgroundConfig(src.charBackground),
+    instrumentalBreak: normalizeInstrumentalBreakConfig(src.instrumentalBreak),
   };
 }
 

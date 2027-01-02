@@ -50,6 +50,21 @@ export {
 } from "./particleConfig.js";
 
 export {
+  DEFAULT_INSTRUMENTAL_BREAK_CONFIG,
+  INSTRUMENTAL_BREAK_MAX_GAP,
+  INSTRUMENTAL_BREAK_MIN_GAP,
+  INSTRUMENTAL_BREAK_PRESETS,
+  buildInstrumentalBreakWindows,
+  evaluateInstrumentalBreakAtTime,
+  normalizeInstrumentalBreakConfig,
+  resolveInstrumentalBreakText,
+  type EvaluatedInstrumentalBreak,
+  type InstrumentalBreakConfig,
+  type InstrumentalBreakStyle,
+  type InstrumentalBreakWindow,
+} from "./instrumentalBreak.js";
+
+export {
   DEFAULT_LYRICS_STYLE,
   MAX_GRADIENT_COLORS,
   MAX_KARAOKE_LEAD_IN_MS,
