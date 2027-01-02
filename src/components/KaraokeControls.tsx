@@ -11,6 +11,7 @@ import {
 import { KARAOKE_COLOR_SWATCHES } from "../shared/karaoke";
 import { SliderInput } from "./SliderInput";
 import { ColorFillControl } from "./ui/ColorFillControl";
+import { ColorHexInput } from "./ui/ColorHexInput";
 
 interface KaraokeControlsProps {
   style: LyricsStyleConfig;
@@ -44,11 +45,11 @@ export const KaraokeControls = memo(function KaraokeControls({
   const countdownColor = style.karaokeCountdownColor || DEFAULT_LYRICS_STYLE.karaokeCountdownColor;
 
   return (
-    <section className="space-y-2.5 rounded-lg border border-[#434343] bg-[#262626] p-3">
+    <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-300">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-300">
           <Mic2 className="h-3.5 w-3.5 text-[#00b4ff]" />
-          <span>Karaoke / Videoke Effect</span>
+          <span>Enable Karaoke Color Sweep</span>
         </div>
         <label className="flex cursor-pointer items-center gap-1.5">
           <span className="text-[10px] font-medium text-neutral-400">
@@ -58,7 +59,7 @@ export const KaraokeControls = memo(function KaraokeControls({
             type="checkbox"
             checked={enabled}
             onChange={(e) => onChangeStyle({ karaokeEnabled: e.target.checked })}
-            className="h-4 w-4 accent-[#3771C8]"
+            className="h-3.5 w-3.5 accent-[#3771C8]"
             aria-label="Enable Karaoke Color Sweep"
           />
         </label>
@@ -71,7 +72,7 @@ export const KaraokeControls = memo(function KaraokeControls({
       )}
 
       {enabled && (
-        <div className="space-y-2.5 border-t border-[#3b3b3b] pt-2.5">
+        <div className="space-y-2.5 border-t border-white/[0.07] pt-2.5">
           {/* Fill Animation: Smooth Wipe vs Step Pop */}
           <div className="space-y-1">
             <span className="text-[11px] text-neutral-400">Color Animation</span>
@@ -246,22 +247,21 @@ export const KaraokeControls = memo(function KaraokeControls({
             </label>
 
             {countdownEnabled && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-neutral-400">Countdown Dot Color</span>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={countdownColor}
-                    onChange={(e) => onChangeStyle({ karaokeCountdownColor: e.target.value })}
-                    className="h-6 w-8 shrink-0 rounded"
-                  />
-                  <span className="font-mono text-[11px] text-neutral-300">{countdownColor}</span>
-                </div>
+              <div className="space-y-1">
+                <span className="block text-[11px] text-neutral-400">Countdown Dot Color</span>
+                <ColorHexInput
+                  value={countdownColor}
+                  fallback="#ffd400"
+                  onChange={(hex) => onChangeStyle({ karaokeCountdownColor: hex })}
+                  title="Countdown dot color"
+                  swatchClassName="h-6 w-8 shrink-0 rounded"
+                  inputClassName="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1 font-mono text-[11px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+                />
               </div>
             )}
           </div>
         </div>
       )}
-    </section>
+    </div>
   );
 });

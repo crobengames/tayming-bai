@@ -63,6 +63,7 @@ interface LyricsOverlayProps {
   titleCardWindow?: { startSec: number; endSec: number } | null;
   endCardWindow?: { startSec: number; endSec: number; holdAtEnd?: boolean } | null;
   onPointerDown: (e: React.PointerEvent) => void;
+  onDoubleClick?: (e: React.MouseEvent) => void;
 }
 
 interface WrappedShiftedCueEntry {
@@ -192,6 +193,7 @@ interface AdvancedLyricsCanvasOverlayProps {
   useTextGradient: boolean;
   useKaraokeGradient: boolean;
   onPointerDown: (e: React.PointerEvent) => void;
+  onDoubleClick?: (e: React.MouseEvent) => void;
 }
 
 const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
@@ -226,6 +228,7 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
   useTextGradient,
   useKaraokeGradient,
   onPointerDown,
+  onDoubleClick,
 }: AdvancedLyricsCanvasOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -622,6 +625,7 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
       <div
         data-stage-overlay="lyrics"
         onPointerDown={onPointerDown}
+        onDoubleClick={onDoubleClick}
         style={{
           left: `${style.x * 100}%`,
           top: `${style.y * 100}%`,
@@ -630,7 +634,7 @@ const AdvancedLyricsCanvasOverlay = memo(function AdvancedLyricsCanvasOverlay({
           zIndex,
         }}
         className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded px-2 active:cursor-grabbing ${ringClass}`}
-        title="Drag to reposition lyrics"
+        title="Drag to reposition lyrics (double-click to inspect)"
       />
     </>
   );
@@ -668,6 +672,7 @@ interface ClassicLyricsDomOverlayProps {
   renderContextTextSpan: (text: string, preserveSpaces?: boolean) => React.ReactNode;
   renderCountdownOverlay: (cd: EvaluatedCountdown | null) => React.ReactNode;
   onPointerDown: (e: React.PointerEvent) => void;
+  onDoubleClick?: (e: React.MouseEvent) => void;
 }
 
 const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
@@ -697,6 +702,7 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
   renderContextTextSpan,
   renderCountdownOverlay,
   onPointerDown,
+  onDoubleClick,
 }: ClassicLyricsDomOverlayProps) {
   const needsContinuousTime =
     karaokeEnabled ||
@@ -772,6 +778,7 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
         <div
           data-stage-overlay="lyrics"
           onPointerDown={onPointerDown}
+          onDoubleClick={onDoubleClick}
           style={{
             left: `${style.x * 100}%`,
             top: `${style.y * 100}%`,
@@ -864,6 +871,7 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
       <div
         data-stage-overlay="lyrics"
         onPointerDown={onPointerDown}
+        onDoubleClick={onDoubleClick}
         style={{
           left: `${style.x * 100}%`,
           top: `${style.y * 100}%`,
@@ -1005,6 +1013,7 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
       <div
         data-stage-overlay="lyrics"
         onPointerDown={onPointerDown}
+        onDoubleClick={onDoubleClick}
         style={{
           left: `${style.x * 100}%`,
           top: `${style.y * 100}%`,
@@ -1079,6 +1088,7 @@ const ClassicLyricsDomOverlay = memo(function ClassicLyricsDomOverlay({
     <div
       data-stage-overlay="lyrics"
       onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
       style={{
         left: `${style.x * 100}%`,
         top: `${style.y * 100}%`,
@@ -1174,6 +1184,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
   titleCardWindow = null,
   endCardWindow = null,
   onPointerDown,
+  onDoubleClick,
 }: LyricsOverlayProps) {
   const useAdvancedCanvas = useMemo(() => hasAdvancedLyricsFeatures(style), [style]);
 
@@ -1531,6 +1542,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
         useTextGradient={useTextGradient}
         useKaraokeGradient={useKaraokeGradient}
         onPointerDown={onPointerDown}
+        onDoubleClick={onDoubleClick}
       />
     );
   }
@@ -1563,6 +1575,7 @@ export const LyricsOverlay = memo(function LyricsOverlay({
       renderContextTextSpan={renderContextTextSpan}
       renderCountdownOverlay={renderCountdownOverlay}
       onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
     />
   );
 });

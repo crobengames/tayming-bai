@@ -40,6 +40,7 @@ interface VisualizerOverlayProps {
   previewZoom?: number;
   zIndex?: number;
   onPointerDown: (e: React.PointerEvent) => void;
+  onDoubleClick?: (e: React.MouseEvent) => void;
 }
 
 interface FillCache {
@@ -67,6 +68,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
   previewZoom = 1,
   zIndex,
   onPointerDown,
+  onDoubleClick,
 }: VisualizerOverlayProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -274,6 +276,7 @@ export const VisualizerOverlay = memo(function VisualizerOverlay({
       ref={wrapperRef}
       data-stage-overlay="visualizer"
       onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
       style={{
         left: `${visualizer.x * 100}%`,
         top: `${visualizer.y * 100}%`,

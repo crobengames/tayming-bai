@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from "react";
-import { AlertTriangle, Download, Film, Info, Save, XCircle } from "lucide-react";
+import { AlertTriangle, Download, Film, Info, Play, Save, Square, XCircle } from "lucide-react";
 import {
   getCurrentYearString,
   stripMp4Extension,
@@ -8,13 +8,16 @@ import {
   type VideoResolution,
 } from "../shared/types";
 import {
-  ASPECT_RATIO_META,
   ASPECT_RATIOS,
   buildAspectRatioOutputName,
   orderAspectRatios,
 } from "../shared/aspectViews";
 import { formatTimestamp } from "../shared/subtitles";
-import { getOutputDimensions, resolveExportTrimRange } from "../shared/exportTiming";
+import {
+  getOutputDimensions,
+  resolveExportFadeConfig,
+  resolveExportTrimRange,
+} from "../shared/exportTiming";
 import {
   GITHUB_RELEASES_URL,
   isStaticWebMode,
@@ -24,6 +27,7 @@ import type { PlaybackTimeStore } from "../hooks/usePlaybackTimeStore";
 import { ExportProgressCard } from "./ExportProgressCard";
 import { ExportRangeSlider } from "./ExportRangeSlider";
 import { FolderLocationBar } from "./FolderLocationBar";
+import { InspectorSection } from "./ui/InspectorSection";
 
 export interface ExportBatchItemState {
   aspectRatio: AspectRatio;
@@ -97,7 +101,6 @@ interface ExportPanelProps {
   onChangeLengthLock: (locked: boolean, lengthSec?: number) => void;
   onEditDragStart?: () => void;
   onEditDragEnd?: () => void;
-  onSelectAspectRatio: (ratio: AspectRatio) => void;
   onToggleMultiExport: (enabled: boolean) => void;
   onToggleMultiExportRatio: (ratio: AspectRatio) => void;
   onTogglePreviewClip: () => void;
@@ -143,7 +146,6 @@ export const ExportPanel = memo(function ExportPanel({
   onChangeLengthLock,
   onEditDragStart,
   onEditDragEnd,
-  onSelectAspectRatio,
   onToggleMultiExport,
   onToggleMultiExportRatio,
   onTogglePreviewClip,
@@ -179,6 +181,7 @@ export const ExportPanel = memo(function ExportPanel({
     trimEndSec: exportConfig.trimEndSec,
     totalDurationSec: duration,
   });
+  const fadeConfig = resolveExportFadeConfig({ exportConfig, trimRange });
   const isRunning = exportState.status === "running";
 
   const selectedRatios = multiExportEnabled
@@ -193,12 +196,49 @@ export const ExportPanel = memo(function ExportPanel({
   }));
   const cleanFileName = previewFileNames[0]?.fileName ?? "tayming-bai-video.mp4";
 
+  const fadeSummary = (() => {
+    const parts: string[] = [];
+    if (fadeConfig.fadeInSec > 0) parts.push(`In ${fadeConfig.fadeInSec.toFixed(1)}s`);
+    if (fadeConfig.fadeOutSec > 0) parts.push(`Out ${fadeConfig.fadeOutSec.toFixed(1)}s`);
+    if (parts.length === 0) return "No fade";
+    return `${parts.join(" · ")}${fadeConfig.fadeVideo ? " (A+V)" : ""}`;
+  })();
+
+  const trimBadge = trimRange.isTrimmed
+    ? `${formatTimestamp(trimRange.clipDurationSec)} · ${fadeSummary}`
+    : fadeConfig.fadeInSec > 0 || fadeConfig.fadeOutSec > 0
+      ? `Full · ${fadeSummary}`
+      : "Full length";
+
+  const batchBadge = multiExportEnabled
+    ? `${effectiveExportCount} ratio${effectiveExportCount === 1 ? "" : "s"}`
+    : `${exportConfig.aspectRatio} only`;
+
+  const summaryBadge =
+    isBatchMode && effectiveExportCount > 1
+      ? `${effectiveExportCount} MP4s · ${exportConfig.fps}fps`
+      : `${width}×${height} · ${exportConfig.fps}fps`;
+
+  const metadataBadge = (() => {
+    const title = (exportConfig.title ?? "").trim();
+    const artist = (exportConfig.artist ?? "").trim() || defaultArtist.trim();
+    if (title && artist) return "Title · Artist";
+    if (title) return "Title set";
+    if (artist) return artist.slice(0, 16);
+    return "Default";
+  })();
+
   return (
-    <div className="h-full min-h-0 space-y-4 overflow-y-auto pr-1 text-xs">
-      {/* Resolution */}
+    <div className="h-full min-h-0 space-y-3 overflow-y-auto pr-1 text-xs">
+      {/* 1. Resolution */}
       <section className="space-y-1.5">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-          Resolution
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+            Resolution
+          </span>
+          <span className="font-mono text-[10px] text-neutral-400">
+            {exportConfig.aspectRatio} · {width}×{height}
+          </span>
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           {(["720p", "1080p"] as VideoResolution[]).map((res) => (
@@ -210,7 +250,7 @@ export const ExportPanel = memo(function ExportPanel({
               className={`rounded-md border px-3 py-2 text-left transition ${
                 exportConfig.resolution === res
                   ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                  : "border-[#434343] bg-[#262626] text-neutral-300 hover:border-[#5a5a5a]"
+                  : "border-[#363636] bg-[#242424] text-neutral-300 hover:border-[#555]"
               }`}
             >
               <div className="font-semibold">{res}</div>
@@ -222,197 +262,53 @@ export const ExportPanel = memo(function ExportPanel({
         </div>
       </section>
 
-      {/* Aspect Ratio */}
-      <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-            Aspect Ratio View
-          </div>
-          <span className="text-[10px] text-neutral-500">Alt+1 / 2 / 3</span>
-        </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {ASPECT_RATIOS.map((ratio) => {
-            const meta = ASPECT_RATIO_META[ratio];
-            const isCustomized = customizedByRatio[ratio];
-            return (
-              <button
-                key={ratio}
-                type="button"
-                disabled={isRunning}
-                onClick={() => onSelectAspectRatio(ratio)}
-                title={`${meta.label} ${meta.desc} (${meta.shortcut}) — ${
-                  isCustomized ? "Independent saved view" : "Inherits from edited view until edited"
-                }`}
-                className={`rounded-md border px-2.5 py-2 text-left transition ${
-                  exportConfig.aspectRatio === ratio
-                    ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                    : "border-[#434343] bg-[#262626] text-neutral-300 hover:border-[#5a5a5a]"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-semibold">{meta.label}</span>
-                  {isCustomized && (
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00AA00]"
-                      title="Independent saved view"
-                    />
-                  )}
-                </div>
-                <div className="truncate text-[10px] text-neutral-400">{meta.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Multi-Aspect-Ratio Export Checkbox */}
-        <div className="space-y-2 rounded-lg border border-[#434343] bg-[#1d1d1d] p-2.5">
-          <label className="flex cursor-pointer items-center gap-2 select-none">
-            <input
-              type="checkbox"
-              disabled={isRunning}
-              checked={multiExportEnabled}
-              onChange={(e) => onToggleMultiExport(e.target.checked)}
-              className="h-3.5 w-3.5 rounded accent-[#3771C8]"
-            />
-            <span className="font-medium text-neutral-100">Export multiple aspect ratios</span>
-          </label>
-
-          {multiExportEnabled && (
-            <div className="space-y-1.5 pt-0.5">
-              <div className="grid grid-cols-3 gap-1.5">
-                {ASPECT_RATIOS.map((ratio) => {
-                  const checked = selectedRatios.includes(ratio);
-                  const isOnlySelected = checked && selectedRatios.length === 1;
-                  const isCustomized = customizedByRatio[ratio];
-                  const dims = getOutputDimensions(exportConfig.resolution, ratio);
-                  return (
-                    <label
-                      key={ratio}
-                      title={
-                        isCustomized
-                          ? `${ratio} — Edited independent view`
-                          : `${ratio} — Unedited (inherits layout if included)`
-                      }
-                      className={`flex cursor-pointer flex-col gap-0.5 rounded border px-2 py-1.5 transition select-none ${
-                        checked
-                          ? "border-[#3771C8]/70 bg-[#3771C8]/15 text-white"
-                          : "border-[#383838] bg-[#161616] text-neutral-400 hover:border-[#555]"
-                      } ${isRunning ? "pointer-events-none opacity-60" : ""}`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            disabled={isRunning || isOnlySelected}
-                            checked={checked}
-                            onChange={() => onToggleMultiExportRatio(ratio)}
-                            className="h-3 w-3 rounded accent-[#00AA00]"
-                          />
-                          <span className="font-mono text-[11px] font-semibold">{ratio}</span>
-                        </div>
-                        {isCustomized && (
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00AA00]"
-                            title="Edited view"
-                          />
-                        )}
-                      </div>
-                      <span className="pl-4.5 font-mono text-[9px] text-neutral-400">
-                        {dims.width}×{dims.height}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] text-neutral-400">
-                Edited views are checked by default. Check unedited ratios to include them too.
-              </p>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Export Length (Start / End trim slider; defaults to full length) */}
-      <ExportRangeSlider
-        totalDurationSec={duration}
-        playbackStore={playbackStore}
-        waveformPeaks={waveformPeaks}
-        isWaveformLoading={isWaveformLoading}
-        trimStartSec={exportConfig.trimStartSec}
-        trimEndSec={exportConfig.trimEndSec}
-        trimFadeEdges={Boolean(exportConfig.trimFadeEdges)}
-        fadeInEnabled={Boolean(exportConfig.fadeInEnabled)}
-        fadeInSec={exportConfig.fadeInSec}
-        fadeOutEnabled={Boolean(exportConfig.fadeOutEnabled)}
-        fadeOutSec={exportConfig.fadeOutSec}
-        fadeMode={exportConfig.fadeMode}
-        isPreviewingClip={isPreviewingClip}
-        isLengthLocked={isLengthLocked}
-        lockedLengthSec={lockedLengthSec}
-        timelineSnapEnabled={timelineSnapEnabled}
-        disabled={isRunning || !hasAudio}
-        onChangeRange={(patch) => onChangeExport(patch)}
-        onChangeFade={(patch) => onChangeExport(patch)}
-        onChangeLengthLock={onChangeLengthLock}
-        onEditDragStart={onEditDragStart}
-        onEditDragEnd={onEditDragEnd}
-        onTogglePreviewClip={onTogglePreviewClip}
-      />
-
-      {/* Summary card */}
-      <section className="space-y-2 rounded-lg border border-[#434343] bg-[#262626] p-3">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-neutral-400">
-            {isBatchMode && effectiveExportCount > 1 ? "Export Targets" : "Output Dimensions"}
-          </span>
-          <span className="font-mono font-semibold text-white">
-            {isBatchMode && effectiveExportCount > 1
-              ? `${effectiveExportCount} ratios (${selectedRatios.join(", ")})`
-              : `${width} × ${height}`}
-          </span>
-        </div>
-        {duration > 0 && (
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-neutral-400">Export Duration</span>
-            <span className="font-mono text-neutral-200">
-              {formatTimestamp(trimRange.clipDurationSec)}
+      {/* 2. Compact Clip Range & Fades Summary Strip */}
+      <section className="rounded-md border border-white/[0.08] bg-[#242424] px-2.5 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-200">
+              <span className="font-mono">
+                {duration > 0 ? formatTimestamp(trimRange.clipDurationSec) : "0:00"}
+              </span>
               {trimRange.isTrimmed && (
-                <span className="ml-1 text-[#FF6600]">
-                  ({formatTimestamp(trimRange.startSec)}–{formatTimestamp(trimRange.endSec)})
+                <span className="rounded bg-[#FF6600]/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+                  {formatTimestamp(trimRange.startSec)}–{formatTimestamp(trimRange.endSec)}
                 </span>
               )}
-            </span>
+              {!trimRange.isTrimmed && (
+                <span className="text-[10px] text-neutral-400">Full track</span>
+              )}
+            </div>
+            <div className="mt-0.5 truncate text-[10px] text-neutral-400">{fadeSummary}</div>
           </div>
-        )}
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-neutral-400">Format &amp; Codec</span>
-          <span className="font-mono text-neutral-200">MP4 • H.264 + AAC</span>
-        </div>
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-neutral-400">Frame Rate</span>
-          <span className="font-mono text-neutral-200">{exportConfig.fps} fps</span>
-        </div>
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-neutral-400">Timed Cues</span>
-          <span className="font-mono text-neutral-200">
-            {cueCount}
-            {!lyricsVisible && (
-              <span className="ml-1.5 rounded bg-[#FF6600]/20 px-1 py-0.5 font-sans text-[10px] font-medium text-amber-200">
-                Hidden
-              </span>
+
+          <button
+            type="button"
+            disabled={!hasAudio || isRunning}
+            onClick={onTogglePreviewClip}
+            className={`flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              isPreviewingClip
+                ? "border-[#FF6600] bg-[#FF6600]/20 text-amber-100"
+                : "border-[#363636] bg-[#1a1a1a] text-neutral-200 hover:border-[#3771C8] hover:text-white"
+            }`}
+            title="Play only the active export clip range"
+          >
+            {isPreviewingClip ? (
+              <>
+                <Square className="h-2.5 w-2.5 fill-current" />
+                Stop
+              </>
+            ) : (
+              <>
+                <Play className="h-2.5 w-2.5 fill-current" />
+                Preview Clip
+              </>
             )}
-          </span>
-        </div>
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-neutral-400">Global Offset</span>
-          <span className="font-mono text-[#FF6600]">
-            {exportConfig.offsetMs >= 0 ? "+" : ""}
-            {exportConfig.offsetMs}ms
-          </span>
+          </button>
         </div>
       </section>
 
-      {/* Save Folder Location (server/desktop mode only) */}
+      {/* 3. Output Folder (desktop/server mode only) */}
       {!isStaticWebMode() && (
         <FolderLocationBar
           variant="card"
@@ -430,11 +326,11 @@ export const ExportPanel = memo(function ExportPanel({
         />
       )}
 
-      {/* Filename */}
+      {/* 4. Output Filename */}
       <div className="space-y-1">
         <label className="block space-y-1">
           <span className="text-[11px] font-medium text-neutral-400">Output File Name</span>
-          <div className="flex items-center rounded border border-[#434343] bg-[#1a1a1a] px-2">
+          <div className="flex items-center rounded border border-[#363636] bg-[#141414] px-2 focus-within:border-[#3771C8]">
             <input
               type="text"
               disabled={isRunning}
@@ -451,13 +347,13 @@ export const ExportPanel = memo(function ExportPanel({
             className="truncate font-mono text-[10px] text-neutral-500"
             title={`${exportDir}\\${cleanFileName}`}
           >
-            Will save to: {exportDir}\{cleanFileName}
+            {exportDir}\{cleanFileName}
           </div>
         )}
         {!isStaticWebMode() && exportDir && multiExportEnabled && (
-          <div className="space-y-0.5 rounded border border-[#333] bg-[#181818] px-2 py-1.5 font-mono text-[10px] text-neutral-400">
+          <div className="space-y-0.5 rounded border border-white/[0.07] bg-[#181818] px-2 py-1.5 font-mono text-[10px] text-neutral-400">
             <div className="text-neutral-500">
-              Will save {effectiveExportCount} file{effectiveExportCount === 1 ? "" : "s"} to{" "}
+              Saving {effectiveExportCount} file{effectiveExportCount === 1 ? "" : "s"} to{" "}
               {exportDir}:
             </div>
             {previewFileNames.map((entry) => (
@@ -491,77 +387,225 @@ export const ExportPanel = memo(function ExportPanel({
         )}
       </div>
 
-      {/* MP4 Metadata */}
-      <section className="space-y-2 rounded-lg border border-[#434343] bg-[#1d1d1d] p-2.5">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-          MP4 Metadata
-        </div>
-        <label className="block space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-neutral-400">Title</span>
-            {(exportConfig.title ?? "").trim() !== stripMp4Extension(exportConfig.outputName) &&
-              !isRunning && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeExport({ title: stripMp4Extension(exportConfig.outputName) })
-                  }
-                  className="text-[10px] text-[#3771C8] hover:underline"
-                >
-                  Match file name
-                </button>
-              )}
-          </div>
-          <input
-            type="text"
-            disabled={isRunning}
-            value={exportConfig.title ?? ""}
-            onChange={(e) => onChangeExport({ title: e.target.value })}
-            placeholder={stripMp4Extension(exportConfig.outputName) || "Blank (optional)"}
-            className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
-          />
-        </label>
-        <div className="grid grid-cols-[1fr_84px] gap-2">
-          <label className="block space-y-1">
-            <span className="text-[11px] text-neutral-400">Contributing Artist</span>
+      {/* 5. Collapsible Advanced Export Drawers */}
+      <div className="border-t border-white/[0.07]">
+        {/* Multi-Aspect Batch Export */}
+        <InspectorSection
+          title="Multi-Aspect Batch"
+          badge={batchBadge}
+          defaultOpen={multiExportEnabled}
+        >
+          <label className="flex cursor-pointer items-center gap-2 select-none">
             <input
-              type="text"
+              type="checkbox"
               disabled={isRunning}
-              value={exportConfig.artist ?? ""}
-              onChange={(e) => onChangeExport({ artist: e.target.value })}
-              placeholder={
-                defaultArtist.trim()
-                  ? `Default: ${defaultArtist.trim()}`
-                  : "Blank (tags stripped)"
-              }
-              className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+              checked={multiExportEnabled}
+              onChange={(e) => onToggleMultiExport(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-[#3771C8]"
             />
+            <span className="font-medium text-neutral-100">Export multiple aspect ratios</span>
           </label>
-          <label className="block space-y-1">
-            <span className="text-[11px] text-neutral-400">Year</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={10}
-              disabled={isRunning}
-              value={exportConfig.year ?? ""}
-              onChange={(e) => onChangeExport({ year: e.target.value })}
-              placeholder={getCurrentYearString()}
-              className="w-full rounded border border-[#434343] bg-[#141414] px-2 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
-            />
-          </label>
-        </div>
-      </section>
 
-      {!ffmpegAvailable && (
-        isStaticWebMode() ? (
+          {multiExportEnabled && (
+            <div className="space-y-1.5 pt-0.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                {ASPECT_RATIOS.map((ratio) => {
+                  const checked = selectedRatios.includes(ratio);
+                  const isOnlySelected = checked && selectedRatios.length === 1;
+                  const isCustomized = customizedByRatio[ratio];
+                  const dims = getOutputDimensions(exportConfig.resolution, ratio);
+                  return (
+                    <label
+                      key={ratio}
+                      title={
+                        isCustomized
+                          ? `${ratio} — Edited independent view`
+                          : `${ratio} — Unedited (inherits layout if included)`
+                      }
+                      className={`flex cursor-pointer flex-col gap-0.5 rounded border px-2 py-1.5 transition select-none ${
+                        checked
+                          ? "border-[#3771C8]/70 bg-[#3771C8]/15 text-white"
+                          : "border-[#363636] bg-[#161616] text-neutral-400 hover:border-[#555]"
+                      } ${isRunning ? "pointer-events-none opacity-60" : ""}`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            disabled={isRunning || isOnlySelected}
+                            checked={checked}
+                            onChange={() => onToggleMultiExportRatio(ratio)}
+                            className="h-3 w-3 rounded accent-[#00AA00]"
+                          />
+                          <span className="font-mono text-[11px] font-semibold">{ratio}</span>
+                        </div>
+                        {isCustomized && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00AA00]"
+                            title="Edited view"
+                          />
+                        )}
+                      </div>
+                      <span className="pl-4.5 font-mono text-[9px] text-neutral-400">
+                        {dims.width}×{dims.height}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-neutral-400">
+                Switch active aspect ratio from the top header (Alt+1 / 2 / 3).
+              </p>
+            </div>
+          )}
+        </InspectorSection>
+
+        {/* Trim & Fade Interactive Waveform Drawer (collapsed by default — timeline bar handles quick trims) */}
+        <InspectorSection title="Trim & Fade Editor" badge={trimBadge}>
+          <ExportRangeSlider
+            totalDurationSec={duration}
+            playbackStore={playbackStore}
+            waveformPeaks={waveformPeaks}
+            isWaveformLoading={isWaveformLoading}
+            trimStartSec={exportConfig.trimStartSec}
+            trimEndSec={exportConfig.trimEndSec}
+            trimFadeEdges={Boolean(exportConfig.trimFadeEdges)}
+            fadeInEnabled={Boolean(exportConfig.fadeInEnabled)}
+            fadeInSec={exportConfig.fadeInSec}
+            fadeOutEnabled={Boolean(exportConfig.fadeOutEnabled)}
+            fadeOutSec={exportConfig.fadeOutSec}
+            fadeMode={exportConfig.fadeMode}
+            isPreviewingClip={isPreviewingClip}
+            isLengthLocked={isLengthLocked}
+            lockedLengthSec={lockedLengthSec}
+            timelineSnapEnabled={timelineSnapEnabled}
+            disabled={isRunning || !hasAudio}
+            onChangeRange={(patch) => onChangeExport(patch)}
+            onChangeFade={(patch) => onChangeExport(patch)}
+            onChangeLengthLock={onChangeLengthLock}
+            onEditDragStart={onEditDragStart}
+            onEditDragEnd={onEditDragEnd}
+            onTogglePreviewClip={onTogglePreviewClip}
+          />
+        </InspectorSection>
+
+        {/* MP4 Metadata (collapsed by default) */}
+        <InspectorSection title="MP4 Metadata" badge={metadataBadge}>
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-neutral-400">Title</span>
+              {(exportConfig.title ?? "").trim() !== stripMp4Extension(exportConfig.outputName) &&
+                !isRunning && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeExport({ title: stripMp4Extension(exportConfig.outputName) })
+                    }
+                    className="text-[10px] text-[#3771C8] hover:underline"
+                  >
+                    Match file name
+                  </button>
+                )}
+            </div>
+            <input
+              type="text"
+              disabled={isRunning}
+              value={exportConfig.title ?? ""}
+              onChange={(e) => onChangeExport({ title: e.target.value })}
+              placeholder={stripMp4Extension(exportConfig.outputName) || "Blank (optional)"}
+              className="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+            />
+          </label>
+          <div className="grid grid-cols-[1fr_84px] gap-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-neutral-400">Contributing Artist</span>
+              <input
+                type="text"
+                disabled={isRunning}
+                value={exportConfig.artist ?? ""}
+                onChange={(e) => onChangeExport({ artist: e.target.value })}
+                placeholder={
+                  defaultArtist.trim()
+                    ? `Default: ${defaultArtist.trim()}`
+                    : "Blank (tags stripped)"
+                }
+                className="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-neutral-400">Year</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={10}
+                disabled={isRunning}
+                value={exportConfig.year ?? ""}
+                onChange={(e) => onChangeExport({ year: e.target.value })}
+                placeholder={getCurrentYearString()}
+                className="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-[#3771C8] focus:outline-none disabled:opacity-60"
+              />
+            </label>
+          </div>
+        </InspectorSection>
+
+        {/* Export Summary (collapsed by default) */}
+        <InspectorSection title="Summary" badge={summaryBadge}>
+          <div className="space-y-1.5 rounded-md border border-white/[0.07] bg-[#1a1a1a] p-2.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-neutral-400">
+                {isBatchMode && effectiveExportCount > 1 ? "Export Targets" : "Output Dimensions"}
+              </span>
+              <span className="font-mono font-semibold text-white">
+                {isBatchMode && effectiveExportCount > 1
+                  ? `${effectiveExportCount} ratios (${selectedRatios.join(", ")})`
+                  : `${width} × ${height}`}
+              </span>
+            </div>
+            {duration > 0 && (
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-neutral-400">Export Duration</span>
+                <span className="font-mono text-neutral-200">
+                  {formatTimestamp(trimRange.clipDurationSec)}
+                </span>
+              </div>
+            )}
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-neutral-400">Format &amp; Codec</span>
+              <span className="font-mono text-neutral-200">MP4 • H.264 + AAC</span>
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-neutral-400">Frame Rate</span>
+              <span className="font-mono text-neutral-200">{exportConfig.fps} fps</span>
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-neutral-400">Timed Cues</span>
+              <span className="font-mono text-neutral-200">
+                {cueCount}
+                {!lyricsVisible && (
+                  <span className="ml-1.5 rounded bg-[#FF6600]/20 px-1 py-0.5 font-sans text-[10px] font-medium text-amber-200">
+                    Hidden
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-neutral-400">Global Offset</span>
+              <span className="font-mono text-[#FF6600]">
+                {exportConfig.offsetMs >= 0 ? "+" : ""}
+                {exportConfig.offsetMs}ms
+              </span>
+            </div>
+          </div>
+        </InspectorSection>
+      </div>
+
+      {!ffmpegAvailable &&
+        (isStaticWebMode() ? (
           <div className="space-y-2 rounded-md border border-[#FF6600]/50 bg-[#FF6600]/12 p-3 text-[11px] text-amber-100">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6600]" />
               <div className="space-y-1">
-                <div className="font-semibold text-white">
-                  Browser MP4 Export Unsupported
-                </div>
+                <div className="font-semibold text-white">Browser MP4 Export Unsupported</div>
                 <p className="text-amber-100/90">
                   {browserCapabilities?.headline ||
                     "Your current browser does not support WebCodecs H.264/AAC MP4 encoding. Switch to Chrome, Edge, Brave, or Safari, or download the Portable Desktop App."}
@@ -582,8 +626,7 @@ export const ExportPanel = memo(function ExportPanel({
           <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-300">
             FFmpeg was not detected on your system PATH. Install FFmpeg to enable MP4 export.
           </div>
-        )
-      )}
+        ))}
 
       {/* Overwrite Confirmation Prompt */}
       {pendingOverwrite && !isRunning && (
@@ -625,7 +668,7 @@ export const ExportPanel = memo(function ExportPanel({
               <button
                 type="button"
                 onClick={onExportSaveAs}
-                className="flex items-center justify-center gap-1 rounded border border-[#434343] bg-[#2a2a2a] px-2 py-1.5 text-[11px] font-medium text-neutral-100 hover:border-[#3771C8]"
+                className="flex items-center justify-center gap-1 rounded border border-[#363636] bg-[#2a2a2a] px-2 py-1.5 text-[11px] font-medium text-neutral-100 hover:border-[#3771C8]"
               >
                 <Save className="h-3 w-3" />
                 Save As...
@@ -633,7 +676,7 @@ export const ExportPanel = memo(function ExportPanel({
               <button
                 type="button"
                 onClick={onCancelOverwrite}
-                className="rounded border border-[#434343] bg-[#1e1e1e] px-2 py-1.5 text-[11px] text-neutral-300 hover:text-white"
+                className="rounded border border-[#363636] bg-[#1e1e1e] px-2 py-1.5 text-[11px] text-neutral-300 hover:text-white"
               >
                 Cancel
               </button>
@@ -644,7 +687,9 @@ export const ExportPanel = memo(function ExportPanel({
 
       {/* Action buttons */}
       {!isRunning ? (
-        <div className={isStaticWebMode() ? "grid grid-cols-1" : "grid grid-cols-[1fr_auto] gap-1.5"}>
+        <div
+          className={isStaticWebMode() ? "grid grid-cols-1" : "grid grid-cols-[1fr_auto] gap-1.5"}
+        >
           <button
             type="button"
             disabled={!hasAudio || !ffmpegAvailable || effectiveExportCount === 0}
@@ -663,7 +708,7 @@ export const ExportPanel = memo(function ExportPanel({
                 !hasAudio || !ffmpegAvailable || isBrowsingExportDir || effectiveExportCount === 0
               }
               onClick={onExportSaveAs}
-              className="flex items-center justify-center gap-1.5 rounded-md border border-[#434343] bg-[#2a2a2a] px-3 py-2.5 text-xs font-medium text-neutral-100 transition hover:border-[#3771C8] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center justify-center gap-1.5 rounded-md border border-[#363636] bg-[#242424] px-3 py-2.5 text-xs font-medium text-neutral-100 transition hover:border-[#3771C8] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
               title={
                 isBatchMode && effectiveExportCount > 1
                   ? "Choose folder & base filename for batch export"

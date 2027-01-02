@@ -1,11 +1,12 @@
 import { useMemo, useRef } from "react";
-import { Eye, EyeOff, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
+import { Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 import type { AspectRatio, LogoConfig, MediaAsset } from "../shared/types";
 import { LOGO_POS_MAX, LOGO_POS_MIN } from "../shared/backgroundConfig";
 import { computeLogoCornerPresets } from "../shared/positionPresets";
 import { SliderInput } from "./SliderInput";
-import { PositionControls } from "./ui/PositionControls";
 import { FileDropOverlay } from "./ui/FileDropOverlay";
+import { InspectorSection } from "./ui/InspectorSection";
+import { PositionControls } from "./ui/PositionControls";
 import { useFileDropZone } from "../hooks/useFileDropZone";
 
 interface LogoControlsProps {
@@ -51,10 +52,10 @@ export function LogoControls({
   const defaultTopRight = cornerPresets[1];
 
   return (
-    <section
+    <div
       {...logoDrop.dropProps}
-      className={`relative rounded-lg border bg-[#282828] p-3 transition-colors ${
-        logoDrop.isDragOver ? "border-[#00AA00]" : "border-[#434343]"
+      className={`relative rounded-md transition-colors ${
+        logoDrop.isDragOver ? "ring-1 ring-[#00AA00]" : ""
       }`}
     >
       <FileDropOverlay
@@ -63,37 +64,6 @@ export function LogoControls({
         label={logoAsset ? "Drop image to replace logo" : "Drop optional logo"}
         hint="PNG, JPG, WEBP, GIF, BMP, AVIF"
       />
-      <div className="mb-2 flex items-center justify-between">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
-          <Sparkles className="h-3.5 w-3.5 text-[#00AA00]" />
-          <span>Logo (Optional)</span>
-        </div>
-        {logoAsset && (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onChangeLogo({ enabled: !logo.enabled })}
-              className={`rounded border p-1 transition ${
-                logo.enabled
-                  ? "border-[#00AA00]/60 bg-[#00AA00]/20 text-white hover:bg-[#00AA00]/30"
-                  : "border-[#434343] bg-[#1e1e1e] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
-              }`}
-              title={logo.enabled ? "Hide logo (Preview & Export)" : "Show logo"}
-              aria-label={logo.enabled ? "Hide logo" : "Show logo"}
-            >
-              {logo.enabled ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={onRemoveLogo}
-              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
-            >
-              <Trash2 className="h-3 w-3" />
-              Remove
-            </button>
-          </div>
-        )}
-      </div>
 
       <input
         ref={logoInputRef}
@@ -107,68 +77,118 @@ export function LogoControls({
         }}
       />
 
-      {logoAsset ? (
-        <div className="space-y-2.5">
-          <div className="flex items-center gap-2 rounded border border-[#434343] bg-[#1d1d1d] p-1.5">
-            <div className="checkerboard-bg flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded">
-              <img
-                src={logoAsset.url}
-                alt="Logo"
-                className={`max-h-full max-w-full object-contain transition-opacity ${
-                  logo.enabled ? "" : "opacity-40"
-                }`}
+      {!logoAsset ? (
+        <div className="flex flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-white/[0.12] bg-[#1a1a1a] px-4 py-6 text-center">
+          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#242424] text-[#00AA00]">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-neutral-100">Optional Logo Watermark</div>
+            <p className="text-[11px] leading-relaxed text-neutral-400">
+              Drop a PNG or WebP logo anywhere here, then drag it directly on the preview stage.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isUploadingLogo}
+            onClick={() => logoInputRef.current?.click()}
+            className="mt-1 flex items-center gap-1.5 rounded-md bg-[#00AA00] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#009200] disabled:opacity-60"
+          >
+            {isUploadingLogo ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
+            <span>{isUploadingLogo ? "Uploading..." : "Upload Logo"}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="text-xs">
+          {/* 1. Image & Appearance (Essential — open by default) */}
+          <InspectorSection
+            title="Logo & Appearance"
+            defaultOpen
+            badge={`${Math.round(logo.widthPct * 100)}% · ${Math.round(logo.opacity * 100)}%`}
+            headerAction={
+              <button
+                type="button"
+                onClick={onRemoveLogo}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
+              >
+                <Trash2 className="h-3 w-3" />
+                Remove
+              </button>
+            }
+          >
+            <div className="flex items-center gap-2 rounded-md border border-white/[0.08] bg-[#1a1a1a] p-1.5">
+              <div className="checkerboard-bg flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded">
+                <img
+                  src={logoAsset.url}
+                  alt="Logo"
+                  className={`max-h-full max-w-full object-contain transition-opacity ${
+                    logo.enabled ? "" : "opacity-40"
+                  }`}
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] text-neutral-200">
+                  {logoAsset.originalName}
+                </div>
+                {logo.enabled ? (
+                  <div className="text-[10px] text-neutral-500">
+                    Drag on preview or adjust below
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onChangeLogo({ enabled: true })}
+                    className="text-[10px] font-medium text-[#FF6600] hover:underline"
+                  >
+                    Hidden on stage · Click to show
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => logoInputRef.current?.click()}
+                className="rounded border border-[#363636] bg-[#2a2a2a] px-1.5 py-0.5 text-[10px] text-neutral-200 hover:border-[#3771C8] hover:text-white"
+              >
+                Replace
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <SliderInput
+                label="Size"
+                value={logo.widthPct}
+                min={0.05}
+                max={0.4}
+                step={0.01}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(widthPct) => onChangeLogo({ widthPct })}
+              />
+
+              <SliderInput
+                label="Opacity"
+                value={logo.opacity}
+                min={0.1}
+                max={1}
+                step={0.05}
+                displayScale={100}
+                suffix="%"
+                inputWidthClass="w-11"
+                onChange={(opacity) => onChangeLogo({ opacity })}
               />
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[11px] text-neutral-200">{logoAsset.originalName}</div>
-              {logo.enabled ? (
-                <div className="text-[10px] text-neutral-500">Drag on preview or use sliders</div>
-              ) : (
-                <div className="text-[10px] font-medium text-[#FF6600]">
-                  Hidden (Preview &amp; Export)
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => logoInputRef.current?.click()}
-              className="rounded border border-[#434343] bg-[#303030] px-1.5 py-0.5 text-[10px] text-neutral-200 hover:bg-[#3a3a3a]"
-            >
-              Replace
-            </button>
-          </div>
+          </InspectorSection>
 
-          <div className="grid grid-cols-2 gap-2">
-            <SliderInput
-              label="Size"
-              value={logo.widthPct}
-              min={0.05}
-              max={0.4}
-              step={0.01}
-              displayScale={100}
-              suffix="%"
-              inputWidthClass="w-11"
-              onChange={(widthPct) => onChangeLogo({ widthPct })}
-            />
-
-            <SliderInput
-              label="Opacity"
-              value={logo.opacity}
-              min={0.1}
-              max={1}
-              step={0.05}
-              displayScale={100}
-              suffix="%"
-              inputWidthClass="w-11"
-              onChange={(opacity) => onChangeLogo({ opacity })}
-            />
-          </div>
-
-          <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#202020] p-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Position (Allows Overflow)
-              </span>
+          {/* 2. Position (Collapsed with live badge) */}
+          <InspectorSection
+            title="Position"
+            badge={`${Math.round(logo.x * 100)}%, ${Math.round(logo.y * 100)}%`}
+            headerAction={
               <button
                 type="button"
                 onClick={() => onChangeLogo({ x: defaultTopRight.x, y: defaultTopRight.y })}
@@ -178,8 +198,8 @@ export function LogoControls({
                 <RotateCcw className="h-3 w-3" />
                 Reset
               </button>
-            </div>
-
+            }
+          >
             <PositionControls
               x={logo.x}
               y={logo.y}
@@ -192,23 +212,9 @@ export function LogoControls({
               presetHoverBorderClass="hover:border-[#00AA00]"
               onChange={(pos) => onChangeLogo(pos)}
             />
-          </div>
+          </InspectorSection>
         </div>
-      ) : (
-        <button
-          type="button"
-          disabled={isUploadingLogo}
-          onClick={() => logoInputRef.current?.click()}
-          className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[#555] bg-[#1e1e1e] py-2 text-xs text-neutral-300 hover:border-[#00AA00] hover:text-white"
-        >
-          {isUploadingLogo ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Upload className="h-3.5 w-3.5" />
-          )}
-          <span>{isUploadingLogo ? "Uploading..." : "Click or drop logo (PNG/WEBP)"}</span>
-        </button>
       )}
-    </section>
+    </div>
   );
 }

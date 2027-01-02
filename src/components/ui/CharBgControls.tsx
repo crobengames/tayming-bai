@@ -24,6 +24,7 @@ import {
   type CharBgTargetMode,
 } from "../../shared/textEffects";
 import { SliderInput } from "../SliderInput";
+import { ColorHexInput } from "./ColorHexInput";
 
 interface CharBgControlsProps {
   config?: CharBackgroundConfig;
@@ -229,21 +230,16 @@ export const CharBgControls = memo(function CharBgControls({
                 })}
               </div>
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-neutral-400">Paper Tint</span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="color"
-                      value={config.tintColor}
-                      onChange={(e) => onChange({ ...config, tintColor: e.target.value })}
-                      className="h-6 w-8 shrink-0 rounded"
-                    />
-                    <span className="font-mono text-[10px] text-neutral-300">
-                      {config.tintColor}
-                    </span>
-                  </div>
-                </div>
+              <div className="space-y-1.5">
+                <span className="block text-[11px] text-neutral-400">Paper Tint</span>
+                <ColorHexInput
+                  value={config.tintColor}
+                  fallback="#f4e8d1"
+                  onChange={(tintColor) => onChange({ ...config, tintColor })}
+                  title="Paper tint color"
+                  swatchClassName="h-6 w-8 shrink-0 rounded"
+                  inputClassName="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1 font-mono text-[11px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+                />
                 <div className="flex flex-wrap gap-1">
                   {CHAR_BG_TINT_SWATCHES.map((sw) => (
                     <button

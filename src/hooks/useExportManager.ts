@@ -4,7 +4,6 @@ import {
   stripMp4Extension,
   type AspectRatio,
   type ExportConfig,
-  type ExportJobProgress,
   type ExportLocationInfo,
   type LyricCue,
   type MediaAsset,
@@ -18,19 +17,18 @@ import {
   type AspectViewSnapshot,
   type AspectViewsSnapshotMap,
 } from "../shared/aspectViews";
-import { ApiError, errorMessage, type SseSubscription } from "../api/client";
+import { errorMessage } from "../api/client";
 import { isStaticWebMode } from "../runtime/environment";
 import {
   browseExportDirRequest,
   cancelExportRequest,
   changeExportDirRequest,
   checkExportTarget,
-  fetchExportStatus,
   openExportSaveAsDialog,
   revealExportFile,
   startExportRequest,
-  subscribeExportProgress,
 } from "../api/exportApi";
+import { watchExportJob, type WatchExportJobHandle } from "../api/exportJobRunner";
 import type {
   ExportBatchItemState,
   ExportState,
@@ -76,8 +74,7 @@ export function useExportManager(params: UseExportManagerParams) {
   const [pendingOverwrite, setPendingOverwrite] = useState<PendingOverwritePrompt | null>(null);
   const [exportToastVisible, setExportToastVisible] = useState(false);
 
-  const sseSubRef = useRef<SseSubscription | null>(null);
-  const pollTimerRef = useRef<number | null>(null);
+  const activeWatchRef = useRef<WatchExportJobHandle | null>(null);
   const batchCancelledRef = useRef(false);
   const activeBatchJobIdRef = useRef<string | null>(null);
   const prevExportStatusRef = useRef<ExportState["status"]>("idle");
@@ -100,12 +97,8 @@ export function useExportManager(params: UseExportManagerParams) {
   };
 
   const stopExportWatchers = useCallback(() => {
-    sseSubRef.current?.close();
-    sseSubRef.current = null;
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
+    activeWatchRef.current?.stop();
+    activeWatchRef.current = null;
   }, []);
 
   const clearToastDismissTimer = useCallback(() => {
@@ -227,7 +220,7 @@ export function useExportManager(params: UseExportManagerParams) {
   }, [applyExportLocationInfo]);
 
   const runSingleExportJob = useCallback(
-    (jobParams: {
+    async (jobParams: {
       aspectRatio: AspectRatio;
       outputName: string;
       destinationPath?: string;
@@ -246,189 +239,109 @@ export function useExportManager(params: UseExportManagerParams) {
         onProgressUpdate,
       } = jobParams;
 
-      return new Promise((resolve) => {
-        void (async () => {
-          const p = paramsRef.current;
-          if (!p.audioAsset) {
-            const failed: ExportBatchItemState = {
-              aspectRatio,
-              status: "error",
-              progress: 0,
-              message: "Audio file is missing.",
-              error: "Please upload an audio file first.",
-            };
-            onProgressUpdate(failed);
-            resolve(failed);
-            return;
-          }
+      const p = paramsRef.current;
+      if (!p.audioAsset) {
+        const failed: ExportBatchItemState = {
+          aspectRatio,
+          status: "error",
+          progress: 0,
+          message: "Audio file is missing.",
+          error: "Please upload an audio file first.",
+        };
+        onProgressUpdate(failed);
+        return failed;
+      }
 
-          stopExportWatchers();
-          let finished = false;
-          const finish = (finalState: ExportBatchItemState) => {
-            if (finished) return;
-            finished = true;
-            stopExportWatchers();
-            if (activeBatchJobIdRef.current === finalState.jobId) {
-              activeBatchJobIdRef.current = null;
-            }
-            onProgressUpdate(finalState);
-            resolve(finalState);
+      stopExportWatchers();
+
+      try {
+        const effectiveExportConfig: ExportConfig = {
+          ...baseExportConfig,
+          aspectRatio,
+          outputName,
+          artist: (baseExportConfig.artist ?? "").trim() || p.defaultArtist.trim(),
+          title:
+            typeof baseExportConfig.title === "string"
+              ? baseExportConfig.title.trim()
+              : stripMp4Extension(baseExportConfig.outputName),
+          year:
+            typeof baseExportConfig.year === "string"
+              ? baseExportConfig.year.trim()
+              : getCurrentYearString(),
+        };
+
+        const { jobId, downloadName, targetPath } = await startExportRequest({
+          audioAssetId: p.audioAsset.id,
+          background: view.background,
+          particles: view.particles,
+          logo: view.logo,
+          style: view.style,
+          visualizer: view.visualizer,
+          titleCard: view.titleCard,
+          titleCardText: p.titleCardText,
+          endCard: view.endCard,
+          endCardText: p.endCardText,
+          layerOrder: view.layerOrder,
+          exportConfig: effectiveExportConfig,
+          cues: p.cues,
+          exportDir: targetExportDir || stateRef.current.exportDir || undefined,
+          destinationPath,
+          charBgAssets: view.charBgAssets,
+        });
+
+        activeBatchJobIdRef.current = jobId;
+
+        if (batchCancelledRef.current) {
+          await cancelExportRequest(jobId).catch(() => {});
+          if (activeBatchJobIdRef.current === jobId) activeBatchJobIdRef.current = null;
+          const cancelled: ExportBatchItemState = {
+            aspectRatio,
+            status: "cancelled",
+            progress: 0,
+            message: "Export cancelled.",
+            jobId,
+            downloadName,
+            savedPath: targetPath,
           };
+          onProgressUpdate(cancelled);
+          return cancelled;
+        }
 
-          try {
-            const effectiveExportConfig: ExportConfig = {
-              ...baseExportConfig,
-              aspectRatio,
-              outputName,
-              artist: (baseExportConfig.artist ?? "").trim() || p.defaultArtist.trim(),
-              title:
-                typeof baseExportConfig.title === "string"
-                  ? baseExportConfig.title.trim()
-                  : stripMp4Extension(baseExportConfig.outputName),
-              year:
-                typeof baseExportConfig.year === "string"
-                  ? baseExportConfig.year.trim()
-                  : getCurrentYearString(),
-            };
+        onProgressUpdate({
+          aspectRatio,
+          status: "running",
+          progress: 0,
+          message: "Rendering video...",
+          jobId,
+          downloadName,
+          savedPath: targetPath,
+        });
 
-            const { jobId, downloadName, targetPath } = await startExportRequest({
-              audioAssetId: p.audioAsset.id,
-              background: view.background,
-              particles: view.particles,
-              logo: view.logo,
-              style: view.style,
-              visualizer: view.visualizer,
-              titleCard: view.titleCard,
-              titleCardText: p.titleCardText,
-              endCard: view.endCard,
-              endCardText: p.endCardText,
-              layerOrder: view.layerOrder,
-              exportConfig: effectiveExportConfig,
-              cues: p.cues,
-              exportDir: targetExportDir || stateRef.current.exportDir || undefined,
-              destinationPath,
-              charBgAssets: view.charBgAssets,
-            });
+        const handle = watchExportJob({
+          jobId,
+          aspectRatio,
+          downloadName,
+          targetPath,
+          onUpdate: onProgressUpdate,
+        });
+        activeWatchRef.current = handle;
 
-            activeBatchJobIdRef.current = jobId;
-
-            if (batchCancelledRef.current) {
-              await cancelExportRequest(jobId).catch(() => {});
-              finish({
-                aspectRatio,
-                status: "cancelled",
-                progress: 0,
-                message: "Export cancelled.",
-                jobId,
-                downloadName,
-                savedPath: targetPath,
-              });
-              return;
-            }
-
-            onProgressUpdate({
-              aspectRatio,
-              status: "running",
-              progress: 0,
-              message: "Rendering video...",
-              jobId,
-              downloadName,
-              savedPath: targetPath,
-            });
-
-            const applyProgressPayload = (payload: ExportJobProgress) => {
-              const nextItem: ExportBatchItemState = {
-                aspectRatio,
-                status: payload.status,
-                progress: payload.progress,
-                message: payload.message || "",
-                savedPath: payload.savedPath ?? targetPath,
-                downloadUrl: payload.downloadUrl,
-                error: payload.error,
-                jobId,
-                downloadName: payload.downloadName || downloadName,
-              };
-              if (payload.status !== "running") {
-                finish(nextItem);
-              } else {
-                onProgressUpdate(nextItem);
-              }
-            };
-
-            const startStatusPollingFallback = () => {
-              if (finished || pollTimerRef.current !== null) return;
-              let consecutiveFailures = 0;
-
-              const pollOnce = async () => {
-                if (finished) {
-                  stopExportWatchers();
-                  return;
-                }
-                try {
-                  const payload = await fetchExportStatus(jobId);
-                  consecutiveFailures = 0;
-                  applyProgressPayload(payload);
-                  return;
-                } catch (err) {
-                  if (err instanceof ApiError && err.status === 404) {
-                    finish({
-                      aspectRatio,
-                      status: "error",
-                      progress: 0,
-                      message: "Export session was lost.",
-                      error:
-                        "The local server restarted before export finished. Please try exporting again.",
-                      jobId,
-                      downloadName,
-                      savedPath: targetPath,
-                    });
-                    return;
-                  }
-                  consecutiveFailures += 1;
-                }
-                if (consecutiveFailures >= 20) {
-                  finish({
-                    aspectRatio,
-                    status: "error",
-                    progress: 0,
-                    message: "Lost connection to local server.",
-                    error: "Could not reconnect to the local export server on port 3001.",
-                    jobId,
-                    downloadName,
-                    savedPath: targetPath,
-                  });
-                }
-              };
-
-              void pollOnce();
-              pollTimerRef.current = window.setInterval(() => {
-                void pollOnce();
-              }, 1500);
-            };
-
-            const sub = subscribeExportProgress(jobId, {
-              onMessage: applyProgressPayload,
-              onError: () => {
-                if (sseSubRef.current === sub) {
-                  sseSubRef.current = null;
-                }
-                if (!finished) {
-                  startStatusPollingFallback();
-                }
-              },
-            });
-            sseSubRef.current = sub;
-          } catch (err) {
-            finish({
-              aspectRatio,
-              status: "error",
-              progress: 0,
-              message: "Export failed to start.",
-              error: errorMessage(err, "Failed to start export."),
-            });
-          }
-        })();
-      });
+        const finalOutcome = await handle.done;
+        if (activeWatchRef.current === handle) activeWatchRef.current = null;
+        if (activeBatchJobIdRef.current === jobId) activeBatchJobIdRef.current = null;
+        return finalOutcome;
+      } catch (err) {
+        stopExportWatchers();
+        const failed: ExportBatchItemState = {
+          aspectRatio,
+          status: "error",
+          progress: 0,
+          message: "Export failed to start.",
+          error: errorMessage(err, "Failed to start export."),
+        };
+        onProgressUpdate(failed);
+        return failed;
+      }
     },
     [stopExportWatchers]
   );

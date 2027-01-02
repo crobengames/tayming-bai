@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Eye, EyeOff, Image as ImageIcon, Loader2, RotateCcw, RotateCw, Trash2, Upload } from "lucide-react";
+import { Loader2, RotateCcw, RotateCw, Trash2, Upload } from "lucide-react";
 import type {
   BackgroundConfig,
   BackgroundEffect,
@@ -22,12 +22,12 @@ import {
   BG_SCALE_MIN,
   BG_TILE_MAX,
   BG_TILE_MIN,
-  isBackgroundImageVisible,
   stepBackgroundRotation,
 } from "../shared/backgroundConfig";
 import { SliderInput } from "./SliderInput";
 import { ColorHexInput } from "./ui/ColorHexInput";
 import { FileDropOverlay } from "./ui/FileDropOverlay";
+import { InspectorSection } from "./ui/InspectorSection";
 import { useFileDropZone } from "../hooks/useFileDropZone";
 
 interface BackgroundControlsProps {
@@ -98,22 +98,39 @@ export function BackgroundControls({
     });
   };
 
-  const isImageVisible = isBackgroundImageVisible(background, Boolean(bgAsset));
+  const transformBadge = (() => {
+    if (!isTransformed) return "Default";
+    const parts: string[] = [];
+    if (Math.abs(background.scale - 1) > 0.001) parts.push(`${Math.round(background.scale * 100)}%`);
+    if (Math.abs(background.rotation ?? 0) > 0.001) parts.push(`${Math.round(background.rotation ?? 0)}°`);
+    if (Math.abs(background.offsetX) > 0.001 || Math.abs(background.offsetY) > 0.001) parts.push("Shifted");
+    return parts.join(" · ");
+  })();
 
-  const handleToggleImageVisible = () => {
-    if (!bgAsset) return;
-    if (isImageVisible) {
-      onChangeBackground({ imageVisible: false });
-    } else {
-      onChangeBackground({ mode: "image", imageVisible: true });
-    }
-  };
+  const effectBadge = (() => {
+    if (background.effect === "original") return "Original";
+    const opt = BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === background.effect);
+    const label = opt?.label ?? background.effect;
+    if (background.effect === "hue-shift") return `${label} ${Math.round(background.hueDegrees)}°`;
+    if (background.effect === "mosaic") return `${label} ${background.mosaicSize}px`;
+    if (background.effect === "tile") return `${label} ${background.tileCount}×`;
+    if (background.effect === "posterize") return `${label} ${background.posterizeLevels}`;
+    if (background.effect === "mirror") return `${label}`;
+    return `${label} ${Math.round(background.effectIntensity * 100)}%`;
+  })();
+
+  const overlayBadge =
+    background.overlayMode === "none"
+      ? "Off"
+      : `${background.overlayMode === "vignette" ? "Vignette" : "Dim"} ${Math.round(
+          background.overlayOpacity * 100
+        )}%`;
 
   return (
-    <section
+    <div
       {...bgDrop.dropProps}
-      className={`relative rounded-lg border bg-[#282828] p-3 transition-colors ${
-        bgDrop.isDragOver ? "border-[#3771C8]" : "border-[#434343]"
+      className={`relative rounded-md transition-colors ${
+        bgDrop.isDragOver ? "ring-1 ring-[#3771C8]" : ""
       }`}
     >
       <FileDropOverlay
@@ -126,53 +143,6 @@ export function BackgroundControls({
             : "PNG, JPG, WEBP, GIF, BMP, AVIF"
         }
       />
-      <div className="mb-2 flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-300">
-          <ImageIcon className="h-3.5 w-3.5 text-[#3771C8]" />
-          <span>Background</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {bgAsset && (
-            <button
-              type="button"
-              onClick={handleToggleImageVisible}
-              className={`rounded border p-1 transition ${
-                isImageVisible
-                  ? "border-[#3771C8]/60 bg-[#3771C8]/20 text-white hover:bg-[#3771C8]/30"
-                  : "border-[#434343] bg-[#1e1e1e] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
-              }`}
-              title={isImageVisible ? "Hide background image (Preview & Export)" : "Show background image"}
-              aria-label={isImageVisible ? "Hide background image" : "Show background image"}
-            >
-              {isImageVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            </button>
-          )}
-          <div className="flex overflow-hidden rounded border border-[#434343] text-[11px]">
-            <button
-              type="button"
-              onClick={() => onChangeBackground({ mode: "color" })}
-              className={`px-2 py-0.5 ${
-                background.mode === "color"
-                  ? "bg-[#3771C8] font-medium text-white"
-                  : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-              }`}
-            >
-              Color
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeBackground({ mode: "image" })}
-              className={`px-2 py-0.5 ${
-                background.mode === "image"
-                  ? "bg-[#3771C8] font-medium text-white"
-                  : "bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-              }`}
-            >
-              Image
-            </button>
-          </div>
-        </div>
-      </div>
 
       <input
         ref={bgInputRef}
@@ -186,97 +156,141 @@ export function BackgroundControls({
         }}
       />
 
-      <ColorHexInput
-        value={background.color}
-        fallback="#000000"
-        onChange={(color) => onChangeBackground({ color })}
-        title="Background fallback color"
-        swatchClassName="h-8 w-10 shrink-0 rounded"
-        inputClassName="w-full rounded border border-[#434343] bg-[#1a1a1a] px-2 py-1 font-mono text-xs text-neutral-200 focus:border-[#3771C8] focus:outline-none"
-      />
-
-      {background.mode === "image" && (
-        <div className="mt-2.5 space-y-3">
-          {bgAsset ? (
-            <div className="flex items-center justify-between gap-2 rounded border border-[#434343] bg-[#1d1d1d] p-1.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <img
-                  src={bgAsset.url}
-                  alt="Background preview"
-                  className={`h-8 w-12 rounded object-cover transition-opacity ${
-                    background.imageVisible === false ? "opacity-40" : ""
-                  }`}
-                />
-                <div className="min-w-0">
-                  <div className="truncate text-[11px] text-neutral-300">
-                    {bgAsset.originalName}
-                  </div>
-                  {background.imageVisible === false && (
-                    <div className="text-[10px] font-medium text-[#FF6600]">
-                      Hidden (using solid color)
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => bgInputRef.current?.click()}
-                  className="rounded border border-[#434343] bg-[#303030] px-1.5 py-0.5 text-[10px] text-neutral-200 hover:bg-[#3a3a3a]"
-                >
-                  Replace
-                </button>
-                <button
-                  type="button"
-                  onClick={onRemoveBg}
-                  className="rounded p-1 text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
-                  title="Remove background image"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          ) : (
+      {/* 1. Source & Fit (Essential — open by default) */}
+      <InspectorSection
+        title="Source & Fit"
+        defaultOpen
+        badge={background.mode === "image" && bgAsset ? `Image · ${background.fit}` : background.color}
+        headerAction={
+          <div className="flex overflow-hidden rounded border border-[#363636] text-[10px]">
             <button
               type="button"
-              disabled={isUploadingBg}
-              onClick={() => bgInputRef.current?.click()}
-              className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[#555] bg-[#1e1e1e] py-2 text-xs text-neutral-300 hover:border-[#3771C8] hover:text-white"
+              onClick={() => onChangeBackground({ mode: "color" })}
+              className={`px-2 py-0.5 transition ${
+                background.mode === "color"
+                  ? "bg-[#3771C8] font-medium text-white"
+                  : "bg-[#151515] text-neutral-400 hover:text-neutral-200"
+              }`}
             >
-              {isUploadingBg ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Upload className="h-3.5 w-3.5" />
-              )}
-              <span>{isUploadingBg ? "Uploading..." : "Click or drop background image"}</span>
+              Color
             </button>
-          )}
-
-          {/* Fit Mode */}
-          <div className="grid grid-cols-3 gap-1 text-[11px]">
-            {(["cover", "contain", "blur-fill"] as BackgroundFit[]).map((fit) => (
-              <button
-                key={fit}
-                type="button"
-                onClick={() => onChangeBackground({ fit })}
-                className={`rounded border px-2 py-1 capitalize ${
-                  background.fit === fit
-                    ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
-                    : "border-[#434343] bg-[#1e1e1e] text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                {fit === "blur-fill" ? "Blur Fill" : fit}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => onChangeBackground({ mode: "image" })}
+              className={`px-2 py-0.5 transition ${
+                background.mode === "image"
+                  ? "bg-[#3771C8] font-medium text-white"
+                  : "bg-[#151515] text-neutral-400 hover:text-neutral-200"
+              }`}
+            >
+              Image
+            </button>
           </div>
+        }
+      >
+        <div className="space-y-1">
+          <span className="block text-[11px] text-neutral-400">
+            {background.mode === "image" ? "Fallback Color" : "Background Color"}
+          </span>
+          <ColorHexInput
+            value={background.color}
+            fallback="#000000"
+            onChange={(color) => onChangeBackground({ color })}
+            title="Background fallback color"
+            swatchClassName="h-7 w-9 shrink-0 rounded"
+            inputClassName="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1 font-mono text-xs text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+          />
+        </div>
 
-          {/* Image Transform (Scale, Rotation & Horizontal/Vertical Reposition) */}
-          <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#202020] p-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Transform
-              </span>
-              {isTransformed && (
+        {background.mode === "image" && (
+          <div className="space-y-2.5 pt-0.5">
+            {bgAsset ? (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#1a1a1a] p-1.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <img
+                    src={bgAsset.url}
+                    alt="Background preview"
+                    className={`h-8 w-12 rounded object-cover transition-opacity ${
+                      background.imageVisible === false ? "opacity-40" : ""
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] text-neutral-200">
+                      {bgAsset.originalName}
+                    </div>
+                    {background.imageVisible === false && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeBackground({ imageVisible: true })}
+                        className="text-[10px] font-medium text-[#FF6600] hover:underline"
+                      >
+                        Hidden on stage · Click to show
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => bgInputRef.current?.click()}
+                    className="rounded border border-[#363636] bg-[#2a2a2a] px-1.5 py-0.5 text-[10px] text-neutral-200 hover:border-[#3771C8] hover:text-white"
+                  >
+                    Replace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRemoveBg}
+                    className="rounded p-1 text-neutral-400 hover:bg-red-500/20 hover:text-red-400"
+                    title="Remove background image"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isUploadingBg}
+                onClick={() => bgInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-[#4a4a4a] bg-[#1a1a1a] py-2.5 text-xs text-neutral-300 transition hover:border-[#3771C8] hover:text-white"
+              >
+                {isUploadingBg ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                <span>{isUploadingBg ? "Uploading..." : "Click or drop background image"}</span>
+              </button>
+            )}
+
+            <div className="grid grid-cols-3 gap-1 text-[11px]">
+              {(["cover", "contain", "blur-fill"] as BackgroundFit[]).map((fit) => (
+                <button
+                  key={fit}
+                  type="button"
+                  onClick={() => onChangeBackground({ fit })}
+                  className={`rounded border px-2 py-1 capitalize transition ${
+                    background.fit === fit
+                      ? "border-[#3771C8] bg-[#3771C8]/25 text-white"
+                      : "border-[#363636] bg-[#1a1a1a] text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  {fit === "blur-fill" ? "Blur Fill" : fit}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </InspectorSection>
+
+      {background.mode === "image" && (
+        <>
+          {/* 2. Transform (Collapsed with live badge) */}
+          <InspectorSection
+            title="Transform"
+            badge={transformBadge}
+            headerAction={
+              isTransformed ? (
                 <button
                   type="button"
                   onClick={() =>
@@ -288,9 +302,9 @@ export function BackgroundControls({
                   <RotateCcw className="h-3 w-3" />
                   Reset
                 </button>
-              )}
-            </div>
-
+              ) : undefined
+            }
+          >
             <SliderInput
               label="Scale"
               value={background.scale}
@@ -322,7 +336,7 @@ export function BackgroundControls({
                       rotation: stepBackgroundRotation(background.rotation ?? 0, -90),
                     })
                   }
-                  className="flex items-center justify-center gap-1 rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  className="flex items-center justify-center gap-1 rounded border border-[#363636] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
                   title="Rotate 90° counter-clockwise"
                 >
                   <RotateCcw className="h-2.5 w-2.5" />
@@ -331,7 +345,7 @@ export function BackgroundControls({
                 <button
                   type="button"
                   onClick={() => onChangeBackground({ rotation: 0 })}
-                  className="rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  className="rounded border border-[#363636] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
                   title="Reset rotation to 0°"
                 >
                   0°
@@ -343,7 +357,7 @@ export function BackgroundControls({
                       rotation: stepBackgroundRotation(background.rotation ?? 0, 90),
                     })
                   }
-                  className="flex items-center justify-center gap-1 rounded border border-[#434343] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
+                  className="flex items-center justify-center gap-1 rounded border border-[#363636] bg-[#161616] py-1 text-neutral-300 hover:border-[#3771C8] hover:text-white"
                   title="Rotate 90° clockwise"
                 >
                   <RotateCw className="h-2.5 w-2.5" />
@@ -377,28 +391,23 @@ export function BackgroundControls({
                 onChange={(offsetY) => onChangeBackground({ offsetY })}
               />
             </div>
-          </div>
+          </InspectorSection>
 
-          {/* Image Effect Dropdown + Contextual Controls */}
-          <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#202020] p-2">
-            <label className="block space-y-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Image Effect
-              </span>
-              <select
-                value={background.effect}
-                onChange={(e) => handleSelectEffect(e.target.value as BackgroundEffect)}
-                className="w-full rounded border border-[#434343] bg-[#161616] px-2 py-1.5 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
-              >
-                {BACKGROUND_EFFECT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {/* 3. Image Effects (Collapsed with live badge) */}
+          <InspectorSection title="Image Effects" badge={effectBadge}>
+            <select
+              value={background.effect}
+              onChange={(e) => handleSelectEffect(e.target.value as BackgroundEffect)}
+              aria-label="Background Image Effect"
+              className="w-full rounded border border-[#363636] bg-[#141414] px-2 py-1.5 text-xs text-neutral-100 focus:border-[#3771C8] focus:outline-none"
+            >
+              {BACKGROUND_EFFECT_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
 
-            {/* Effect-specific contextual controls */}
             {(background.effect === "desaturate" ||
               background.effect === "sepia" ||
               background.effect === "blur" ||
@@ -452,36 +461,30 @@ export function BackgroundControls({
             {background.effect === "duotone" && (
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="block space-y-1">
-                    <span className="text-[10px] text-neutral-400">Shadows</span>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="color"
-                        value={background.effectColor}
-                        onChange={(e) => onChangeBackground({ effectColor: e.target.value })}
-                        className="h-6 w-8 shrink-0 rounded"
-                      />
-                      <span className="truncate font-mono text-[10px] text-neutral-300">
-                        {background.effectColor}
-                      </span>
-                    </div>
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[10px] text-neutral-400">Highlights</span>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="color"
-                        value={background.effectSecondaryColor}
-                        onChange={(e) =>
-                          onChangeBackground({ effectSecondaryColor: e.target.value })
-                        }
-                        className="h-6 w-8 shrink-0 rounded"
-                      />
-                      <span className="truncate font-mono text-[10px] text-neutral-300">
-                        {background.effectSecondaryColor}
-                      </span>
-                    </div>
-                  </label>
+                  <div className="space-y-1">
+                    <span className="block text-[10px] text-neutral-400">Shadows</span>
+                    <ColorHexInput
+                      value={background.effectColor}
+                      fallback="#111122"
+                      onChange={(effectColor) => onChangeBackground({ effectColor })}
+                      title="Duotone shadow color"
+                      swatchClassName="h-6 w-7 shrink-0 rounded"
+                      inputClassName="min-w-0 flex-1 rounded border border-[#363636] bg-[#141414] px-1.5 py-1 font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="block text-[10px] text-neutral-400">Highlights</span>
+                    <ColorHexInput
+                      value={background.effectSecondaryColor}
+                      fallback="#ff6600"
+                      onChange={(effectSecondaryColor) =>
+                        onChangeBackground({ effectSecondaryColor })
+                      }
+                      title="Duotone highlight color"
+                      swatchClassName="h-6 w-7 shrink-0 rounded"
+                      inputClassName="min-w-0 flex-1 rounded border border-[#363636] bg-[#141414] px-1.5 py-1 font-mono text-[10px] text-neutral-200 focus:border-[#3771C8] focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <SliderInput
                   label="Intensity"
@@ -515,10 +518,10 @@ export function BackgroundControls({
                     key={opt.id}
                     type="button"
                     onClick={() => onChangeBackground({ mirrorMode: opt.id })}
-                    className={`rounded border py-1 ${
+                    className={`rounded border py-1 transition ${
                       background.mirrorMode === opt.id
                         ? "border-[#3771C8] bg-[#3771C8]/25 font-medium text-white"
-                        : "border-[#434343] bg-[#161616] text-neutral-400 hover:text-neutral-200"
+                        : "border-[#363636] bg-[#141414] text-neutral-400 hover:text-neutral-200"
                     }`}
                   >
                     {opt.label}
@@ -553,36 +556,31 @@ export function BackgroundControls({
                 }
               />
             )}
-          </div>
+          </InspectorSection>
 
-          {/* Overlay: None / Dim / Vignette + Color Picker */}
-          <div className="space-y-2 rounded border border-[#3a3a3a] bg-[#202020] p-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Overlay
-              </span>
-              <div className="flex overflow-hidden rounded border border-[#434343] text-[10px]">
-                {(
-                  [
-                    { id: "none", label: "None" },
-                    { id: "dim", label: "Dim" },
-                    { id: "vignette", label: "Vignette" },
-                  ] as Array<{ id: BackgroundOverlayMode; label: string }>
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => handleSelectOverlayMode(mode.id)}
-                    className={`px-2 py-0.5 ${
-                      background.overlayMode === mode.id
-                        ? "bg-[#3771C8] font-medium text-white"
-                        : "bg-[#161616] text-neutral-400 hover:text-neutral-200"
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
+          {/* 4. Overlay (Collapsed with live badge) */}
+          <InspectorSection title="Overlay" badge={overlayBadge}>
+            <div className="grid grid-cols-3 overflow-hidden rounded border border-[#363636] text-[11px]">
+              {(
+                [
+                  { id: "none", label: "None" },
+                  { id: "dim", label: "Dim" },
+                  { id: "vignette", label: "Vignette" },
+                ] as Array<{ id: BackgroundOverlayMode; label: string }>
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => handleSelectOverlayMode(mode.id)}
+                  className={`py-1 transition ${
+                    background.overlayMode === mode.id
+                      ? "bg-[#3771C8] font-medium text-white"
+                      : "bg-[#151515] text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
             </div>
 
             {background.overlayMode !== "none" && (
@@ -595,7 +593,9 @@ export function BackgroundControls({
                 />
 
                 <SliderInput
-                  label={background.overlayMode === "vignette" ? "Vignette Strength" : "Dim Strength"}
+                  label={
+                    background.overlayMode === "vignette" ? "Vignette Strength" : "Dim Strength"
+                  }
                   value={background.overlayOpacity}
                   min={0}
                   max={0.9}
@@ -619,9 +619,9 @@ export function BackgroundControls({
                 )}
               </div>
             )}
-          </div>
-        </div>
+          </InspectorSection>
+        </>
       )}
-    </section>
+    </div>
   );
 }

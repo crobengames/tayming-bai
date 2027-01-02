@@ -122,8 +122,41 @@
 
 :root {
   --brand-orange: #ff6600;
+  --brand-blue: #3771c8;
+  --brand-green: #00aa00;
   --surface-0: #161616;
+  --surface-1: #1d1d1d;
+  --surface-2: #242424;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-control: #363636;
   --border-subtle: #434343;
+}
+
+.sidebar-splitter {
+  position: relative;
+  width: 5px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.sidebar-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--border-hairline);
+  transition: background-color 120ms ease, width 120ms ease, left 120ms ease;
+}
+
+.sidebar-splitter:hover::after,
+.sidebar-splitter[data-resizing="true"]::after {
+  left: 1px;
+  width: 3px;
+  background: var(--brand-orange);
 }
 
 html,

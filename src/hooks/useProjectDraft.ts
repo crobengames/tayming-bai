@@ -51,7 +51,7 @@ const DRAFT_KEY = "tayming-bai:draft:v1";
 const SETTINGS_KEY = "tayming-bai:settings:v1";
 const TIMELINE_SNAP_KEY = "tayming-bai:timeline-snap:v1";
 
-interface ProjectDraft {
+export interface ProjectDraft {
   cues: LyricCue[];
   pastedLyrics: string;
   languageCode: string;

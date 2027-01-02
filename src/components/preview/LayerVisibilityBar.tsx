@@ -13,6 +13,7 @@ import {
   OVERLAY_LAYER_META,
   type OverlayLayerId,
 } from "../../shared/types";
+import type { StyleSubTab } from "../StylePanel";
 
 interface LayerVisibilityBarProps {
   hasBgAsset: boolean;
@@ -25,6 +26,8 @@ interface LayerVisibilityBarProps {
   isTitleCardVisible: boolean;
   isEndCardVisible: boolean;
   layerOrder: OverlayLayerId[];
+  activeStyleLayer?: StyleSubTab | null;
+  onInspectLayer?: (layer: StyleSubTab) => void;
   onToggleBgVisible: () => void;
   onToggleParticlesVisible: () => void;
   onToggleLogoVisible: () => void;
@@ -46,6 +49,8 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
   isTitleCardVisible,
   isEndCardVisible,
   layerOrder,
+  activeStyleLayer = null,
+  onInspectLayer,
   onToggleBgVisible,
   onToggleParticlesVisible,
   onToggleLogoVisible,
@@ -78,16 +83,24 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
     };
   }, [orderOpen]);
 
-  const layers = [
+  const layers: ReadonlyArray<{
+    id: StyleSubTab;
+    label: string;
+    visible: boolean;
+    eyeDisabled: boolean;
+    onToggleEye: () => void;
+    activeClass: string;
+    eyeTitle: string;
+  }> = [
     {
-      id: "bg",
+      id: "background",
       label: "BG",
       visible: isBgImageVisible,
-      disabled: !hasBgAsset,
-      onClick: onToggleBgVisible,
-      activeClass: "border-[#3771C8]/60 bg-[#3771C8]/20 text-blue-100 hover:bg-[#3771C8]/30",
-      title: !hasBgAsset
-        ? "Upload a background image first"
+      eyeDisabled: !hasBgAsset,
+      onToggleEye: onToggleBgVisible,
+      activeClass: "border-[#3771C8]/60 bg-[#3771C8]/20 text-blue-100",
+      eyeTitle: !hasBgAsset
+        ? "Upload a background image to toggle image visibility"
         : isBgImageVisible
           ? "Hide background image (Preview & Export)"
           : "Show background image",
@@ -96,10 +109,10 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
       id: "particles",
       label: "Particles",
       visible: isParticlesVisible,
-      disabled: false,
-      onClick: onToggleParticlesVisible,
-      activeClass: "border-[#FF6600]/60 bg-[#FF6600]/20 text-amber-100 hover:bg-[#FF6600]/30",
-      title: isParticlesVisible
+      eyeDisabled: false,
+      onToggleEye: onToggleParticlesVisible,
+      activeClass: "border-[#FF6600]/60 bg-[#FF6600]/20 text-amber-100",
+      eyeTitle: isParticlesVisible
         ? "Hide midground particles (Preview & Export)"
         : "Show midground particles (Preview & Export)",
     },
@@ -107,10 +120,10 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
       id: "logo",
       label: "Logo",
       visible: isLogoVisible,
-      disabled: !hasLogoAsset,
-      onClick: onToggleLogoVisible,
-      activeClass: "border-[#00AA00]/60 bg-[#00AA00]/20 text-emerald-100 hover:bg-[#00AA00]/30",
-      title: !hasLogoAsset
+      eyeDisabled: !hasLogoAsset,
+      onToggleEye: onToggleLogoVisible,
+      activeClass: "border-[#00AA00]/60 bg-[#00AA00]/20 text-emerald-100",
+      eyeTitle: !hasLogoAsset
         ? "Upload a logo first"
         : isLogoVisible
           ? "Hide logo (Preview & Export)"
@@ -120,10 +133,10 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
       id: "visualizer",
       label: "Visualizer",
       visible: isVisualizerVisible,
-      disabled: false,
-      onClick: onToggleVisualizerVisible,
-      activeClass: "border-[#00AA00]/60 bg-[#00AA00]/20 text-emerald-100 hover:bg-[#00AA00]/30",
-      title: isVisualizerVisible
+      eyeDisabled: false,
+      onToggleEye: onToggleVisualizerVisible,
+      activeClass: "border-[#00AA00]/60 bg-[#00AA00]/20 text-emerald-100",
+      eyeTitle: isVisualizerVisible
         ? "Hide audio visualizer (Preview & Export)"
         : "Show audio visualizer",
     },
@@ -131,10 +144,10 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
       id: "lyrics",
       label: "Lyrics",
       visible: isLyricsVisible,
-      disabled: false,
-      onClick: onToggleLyricsVisible,
-      activeClass: "border-[#FF6600]/60 bg-[#FF6600]/20 text-amber-100 hover:bg-[#FF6600]/30",
-      title: isLyricsVisible
+      eyeDisabled: false,
+      onToggleEye: onToggleLyricsVisible,
+      activeClass: "border-[#FF6600]/60 bg-[#FF6600]/20 text-amber-100",
+      eyeTitle: isLyricsVisible
         ? "Hide lyrics & subtitles (Preview & Export)"
         : "Show lyrics & subtitles",
     },
@@ -142,10 +155,10 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
       id: "titleCard",
       label: "Title",
       visible: isTitleCardVisible,
-      disabled: false,
-      onClick: onToggleTitleCardVisible,
-      activeClass: "border-[#3771C8]/70 bg-[#3771C8]/25 text-blue-100 hover:bg-[#3771C8]/35",
-      title: isTitleCardVisible
+      eyeDisabled: false,
+      onToggleEye: onToggleTitleCardVisible,
+      activeClass: "border-[#3771C8]/70 bg-[#3771C8]/25 text-blue-100",
+      eyeTitle: isTitleCardVisible
         ? "Hide title card (Preview & Export)"
         : "Show title card (Preview & Export)",
     },
@@ -153,14 +166,14 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
       id: "endCard",
       label: "End",
       visible: isEndCardVisible,
-      disabled: false,
-      onClick: onToggleEndCardVisible,
-      activeClass: "border-[#00AA00]/65 bg-[#00AA00]/20 text-emerald-100 hover:bg-[#00AA00]/30",
-      title: isEndCardVisible
+      eyeDisabled: false,
+      onToggleEye: onToggleEndCardVisible,
+      activeClass: "border-[#00AA00]/65 bg-[#00AA00]/20 text-emerald-100",
+      eyeTitle: isEndCardVisible
         ? "Hide end card (Preview & Export)"
         : "Show end card (Preview & Export)",
     },
-  ] as const;
+  ];
 
   // Display top-to-bottom in the Order popover (highest z-index first, matching layer stacks)
   const topToBottom = [...layerOrder].reverse();
@@ -218,27 +231,42 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
       role="toolbar"
       aria-label="Layer visibility and order"
     >
-      {layers.map((layer) => (
-        <button
-          key={layer.id}
-          type="button"
-          disabled={layer.disabled}
-          onClick={layer.onClick}
-          title={layer.title}
-          className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-            layer.visible
-              ? layer.activeClass
-              : "border-[#434343] bg-[#222]/90 text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
-          }`}
-        >
-          {layer.visible ? (
-            <Eye className="h-3 w-3 shrink-0" />
-          ) : (
-            <EyeOff className="h-3 w-3 shrink-0" />
-          )}
-          <span>{layer.label}</span>
-        </button>
-      ))}
+      {layers.map((layer) => {
+        const isInspected = activeStyleLayer === layer.id;
+        return (
+          <div
+            key={layer.id}
+            className={`flex items-center overflow-hidden rounded-md border text-[11px] font-medium transition ${
+              layer.visible
+                ? layer.activeClass
+                : "border-white/[0.1] bg-[#202020]/90 text-neutral-400"
+            } ${isInspected ? "ring-1 ring-[#FF6600]/80" : ""}`}
+          >
+            <button
+              type="button"
+              disabled={layer.eyeDisabled}
+              onClick={layer.onToggleEye}
+              title={layer.eyeTitle}
+              aria-label={layer.eyeTitle}
+              className="flex items-center justify-center py-1 pl-1.5 pr-1 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {layer.visible ? (
+                <Eye className="h-3 w-3 shrink-0" />
+              ) : (
+                <EyeOff className="h-3 w-3 shrink-0" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onInspectLayer?.(layer.id)}
+              title={`Inspect ${layer.label} settings in Style panel`}
+              className="py-1 pl-0.5 pr-2 transition hover:bg-white/[0.08] hover:text-white"
+            >
+              {layer.label}
+            </button>
+          </div>
+        );
+      })}
 
       {/* Layer Render Order Popover */}
       <div ref={popoverRef} className="relative">
@@ -250,7 +278,7 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
           className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
             orderOpen || isCustomOrder
               ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-100 hover:bg-[#FF6600]/25"
-              : "border-[#434343] bg-[#222]/90 text-neutral-300 hover:border-[#5a5a5a] hover:text-white"
+              : "border-white/[0.1] bg-[#202020]/90 text-neutral-300 hover:border-white/[0.2] hover:text-white"
           }`}
         >
           <Layers className="h-3 w-3 shrink-0" />
@@ -258,7 +286,7 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
         </button>
 
         {orderOpen && (
-          <div className="absolute top-full left-0 mt-1.5 w-56 rounded-lg border border-[#434343] bg-[#1e1e1e] p-2.5 text-xs shadow-2xl">
+          <div className="absolute top-full left-0 mt-1.5 w-56 rounded-lg border border-white/[0.12] bg-[#1e1e1e] p-2.5 text-xs shadow-2xl">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-300">
                 Render Order (Top → Bottom)
@@ -313,7 +341,7 @@ export const LayerVisibilityBar = memo(function LayerVisibilityBar({
                           : "border-[#3a3a3a] bg-[#262626] hover:border-[#555]"
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-1.5 cursor-grab active:cursor-grabbing">
+                    <div className="flex min-w-0 cursor-grab items-center gap-1.5 active:cursor-grabbing">
                       <GripVertical className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
                       <span
                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${

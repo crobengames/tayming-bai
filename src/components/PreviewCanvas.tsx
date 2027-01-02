@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import type {
   AspectRatio,
   BackgroundConfig,
@@ -46,6 +46,7 @@ import { SafeAreaOverlay } from "./preview/SafeAreaOverlay";
 import { TitleCardOverlay } from "./preview/TitleCardOverlay";
 import { TransportBar } from "./preview/TransportBar";
 import { VisualizerOverlay } from "./preview/VisualizerOverlay";
+import type { StyleSubTab } from "./StylePanel";
 
 interface PreviewCanvasProps {
   audioAsset: MediaAsset | null;
@@ -122,6 +123,13 @@ interface PreviewCanvasProps {
   onToggleTitleCardVisible: () => void;
   onToggleEndCardVisible: () => void;
   onChangeLayerOrder: (nextOrder: OverlayLayerId[]) => void;
+  activeStyleLayer?: StyleSubTab | null;
+  onSyncStyleLayer?: (layer: StyleSubTab) => void;
+  onInspectLayer?: (layer: StyleSubTab) => void;
+  leftSidebarOpen?: boolean;
+  rightSidebarOpen?: boolean;
+  onOpenLeftSidebar?: () => void;
+  onOpenRightSidebar?: () => void;
   zoomActionsRef?: RefObject<PreviewZoomActions | null>;
 }
 
@@ -264,6 +272,13 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   onToggleTitleCardVisible,
   onToggleEndCardVisible,
   onChangeLayerOrder,
+  activeStyleLayer = null,
+  onSyncStyleLayer,
+  onInspectLayer,
+  leftSidebarOpen = true,
+  rightSidebarOpen = true,
+  onOpenLeftSidebar,
+  onOpenRightSidebar,
   zoomActionsRef,
 }: PreviewCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -338,24 +353,75 @@ export const PreviewCanvas = memo(function PreviewCanvas({
   });
 
   const handleVisualizerPointerDown = useCallback(
-    (e: React.PointerEvent) => handlePointerDown("visualizer", e),
-    [handlePointerDown]
+    (e: React.PointerEvent) => {
+      onSyncStyleLayer?.("visualizer");
+      handlePointerDown("visualizer", e);
+    },
+    [handlePointerDown, onSyncStyleLayer]
   );
   const handleLogoPointerDown = useCallback(
-    (e: React.PointerEvent) => handlePointerDown("logo", e),
-    [handlePointerDown]
+    (e: React.PointerEvent) => {
+      onSyncStyleLayer?.("logo");
+      handlePointerDown("logo", e);
+    },
+    [handlePointerDown, onSyncStyleLayer]
   );
   const handleLyricsPointerDown = useCallback(
-    (e: React.PointerEvent) => handlePointerDown("lyrics", e),
-    [handlePointerDown]
+    (e: React.PointerEvent) => {
+      onSyncStyleLayer?.("lyrics");
+      handlePointerDown("lyrics", e);
+    },
+    [handlePointerDown, onSyncStyleLayer]
   );
   const handleTitleCardPointerDown = useCallback(
-    (e: React.PointerEvent) => handlePointerDown("titleCard", e),
-    [handlePointerDown]
+    (e: React.PointerEvent) => {
+      onSyncStyleLayer?.("titleCard");
+      handlePointerDown("titleCard", e);
+    },
+    [handlePointerDown, onSyncStyleLayer]
   );
   const handleEndCardPointerDown = useCallback(
-    (e: React.PointerEvent) => handlePointerDown("endCard", e),
-    [handlePointerDown]
+    (e: React.PointerEvent) => {
+      onSyncStyleLayer?.("endCard");
+      handlePointerDown("endCard", e);
+    },
+    [handlePointerDown, onSyncStyleLayer]
+  );
+
+  const handleVisualizerDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onInspectLayer?.("visualizer");
+    },
+    [onInspectLayer]
+  );
+  const handleLogoDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onInspectLayer?.("logo");
+    },
+    [onInspectLayer]
+  );
+  const handleLyricsDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onInspectLayer?.("lyrics");
+    },
+    [onInspectLayer]
+  );
+  const handleTitleCardDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onInspectLayer?.("titleCard");
+    },
+    [onInspectLayer]
+  );
+  const handleEndCardDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onInspectLayer?.("endCard");
+    },
+    [onInspectLayer]
   );
   const handleTitleCardResizeDown = useCallback(
     (edge: CardResizeEdge, hPx: number, e: React.PointerEvent) =>
@@ -653,9 +719,21 @@ export const PreviewCanvas = memo(function PreviewCanvas({
     <main className="flex min-w-0 flex-1 flex-col bg-[#161616]">
       {/* Canvas viewport */}
       <div className="relative flex flex-1 overflow-hidden">
-        {/* Top floating viewport chrome: Layer visibility (left) + Safe Area & Zoom (right) */}
+        {/* Top floating viewport chrome: Left expand + Layer visibility (left) + Safe Area, Zoom & Right expand (right) */}
         <div className="pointer-events-none absolute top-2.5 right-3 left-3 z-20 flex flex-wrap items-start justify-between gap-2">
-          <div className="pointer-events-auto">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+            {!leftSidebarOpen && onOpenLeftSidebar && (
+              <button
+                type="button"
+                onClick={onOpenLeftSidebar}
+                className="flex items-center gap-1 rounded-md border border-white/[0.12] bg-[#202020]/95 px-2 py-1 text-[11px] font-medium text-neutral-200 shadow transition hover:border-[#3771C8] hover:text-white"
+                title="Expand Inputs sidebar"
+                aria-label="Expand Inputs sidebar"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5 text-[#3771C8]" />
+                <span>Inputs</span>
+              </button>
+            )}
             <LayerVisibilityBar
               hasBgAsset={Boolean(bgAsset)}
               hasLogoAsset={Boolean(logoAsset)}
@@ -667,6 +745,8 @@ export const PreviewCanvas = memo(function PreviewCanvas({
               isTitleCardVisible={isTitleCardVisible}
               isEndCardVisible={isEndCardVisible}
               layerOrder={layerOrder}
+              activeStyleLayer={activeStyleLayer}
+              onInspectLayer={onInspectLayer}
               onToggleBgVisible={onToggleBgVisible}
               onToggleParticlesVisible={onToggleParticlesVisible}
               onToggleLogoVisible={onToggleLogoVisible}
@@ -686,7 +766,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                 className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
                   showSafeArea
                     ? "border-[#FF6600]/60 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
-                    : "border-[#434343] bg-[#222]/90 text-neutral-400 hover:border-[#5a5a5a] hover:text-neutral-200"
+                    : "border-white/[0.1] bg-[#202020]/90 text-neutral-400 hover:border-white/[0.2] hover:text-neutral-200"
                 }`}
                 title="Toggle 9:16 vertical safe-area guide (preview only — never exported)"
               >
@@ -706,6 +786,19 @@ export const PreviewCanvas = memo(function PreviewCanvas({
               onResetZoom={resetZoom}
               onToggleHandMode={toggleHandMode}
             />
+
+            {!rightSidebarOpen && onOpenRightSidebar && (
+              <button
+                type="button"
+                onClick={onOpenRightSidebar}
+                className="flex items-center gap-1 rounded-md border border-white/[0.12] bg-[#202020]/95 px-2 py-1 text-[11px] font-medium text-neutral-200 shadow transition hover:border-[#FF6600] hover:text-white"
+                title="Expand Inspector sidebar"
+                aria-label="Expand Inspector sidebar"
+              >
+                <span>Inspector</span>
+                <PanelRightOpen className="h-3.5 w-3.5 text-[#FF6600]" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -798,6 +891,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     previewZoom={zoom}
                     zIndex={layerZIndex.visualizer}
                     onPointerDown={handleVisualizerPointerDown}
+                    onDoubleClick={handleVisualizerDoubleClick}
                   />
                 )}
 
@@ -806,6 +900,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                   <div
                     data-stage-overlay="logo"
                     onPointerDown={handleLogoPointerDown}
+                    onDoubleClick={handleLogoDoubleClick}
                     style={{
                       left: `${logo.x * 100}%`,
                       top: `${logo.y * 100}%`,
@@ -818,7 +913,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                         ? "ring-2 ring-[#00AA00]"
                         : "hover:ring-1 hover:ring-[#00AA00]/70"
                     }`}
-                    title="Drag to move logo"
+                    title="Drag to move logo (double-click to inspect)"
                   >
                     <img
                       src={logoAsset.url}
@@ -847,6 +942,7 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                     titleCardWindow={titleCardWindow}
                     endCardWindow={endCardWindow}
                     onPointerDown={handleLyricsPointerDown}
+                    onDoubleClick={handleLyricsDoubleClick}
                   />
                 )}
 
@@ -869,8 +965,9 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                       dragTarget === "titleCardSubtext" ? activeSubtextId : null
                     }
                     zIndex={layerZIndex.titleCard}
-                    dragTitle="Drag to reposition Title Card"
+                    dragTitle="Drag to reposition Title Card (double-click to inspect)"
                     onPointerDown={handleTitleCardPointerDown}
+                    onDoubleClick={handleTitleCardDoubleClick}
                     onResizePointerDown={handleTitleCardResizeDown}
                     onFreeSubtextPointerDown={handleTitleCardFreeSubDown}
                   />
@@ -895,8 +992,9 @@ export const PreviewCanvas = memo(function PreviewCanvas({
                       dragTarget === "endCardSubtext" ? activeSubtextId : null
                     }
                     zIndex={layerZIndex.endCard}
-                    dragTitle="Drag to reposition End Card"
+                    dragTitle="Drag to reposition End Card (double-click to inspect)"
                     onPointerDown={handleEndCardPointerDown}
+                    onDoubleClick={handleEndCardDoubleClick}
                     onResizePointerDown={handleEndCardResizeDown}
                     onFreeSubtextPointerDown={handleEndCardFreeSubDown}
                   />

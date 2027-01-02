@@ -42,6 +42,7 @@ interface TitleCardOverlayProps {
   zIndex: number;
   dragTitle?: string;
   onPointerDown: (e: React.PointerEvent) => void;
+  onDoubleClick?: (e: React.MouseEvent) => void;
   onResizePointerDown?: (edge: CardResizeEdge, boxHeightPx: number, e: React.PointerEvent) => void;
   onFreeSubtextPointerDown?: (
     subtextId: string,
@@ -68,6 +69,7 @@ interface DomCardOverlayContentProps {
   ringClass: string;
   dragTitle: string;
   onPointerDown: (e: React.PointerEvent) => void;
+  onDoubleClick?: (e: React.MouseEvent) => void;
   resizeHandles: React.ReactNode;
 }
 
@@ -88,6 +90,7 @@ const DomCardOverlayContent = memo(function DomCardOverlayContent({
   ringClass,
   dragTitle,
   onPointerDown,
+  onDoubleClick,
   resizeHandles,
 }: DomCardOverlayContentProps) {
   const currentTime = usePlaybackTime(playbackStore);
@@ -111,6 +114,7 @@ const DomCardOverlayContent = memo(function DomCardOverlayContent({
     <div
       data-stage-overlay="card"
       onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
       style={{
         left: `${config.x * 100}%`,
         top: `${config.y * 100}%`,
@@ -197,6 +201,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
   zIndex,
   dragTitle = "Drag to reposition Title Card",
   onPointerDown,
+  onDoubleClick,
   onResizePointerDown,
   onFreeSubtextPointerDown,
 }: TitleCardOverlayProps) {
@@ -514,6 +519,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
         <div
           data-stage-overlay="card"
           onPointerDown={onPointerDown}
+          onDoubleClick={onDoubleClick}
           style={{
             left: `${config.x * 100}%`,
             top: `${config.y * 100}%`,
@@ -589,6 +595,7 @@ export const TitleCardOverlay = memo(function TitleCardOverlay({
       ringClass={ringClass}
       dragTitle={dragTitle}
       onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
       resizeHandles={renderResizeHandles()}
     />
   );

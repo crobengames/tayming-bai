@@ -3,8 +3,6 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  Eye,
-  EyeOff,
   Loader2,
   Plus,
   Scissors,
@@ -43,7 +41,6 @@ interface CueEditorProps {
   karaokeUnit?: KaraokeTimingUnit;
   hasAudio?: boolean;
   isProcessingLyrics?: boolean;
-  onToggleLyricsVisible: () => void;
   onChangeCues: (cues: LyricCue[]) => void;
   onSeek: (sec: number) => void;
   onPlayFrom?: (sec: number) => void;
@@ -117,7 +114,6 @@ export const CueEditor = memo(function CueEditor({
   karaokeUnit = "syllable",
   hasAudio = false,
   isProcessingLyrics = false,
-  onToggleLyricsVisible,
   onChangeCues,
   onSeek,
   onPlayFrom,
@@ -235,29 +231,26 @@ export const CueEditor = memo(function CueEditor({
     <div className="flex h-full flex-col">
       {/* Toolbar */}
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-neutral-400">
-          {cues.length} cue{cues.length === 1 ? "" : "s"}
-          {offsetMs !== 0 && (
-            <span className="ml-1.5 text-[#FF6600]">
-              ({offsetMs > 0 ? "+" : ""}
-              {offsetMs}ms offset)
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-neutral-400">
+          <span>
+            {cues.length} cue{cues.length === 1 ? "" : "s"}
+          </span>
+          {!lyricsVisible && (
+            <span
+              className="rounded bg-[#FF6600]/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200"
+              title="Lyrics layer is hidden in Stage bar"
+            >
+              Hidden
             </span>
           )}
-        </span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onToggleLyricsVisible}
-            className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[11px] transition ${
-              lyricsVisible
-                ? "border-[#FF6600]/50 bg-[#FF6600]/15 text-amber-200 hover:bg-[#FF6600]/25"
-                : "border-[#434343] bg-[#1e1e1e] text-neutral-500 hover:border-[#5a5a5a] hover:text-neutral-200"
-            }`}
-            title={lyricsVisible ? "Hide lyrics/subtitles (Preview & Export)" : "Show lyrics/subtitles"}
-            aria-label={lyricsVisible ? "Hide lyrics" : "Show lyrics"}
-          >
-            {lyricsVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-          </button>
+          {offsetMs !== 0 && (
+            <span className="text-[#FF6600]">
+              ({offsetMs > 0 ? "+" : ""}
+              {offsetMs}ms)
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={addCueAtPlayhead}
